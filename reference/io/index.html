@@ -1407,6 +1407,11 @@ early <code>first()</code> result.</p>
 With <code>if_exists="error"</code>, publication uses a hard link that fails if the destination
 exists, including when another process creates it during the write. The filesystem
 must support hard links. <code>if_exists="replace"</code> uses an atomic replacement instead.</p>
+<p>For JSONL paths and binary handles, <code>max_record_bytes</code> counts the original bytes.
+For decoded text handles, it counts bytes re-encoded with the requested encoding,
+using one encoder per stream so a byte-order mark is counted only once. Text decoding
+may already have removed a BOM or translated newlines. Use binary input when the
+limit must apply to the exact original bytes.</p>
 <h2 id="input-matrix">Input matrix</h2>
 <table>
 <thead>

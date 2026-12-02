@@ -1,9 +1,9 @@
 {
   "build": "development",
-  "commit": "caeb59be9844f000e298c0ec638e271983e50ff0",
+  "commit": "729314128aab42b3ffe99052e7c68b7ae4861cfd",
   "dirty": false,
   "engine": "python",
   "ref": "master",
-  "version": "2.5.0",
-  "wheel": "fpstreams-2.5.0-py3-none-any.whl"
+  "version": "2.6.0",
+  "wheel": "fpstreams-2.6.0-py3-none-any.whl"
 }
