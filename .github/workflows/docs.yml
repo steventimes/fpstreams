@@ -43,6 +43,6 @@ jobs:
         run: python scripts/build_browser_wheel.py
       - name: Deploy to gh-pages
         run: >-
-          uv run mkdocs gh-deploy --strict --message "Update docs 2.5.0"
+          uv run mkdocs gh-deploy --strict --message "Update docs 2.6.0"
           --remote-branch gh-pages
           --config-file fpstreams/mkdocs.yml

@@ -34,7 +34,7 @@ jobs:
       - name: Verify release version markers
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.version }}
-          EXPECTED_RELEASE_VERSION: "2.5.0"
+          EXPECTED_RELEASE_VERSION: "2.6.0"
         run: |
           test "${RELEASE_TAG#v}" = "$EXPECTED_RELEASE_VERSION"
           python scripts/check_release_version.py --expected "$EXPECTED_RELEASE_VERSION"

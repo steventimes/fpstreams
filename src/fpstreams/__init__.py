@@ -44,7 +44,7 @@ from fpstreams.streams import (
 from fpstreams.tabular import Rows, SpillLimits
 from fpstreams.tabular.factory import rows as rows
 
-__version__ = "2.5.0"
+__version__ = "2.6.0"
 Stream = Flow
 ParallelStream = Flow
 

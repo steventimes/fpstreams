@@ -13161,7 +13161,7 @@
       "properties": [],
       "signature": null,
       "target": "builtins.str",
-      "value": "2.5.0"
+      "value": "2.6.0"
     },
     "aflow": {
       "callables": {
@@ -14893,5 +14893,5 @@
     "rows",
     "when"
   ],
-  "version": "2.5.0"
+  "version": "2.6.0"
 }

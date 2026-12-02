@@ -1,4 +1,4 @@
-![fpstreams — Lazy Python pipelines. Explicit resource ownership.](.github/readme/banner.svg)
+![fpstreams — Lazy Python pipelines. Explicit resource ownership.](https://raw.githubusercontent.com/steventimes/fpstreams/v2.6.0/.github/readme/banner.svg)
 
 # fpstreams
 
@@ -424,21 +424,21 @@ Core iterable element types are preserved when optional data adapters are absent
 ### Type contracts and migration
 
 `Flow.reduce()` returns `Any` to type checkers, even with an annotated callback.
-The [reduce guide](fpstreams/docs/reference/flow.md#reduce-types) shows typed accumulator alternatives,
-including [asynchronous folds](fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250).
+The [reduce guide](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/flow.md#reduce-types) shows typed accumulator alternatives,
+including [asynchronous folds](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250).
 
 The result of collecting with `Collectors.averaging()` is typed as `object`. Use the
-[explicit averaging contracts](fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
-when a caller needs a specific result type. See the [2.5.0 migration notes](CHANGELOG.md#250)
+[explicit averaging contracts](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
+when a caller needs a specific result type. See the [2.5.0 migration notes](https://github.com/steventimes/fpstreams/blob/v2.6.0/CHANGELOG.md#250)
 before updating existing type-checked code.
 
-Release history and compatibility changes are in the [changelog](CHANGELOG.md).
+Release history and compatibility changes are in the [changelog](https://github.com/steventimes/fpstreams/blob/v2.6.0/CHANGELOG.md).
 
 ## Coding-agent guidance
 
-The [Flow](fpstreams/docs/reference/flow.md#reduce-types),
-[async Flow](fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250),
-and [Collector](fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
+The [Flow](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/flow.md#reduce-types),
+[async Flow](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250),
+and [Collector](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
 references describe entry points, typed reductions, and migration contracts.
 An independently supplied fpstreams usage skill must match the installed library
 version and its API documentation. The skill is distributed separately from

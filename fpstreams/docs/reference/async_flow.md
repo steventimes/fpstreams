@@ -448,7 +448,7 @@ total = await aflow(amounts).sum(start=opening_balance)
 The extreme-value terminals raise `EmptyFlowError` on an empty source. `sum` returns `start` for an
 empty source. Exceptions and cancellation close the owned upstream iterator before propagating.
 
-## Bounded ranking
+## Bounded ranking (2.6.0)
 
 `top(count, key=...)` and `bottom(count, key=...)` return up to `count` original items in
 descending or ascending key order. They retain at most `count` items, preserve encounter order for

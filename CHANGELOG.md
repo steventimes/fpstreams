@@ -3,7 +3,7 @@
 This file records user-visible and compatibility-relevant changes in fpstreams,
 including changed defaults.
 
-## Unreleased
+## 2.6.0
 
 - Collect supported transformed Arrow pipelines into column lists without boxing
   each row. Custom iteration and unsupported operations retain their row path.
@@ -12,6 +12,11 @@ including changed defaults.
   keep their item type. Runtime filtering semantics and order are unchanged.
 - Show how the exported `retry` decorator composes with bounded async requests.
 - Add bounded `AsyncFlow.top()` and `AsyncFlow.bottom()` terminals with stable tie ordering.
+
+- Complete UTF-16/32 newline units across short reads without reading the next record.
+- Count a text stream's encoding BOM once when enforcing JSONL record limits.
+  Decoded text is measured by re-encoding; binary input keeps exact byte accounting.
+- Use absolute README links that also work from package indexes.
 
 ## 2.5.0
 

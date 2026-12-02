@@ -16,6 +16,12 @@ With `if_exists="error"`, publication uses a hard link that fails if the destina
 exists, including when another process creates it during the write. The filesystem
 must support hard links. `if_exists="replace"` uses an atomic replacement instead.
 
+For JSONL paths and binary handles, `max_record_bytes` counts the original bytes.
+For decoded text handles, it counts bytes re-encoded with the requested encoding,
+using one encoder per stream so a byte-order mark is counted only once. Text decoding
+may already have removed a BOM or translated newlines. Use binary input when the
+limit must apply to the exact original bytes.
+
 ## Input matrix
 
 | Entry point | Input | Output | Evaluation | Replayability | Extra |

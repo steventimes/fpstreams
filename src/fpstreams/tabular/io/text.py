@@ -231,20 +231,22 @@ def _wide_binary_jsonl_lines(  # noqa: C901 - byte-aligned framing is one state 
 
         unit_start = candidate - (candidate % unit_width)
         unit_end = unit_start + unit_width
-        if unit_end > len(buffer):
+        while unit_end > len(buffer):
             read_size = unit_end - len(buffer)
             if record_limit is not None:
                 read_size = min(read_size, record_limit + 1 - len(buffer))
             chunk = handle.read(read_size)
-            if chunk:
-                buffer.extend(chunk)
-                check_limit()
-            if unit_end > len(buffer):
-                decoded_line = bytes(buffer).decode(decode_codec)
-                if strip_initial_bom:
-                    decoded_line = decoded_line[1:]
-                yield line_number, decoded_line
-                return
+            if not chunk:
+                break
+            buffer.extend(chunk)
+            check_limit()
+
+        if unit_end > len(buffer):
+            decoded_line = bytes(buffer).decode(decode_codec)
+            if strip_initial_bom:
+                decoded_line = decoded_line[1:]
+            yield line_number, decoded_line
+            return
 
         if bytes(buffer[unit_start:unit_end]) != delimiter:
             search_from = candidate + 1
@@ -316,6 +318,7 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
 
     decode_line = _jsonl_line_decoder(json.JSONDecoder(object_pairs_hook=unique_object))
 
+    text_encoder = codecs.getincrementalencoder(encoding)()
     wide_codec = codecs.lookup(encoding).name
     wide_details = _WIDE_JSONL_CODECS.get(wide_codec)
     if wide_details is not None:
@@ -345,7 +348,7 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
             line_number += 1
             wide_decoded_line = cast("str", wide_physical_line)
             if record_limit is not None:
-                encoded = wide_decoded_line.encode(encoding)
+                encoded = text_encoder.encode(wide_decoded_line)
                 if len(encoded) > record_limit:
                     raise BufferLimitError(
                         f"JSON Lines record {line_number} bytes {len(encoded)} exceed "
@@ -386,7 +389,7 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
             decoded_line = None
         else:
             decoded_line = physical_line
-            encoded = decoded_line.encode(encoding)
+            encoded = text_encoder.encode(decoded_line)
         if len(encoded) > record_limit:
             raise BufferLimitError(
                 f"JSON Lines record {line_number} bytes {len(encoded)} exceed "

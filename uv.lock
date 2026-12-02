@@ -369,7 +369,7 @@ wheels = [
 
 [[package]]
 name = "fpstreams"
-version = "2.5.0"
+version = "2.6.0"
 source = { editable = "." }
 dependencies = [
     { name = "typing-extensions", marker = "python_full_version < '3.13'" },

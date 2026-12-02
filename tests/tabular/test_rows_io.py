@@ -1471,3 +1471,67 @@ def test_atomic_text_export_preserves_primary_error(
     if atomic:
         assert target.read_bytes() == b"old target"
     assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("encoding", ["utf-16-le", "utf-32-le"])
+def test_borrowed_wide_jsonl_completes_short_read_newline_units(encoding: str) -> None:
+    first_record = '{"id":1}\n'.encode(encoding)
+    second_record = '{"id":2}\n'.encode(encoding)
+
+    class ShortRead(io.BytesIO):
+        def read(self, size: int = -1) -> bytes:
+            return super().read(1 if size < 0 else min(size, 1))
+
+        def readline(self, size: int = -1) -> bytes:
+            return super().readline(1 if size < 0 else min(size, 1))
+
+    exact_limit = ShortRead(first_record + second_record)
+    assert fpstreams.rows.from_jsonl(
+        exact_limit, encoding=encoding, max_record_bytes=len(first_record)
+    ).take(1).to_list() == [{"id": 1}]
+    assert exact_limit.tell() == len(first_record)
+    assert not exact_limit.closed
+
+    short_limit = ShortRead(first_record + second_record)
+    with pytest.raises(fpstreams.BufferLimitError, match="max_record_bytes"):
+        fpstreams.rows.from_jsonl(
+            short_limit, encoding=encoding, max_record_bytes=len(first_record) - 1
+        ).to_list()
+    assert not short_limit.closed
+
+    truncated = ShortRead(first_record[:-1])
+    with pytest.raises(UnicodeDecodeError):
+        fpstreams.rows.from_jsonl(
+            truncated, encoding=encoding, max_record_bytes=len(first_record)
+        ).to_list()
+    assert truncated.tell() == len(first_record) - 1
+    assert not truncated.closed
+
+
+@pytest.mark.parametrize("source_kind", ["path", "binary", "text"])
+def test_utf8_sig_jsonl_counts_one_stream_bom(tmp_path, source_kind):
+    payload = codecs.BOM_UTF8 + b'{}\n{"a":1}\n'
+    path = tmp_path / "signature-limit.jsonl"
+    path.write_bytes(payload)
+    for limit, succeeds in ((8, True), (7, False)):
+        handle = None
+        if source_kind == "path":
+            source = path
+        elif source_kind == "binary":
+            source = handle = io.BytesIO(payload)
+        else:
+            source = handle = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8-sig")
+        try:
+            records = fpstreams.rows.from_jsonl(
+                source, encoding="utf-8-sig", max_record_bytes=limit
+            )
+            if succeeds:
+                assert records.to_list() == [{}, {"a": 1}]
+            else:
+                with pytest.raises(fpstreams.BufferLimitError, match="record 2 bytes 8"):
+                    records.to_list()
+            if handle is not None:
+                assert not handle.closed
+        finally:
+            if handle is not None:
+                handle.close()

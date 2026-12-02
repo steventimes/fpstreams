@@ -219,7 +219,8 @@ jobs:
           uv run maturin develop --release
       - name: Branch coverage
         run: |
-          uv run pytest -W error --cov=src/fpstreams --cov-branch --cov-report=term-missing
+          uv run pytest -W error --cov=src/fpstreams --cov-branch --cov-report=term-missing \
+            --durations=10 --durations-min=1.0
           uv run coverage report --fail-under=85
           uv run coverage report --include='src/fpstreams/planning/*.py,src/fpstreams/planning/arrow/*.py,src/fpstreams/planning/pairs/*.py,src/fpstreams/planning/relational/*.py,src/fpstreams/planning/semantics/*.py' --fail-under=90
           uv run coverage report --include='src/fpstreams/execution/native.py' --fail-under=90
@@ -230,7 +231,7 @@ jobs:
           uv run ruff check src tests scripts
           uv run ruff format --check src tests scripts
           uv run mypy src/fpstreams
-          uv run python scripts/check_release_version.py --expected 2.5.0
+          uv run python scripts/check_release_version.py --expected 2.6.0
           uv lock --check
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
