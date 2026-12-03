@@ -1999,7 +1999,7 @@ This typing change is not included in the published 2.4.1 release.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.collecting._collector_base.T">T</span>, <span title="fpstreams.collecting._collector_base.S">S</span>, <span title="fpstreams.collecting._collector_base.R">R</span>]</code></p>
+              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.core.collecting._collector_base.T">T</span>, <span title="fpstreams.core.collecting._collector_base.S">S</span>, <span title="fpstreams.core.collecting._collector_base.R">R</span>]</code></p>
 
 
 
@@ -2103,7 +2103,7 @@ run only when the combined state is finished. Missing combiners leave
 execution. <code>explain_reduction()</code> reports <code>combine_declared</code> separately from
 reducer laws. User combiners can mutate their input states; mutations cannot be
 rolled back if a later callback fails.</p>
-<p>For custom reducers, <code>fpstreams.testing.check_reducer_laws()</code> samples identity,
+<p>For custom reducers, <code>fpstreams.core.testing.check_reducer_laws()</code> samples identity,
 associativity, and partition equivalence. It closes the input before replaying
 examples and initializes independent states for the two associativity trees.
 Identity is sampled on both sides using separate states. Each sampled partition
@@ -2310,7 +2310,7 @@ not demonstrate a NumPy-native extrema kernel.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2357,7 +2357,7 @@ not demonstrate a NumPy-native extrema kernel.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2432,7 +2432,7 @@ terminals. This collector does not declare a partial-state combiner.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2480,7 +2480,7 @@ numbers and are converted to float, which can round large integers.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="tuple">tuple</span>[<span title="float">float</span> | None, ...]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="tuple">tuple</span>[<span title="float">float</span> | None, ...]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2581,7 +2581,7 @@ Merging mutates only the left state and requires matching precision.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2630,7 +2630,7 @@ an identity; text and bytes remain distinct. Custom objects are rejected.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="float">float</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="float">float</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2727,7 +2727,7 @@ Compatible merges mutate only the left state. State persistence is not an API.</
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>], <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>], <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2779,7 +2779,7 @@ Compatible merges mutate only the left state. State persistence is not an API.</
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="set">set</span>[<span title="fpstreams.collecting.collector.T">T</span>], <span title="set">set</span>[<span title="fpstreams.collecting.collector.T">T</span>]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="set">set</span>[<span title="fpstreams.core.collecting.collector.T">T</span>], <span title="set">set</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2831,7 +2831,7 @@ Compatible merges mutate only the left state. State persistence is not an API.</
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>], <span title="tuple">tuple</span>[<span title="fpstreams.collecting.collector.T">T</span>, ...]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>], <span title="tuple">tuple</span>[<span title="fpstreams.core.collecting.collector.T">T</span>, ...]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2917,7 +2917,7 @@ Compatible merges mutate only the left state. State persistence is not an API.</
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="list">list</span>[<span title="str">str</span>], <span title="str">str</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="list">list</span>[<span title="str">str</span>], <span title="str">str</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2978,7 +2978,7 @@ for each group; omitting it collects group members into lists.</p>
                 <code>classifier</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2999,7 +2999,7 @@ for each group; omitting it collects group members into lists.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.T">T</span>]], <span title="fpstreams.collecting.collector.R">R</span>] | None</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]], <span title="fpstreams.core.collecting.collector.R">R</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3030,7 +3030,7 @@ for each group; omitting it collects group members into lists.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="dict">dict</span>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>], <span title="dict">dict</span>[<span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span> | <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>]]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="dict">dict</span>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>], <span title="dict">dict</span>[<span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span> | <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3091,7 +3091,7 @@ partition members into lists.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3112,7 +3112,7 @@ partition members into lists.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.T">T</span>]], <span title="fpstreams.collecting.collector.R">R</span>] | None</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]], <span title="fpstreams.core.collecting.collector.R">R</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3143,7 +3143,7 @@ partition members into lists.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="dict">dict</span>[<span title="bool">bool</span>, <span title="typing.Any">Any</span>], <span title="dict">dict</span>[<span title="bool">bool</span>, <span title="fpstreams.collecting.collector.R">R</span> | <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>]]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="dict">dict</span>[<span title="bool">bool</span>, <span title="typing.Any">Any</span>], <span title="dict">dict</span>[<span title="bool">bool</span>, <span title="fpstreams.core.collecting.collector.R">R</span> | <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3201,7 +3201,7 @@ completion, but does not carry downstream native metadata or reducer-law type.</
                 <code>mapper</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3222,7 +3222,7 @@ completion, but does not carry downstream native metadata or reducer-law type.</
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.U">U</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.U">U</span>]], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.U">U</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.U">U</span>]], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3253,7 +3253,7 @@ completion, but does not carry downstream native metadata or reducer-law type.</
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3311,7 +3311,7 @@ and early completion are preserved; native metadata and reducer-law type are not
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3332,7 +3332,7 @@ and early completion are preserved; native metadata and reducer-law type are not
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.T">T</span>]], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3363,7 +3363,7 @@ and early completion are preserved; native metadata and reducer-law type are not
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3423,7 +3423,7 @@ type are not.</p>
                 <code>mapper</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3444,7 +3444,7 @@ type are not.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.U">U</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.U">U</span>]], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.U">U</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.U">U</span>]], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3475,7 +3475,7 @@ type are not.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3538,7 +3538,7 @@ type are not.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.T">T</span>]], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3554,7 +3554,7 @@ type are not.</p>
                 <code>finisher</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.collecting.collector.R">R</span>], <span title="fpstreams.collecting.collector.U">U</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.collecting.collector.R">R</span>], <span title="fpstreams.core.collecting.collector.U">U</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3585,7 +3585,7 @@ type are not.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.U">U</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.U">U</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3676,7 +3676,7 @@ and carries neither reducer laws nor native metadata.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.T">T</span>]], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.R">R</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3697,7 +3697,7 @@ and carries neither reducer laws nor native metadata.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.U">U</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.collecting.collector.T">T</span>]], <span title="fpstreams.collecting.collector.U">U</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.U">U</span>] | <span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]], <span title="fpstreams.core.collecting.collector.U">U</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3713,7 +3713,7 @@ and carries neither reducer laws nor native metadata.</p>
                 <code>merger</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.collecting.collector.R">R</span>, <span title="fpstreams.collecting.collector.U">U</span>], <span title="fpstreams.collecting.collector.V">V</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.collecting.collector.R">R</span>, <span title="fpstreams.core.collecting.collector.U">U</span>], <span title="fpstreams.core.collecting.collector.V">V</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3744,7 +3744,7 @@ and carries neither reducer laws nor native metadata.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="fpstreams.collecting.collector._TeeState">_TeeState</span>, <span title="fpstreams.collecting.collector.V">V</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="fpstreams.core.collecting.collector._TeeState">_TeeState</span>, <span title="fpstreams.core.collecting.collector.V">V</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3819,7 +3819,7 @@ and carries neither reducer laws nor native metadata.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="int">int</span>, <span title="int">int</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="int">int</span>, <span title="int">int</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3923,7 +3923,7 @@ State retains one entry per distinct value and has no partial-state combiner.</p
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3954,7 +3954,7 @@ State retains one entry per distinct value and has no partial-state combiner.</p
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4012,7 +4012,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4043,7 +4043,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="tuple">tuple</span>[<span title="typing.Any">Any</span>, <span title="int">int</span>], <span title="object">object</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="tuple">tuple</span>[<span title="typing.Any">Any</span>, <span title="int">int</span>], <span title="object">object</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4103,7 +4103,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.collecting.collector.T">T</span>], <span title="fpstreams.collecting.collector.V">V</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.collecting.collector.T">T</span>], <span title="fpstreams.core.collecting.collector.V">V</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4119,7 +4119,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
                 <code>zero</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.collecting.collector.S">S</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.core.collecting.collector.S">S</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4135,7 +4135,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
                 <code>add</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.collecting.collector.S">S</span>, <span title="fpstreams.collecting.collector.V">V</span>], <span title="fpstreams.collecting.collector.S">S</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.collecting.collector.S">S</span>, <span title="fpstreams.core.collecting.collector.V">V</span>], <span title="fpstreams.core.collecting.collector.S">S</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4151,7 +4151,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
                 <code>divide</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.collecting.collector.S">S</span>, <span title="int">int</span>], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.collecting.collector.S">S</span>, <span title="int">int</span>], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4167,7 +4167,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
                 <code>empty</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4183,7 +4183,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
                 <code>combine</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.collecting.collector.S">S</span>, <span title="fpstreams.collecting.collector.S">S</span>], <span title="fpstreams.collecting.collector.S">S</span>] | None</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.collecting.collector.S">S</span>, <span title="fpstreams.core.collecting.collector.S">S</span>], <span title="fpstreams.core.collecting.collector.S">S</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4214,7 +4214,7 @@ Use <code>averaging_with</code> to specify typed operations and an explicit empt
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="tuple">tuple</span>[<span title="fpstreams.collecting.collector.S">S</span>, <span title="int">int</span>], <span title="fpstreams.collecting.collector.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="tuple">tuple</span>[<span title="fpstreams.core.collecting.collector.S">S</span>, <span title="int">int</span>], <span title="fpstreams.core.collecting.collector.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4278,7 +4278,7 @@ count, and derived average are already zero. The returned object is the final mu
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4309,17 +4309,17 @@ count, and derived average are already zero. The returned object is the final mu
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <a class="autorefs autorefs-internal" title="fpstreams.SummaryStatistics
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <a class="autorefs autorefs-internal" title="fpstreams.SummaryStatistics
 
 
   
       dataclass
-   (fpstreams.collecting.collector.SummaryStatistics)" href="../errors/#fpstreams.SummaryStatistics">SummaryStatistics</a>, <a class="autorefs autorefs-internal" title="fpstreams.SummaryStatistics
+   (fpstreams.core.collecting.collector.SummaryStatistics)" href="../errors/#fpstreams.SummaryStatistics">SummaryStatistics</a>, <a class="autorefs autorefs-internal" title="fpstreams.SummaryStatistics
 
 
   
       dataclass
-   (fpstreams.collecting.collector.SummaryStatistics)" href="../errors/#fpstreams.SummaryStatistics">SummaryStatistics</a>]</code>
+   (fpstreams.core.collecting.collector.SummaryStatistics)" href="../errors/#fpstreams.SummaryStatistics">SummaryStatistics</a>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4378,7 +4378,7 @@ as a completed result. Later items offered by an adapter leave that result uncha
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.T">T</span> | None]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.T">T</span> | None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4431,7 +4431,7 @@ as a completed result. Later items offered by an adapter leave that result uncha
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.collecting.collector.T">T</span> | None]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.collecting.collector.T">T</span> | None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4517,7 +4517,7 @@ as a completed result. Later items offered by an adapter leave that result uncha
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>], <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>], <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4637,7 +4637,7 @@ oldest; a zero count retains nothing.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="collections.deque">deque</span>[<span title="fpstreams.collecting.collector.T">T</span>], <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="collections.deque">deque</span>[<span title="fpstreams.core.collecting.collector.T">T</span>], <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4724,7 +4724,7 @@ collection early so finishing can raise without pulling a third.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.collecting.collector.T">T</span>], <span title="fpstreams.collecting.collector.T">T</span> | None]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="list">list</span>[<span title="fpstreams.core.collecting.collector.T">T</span>], <span title="fpstreams.core.collecting.collector.T">T</span> | None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4809,7 +4809,7 @@ it. Selector errors and unhashable keys propagate.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4825,7 +4825,7 @@ it. Selector errors and unhashable keys propagate.</p>
                 <code>value</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4872,7 +4872,7 @@ it. Selector errors and unhashable keys propagate.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.collecting.collector.T">T</span>, <span title="dict">dict</span>[<span title="fpstreams.collecting.collector.K">K</span>, <span title="fpstreams.collecting.collector.V">V</span>], <span title="dict">dict</span>[<span title="fpstreams.collecting.collector.K">K</span>, <span title="fpstreams.collecting.collector.V">V</span>]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.collecting.collector.T">T</span>, <span title="dict">dict</span>[<span title="fpstreams.core.collecting.collector.K">K</span>, <span title="fpstreams.core.collecting.collector.V">V</span>], <span title="dict">dict</span>[<span title="fpstreams.core.collecting.collector.K">K</span>, <span title="fpstreams.core.collecting.collector.V">V</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4962,7 +4962,7 @@ entry per input row.</p>
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="collections.abc.Mapping">Mapping</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>], <span title="fpstreams.collecting.collector._ColumnsState">_ColumnsState</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="list">list</span>[<span title="typing.Any">Any</span>]]]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="collections.abc.Mapping">Mapping</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>], <span title="fpstreams.core.collecting.collector._ColumnsState">_ColumnsState</span>, <span title="dict">dict</span>[<span title="str">str</span>, <span title="list">list</span>[<span title="typing.Any">Any</span>]]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5094,7 +5094,7 @@ propagate comparison errors. These aggregators declare no merge laws. See the
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code></p>
+   (fpstreams.core.collecting._collector_base.Collector)" href="#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code></p>
 
 
 

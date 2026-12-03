@@ -1476,7 +1476,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#fpstreams.tabular.GroupedRows" class="md-nav__link">
+  <a href="#fpstreams.data.tabular.GroupedRows" class="md-nav__link">
     <span class="md-ellipsis">
       
         GroupedRows
@@ -1488,7 +1488,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#fpstreams.tabular.GroupedRows.spill" class="md-nav__link">
+  <a href="#fpstreams.data.tabular.GroupedRows.spill" class="md-nav__link">
     <span class="md-ellipsis">
       
         spill
@@ -1499,7 +1499,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fpstreams.tabular.GroupedRows.aggregate" class="md-nav__link">
+  <a href="#fpstreams.data.tabular.GroupedRows.aggregate" class="md-nav__link">
     <span class="md-ellipsis">
       
         aggregate
@@ -2579,7 +2579,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#fpstreams.tabular.GroupedRows" class="md-nav__link">
+  <a href="#fpstreams.data.tabular.GroupedRows" class="md-nav__link">
     <span class="md-ellipsis">
       
         GroupedRows
@@ -2591,7 +2591,7 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
-  <a href="#fpstreams.tabular.GroupedRows.spill" class="md-nav__link">
+  <a href="#fpstreams.data.tabular.GroupedRows.spill" class="md-nav__link">
     <span class="md-ellipsis">
       
         spill
@@ -2602,7 +2602,7 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#fpstreams.tabular.GroupedRows.aggregate" class="md-nav__link">
+  <a href="#fpstreams.data.tabular.GroupedRows.aggregate" class="md-nav__link">
     <span class="md-ellipsis">
       
         aggregate
@@ -3061,7 +3061,7 @@ migration is opt-in. Each reached selector is called once per row.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="fpstreams.tabular.io.RowsIOMixin">RowsIOMixin</span>[<span title="fpstreams.tabular.rows.T">T</span>]</code>, <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.tabular.rows.T">T</span>]</code></p>
+              Bases: <code><span title="fpstreams.data.tabular.io.RowsIOMixin">RowsIOMixin</span>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>, <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code></p>
 
 
 
@@ -3262,7 +3262,7 @@ expression, and <code>SelectionError</code> behavior as the rest of Rows.</p>
                 <code>*selectors</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3414,7 +3414,7 @@ honored; NumPy 1.x treats it as a best-effort preference.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3598,7 +3598,7 @@ honored; NumPy 1.x treats it as a best-effort preference.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4260,7 +4260,7 @@ iterator, cursor, and connection.</p>
                 <code>connect</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.io.database.ConnectionFactory">ConnectionFactory</span></code>
+                  <code><span title="fpstreams.data.tabular.io.database.ConnectionFactory">ConnectionFactory</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4292,7 +4292,7 @@ iterator, cursor, and connection.</p>
                 <code>parameters</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.tabular.io.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.data.tabular.io.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4676,7 +4676,7 @@ dialect, delimiter, or quoting.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4855,7 +4855,7 @@ to restrict the reader's columns explicitly when that behavior is intended.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4977,7 +4977,7 @@ handles.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5077,7 +5077,7 @@ once at construction and treated as one-shot.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5203,7 +5203,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5318,7 +5318,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5450,7 +5450,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5633,7 +5633,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5691,7 +5691,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
                 <code>connect</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.io.database.ConnectionFactory">ConnectionFactory</span></code>
+                  <code><span title="fpstreams.data.tabular.io.database.ConnectionFactory">ConnectionFactory</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5723,7 +5723,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
                 <code>parameters</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.io.database.DBParameters">DBParameters</span></code>
+                  <code><span title="fpstreams.data.tabular.io.database.DBParameters">DBParameters</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5765,7 +5765,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5857,7 +5857,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
                 <code>parameters</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.io.database.DBParameters">DBParameters</span></code>
+                  <code><span title="fpstreams.data.tabular.io.database.DBParameters">DBParameters</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5931,7 +5931,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5974,7 +5974,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6024,7 +6024,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
                 <code>terminal</code>
             </td>
             <td>
-                  <code><span title="fpstreams.planning.native.TerminalName">TerminalName</span></code>
+                  <code><span title="fpstreams.engine.planning.backends.native.TerminalName">TerminalName</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6050,7 +6050,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.planning.explain.PlanExplanation">PlanExplanation</span></code>
+                  <code><span title="fpstreams.engine.planning.explain.PlanExplanation">PlanExplanation</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6093,7 +6093,7 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="list">list</span>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><span title="list">list</span>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6228,7 +6228,7 @@ fill missing values, or infer a common schema.</p>
                 <code>*others</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.tabular.rows.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.tabular.rows.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.data.tabular.rows.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.data.tabular.rows.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6254,7 +6254,7 @@ fill missing values, or infer a common schema.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6297,7 +6297,7 @@ fill missing values, or infer a common schema.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.tabular.rows.T">T</span></code>
+                  <code><span title="fpstreams.data.tabular.rows.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6363,7 +6363,7 @@ fill missing values, or infer a common schema.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.tabular.rows.T">T</span></code>
+                  <code><span title="fpstreams.data.tabular.rows.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6437,7 +6437,7 @@ fill missing values, or infer a common schema.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6511,7 +6511,7 @@ fill missing values, or infer a common schema.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6559,7 +6559,7 @@ fill missing values, or infer a common schema.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6585,7 +6585,7 @@ fill missing values, or infer a common schema.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6635,7 +6635,7 @@ unchanged.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.tabular.rows.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.data.tabular.rows.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6661,7 +6661,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6709,7 +6709,7 @@ unchanged.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.tabular.rows.T">T</span>], <span title="fpstreams.tabular.rows.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.data.tabular.rows.T">T</span>], <span title="fpstreams.data.tabular.rows.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6735,7 +6735,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.tabular.rows.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.data.tabular.rows.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6783,7 +6783,7 @@ unchanged.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.tabular.rows.T">T</span>], <span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.tabular.rows.R">R</span>]]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.data.tabular.rows.T">T</span>], <span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.data.tabular.rows.R">R</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6809,7 +6809,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.tabular.rows.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="fpstreams.data.tabular.rows.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6861,7 +6861,7 @@ unchanged.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.tabular.rows.T">T</span>], <span title="bool">bool</span>] | None</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.data.tabular.rows.T">T</span>], <span title="bool">bool</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6903,7 +6903,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6951,7 +6951,7 @@ unchanged.</p>
                 <code>**columns</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6977,7 +6977,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7051,7 +7051,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7125,7 +7125,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7201,7 +7201,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7275,7 +7275,7 @@ unchanged.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7327,7 +7327,7 @@ unchanged.</p>
                 <code>*selectors</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7387,7 +7387,7 @@ actual absence for custom row protocols. None values remain null.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7440,7 +7440,7 @@ actual absence for custom row protocols. None values remain null.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7498,7 +7498,7 @@ actual absence for custom row protocols. None values remain null.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7590,7 +7590,7 @@ actual absence for custom row protocols. None values remain null.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7700,7 +7700,7 @@ actual absence for custom row protocols. None values remain null.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7755,7 +7755,7 @@ actual absence for custom row protocols. None values remain null.</p>
                 <code>index</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | <span title="tuple">tuple</span>[<span title="fpstreams.expressions.selectors.Selector">Selector</span>, ...]</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | <span title="tuple">tuple</span>[<span title="fpstreams.core.expressions.selectors.Selector">Selector</span>, ...]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7771,7 +7771,7 @@ actual absence for custom row protocols. None values remain null.</p>
                 <code>columns</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7787,7 +7787,7 @@ actual absence for custom row protocols. None values remain null.</p>
                 <code>values</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7845,7 +7845,7 @@ actual absence for custom row protocols. None values remain null.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7911,7 +7911,7 @@ actual absence for custom row protocols. None values remain null.</p>
                 <code>**named</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7937,7 +7937,7 @@ actual absence for custom row protocols. None values remain null.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7991,7 +7991,7 @@ actual absence for custom row protocols. None values remain null.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8065,7 +8065,7 @@ actual absence for custom row protocols. None values remain null.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8121,7 +8121,7 @@ temporary files after completion, failure, or downstream short-circuit.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8195,7 +8195,7 @@ temporary files after completion, failure, or downstream short-circuit.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8251,7 +8251,7 @@ temporary files after completion, failure, or downstream short-circuit.</p>
 
   
       dataclass
-   (fpstreams.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
+   (fpstreams.core.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8277,7 +8277,7 @@ temporary files after completion, failure, or downstream short-circuit.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8327,7 +8327,7 @@ temporary files after completion, failure, or downstream short-circuit.</p>
                 <code>*selectors</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8343,7 +8343,7 @@ temporary files after completion, failure, or downstream short-circuit.</p>
                 <code>**named</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8369,7 +8369,7 @@ temporary files after completion, failure, or downstream short-circuit.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.tabular.GroupedRows (fpstreams.tabular.grouped.GroupedRows)" href="#fpstreams.tabular.GroupedRows">GroupedRows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.data.tabular.GroupedRows (fpstreams.data.tabular.grouped.GroupedRows)" href="#fpstreams.data.tabular.GroupedRows">GroupedRows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8422,7 +8422,7 @@ including one row of lookahead. No sorting is performed.</p>
                 <code>*selectors</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8438,7 +8438,7 @@ including one row of lookahead. No sorting is performed.</p>
                 <code>**named</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8464,7 +8464,7 @@ including one row of lookahead. No sorting is performed.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.tabular.GroupedRows (fpstreams.tabular.grouped.GroupedRows)" href="#fpstreams.tabular.GroupedRows">GroupedRows</a>[<span title="fpstreams.tabular.rows.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.data.tabular.GroupedRows (fpstreams.data.tabular.grouped.GroupedRows)" href="#fpstreams.data.tabular.GroupedRows">GroupedRows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8565,7 +8565,7 @@ sides. Set partitions to use bounded-memory hash partitioning through temporary 
                 <code>other</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="typing.Any">Any</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="typing.Any">Any</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="../flow/#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8581,7 +8581,7 @@ sides. Set partitions to use bounded-memory hash partitioning through temporary 
                 <code>on</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.join.JoinSelector">JoinSelector</span> | None</code>
+                  <code><span title="fpstreams.data.tabular.join.JoinSelector">JoinSelector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8597,7 +8597,7 @@ sides. Set partitions to use bounded-memory hash partitioning through temporary 
                 <code>left_on</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.join.JoinSelector">JoinSelector</span> | None</code>
+                  <code><span title="fpstreams.data.tabular.join.JoinSelector">JoinSelector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8613,7 +8613,7 @@ sides. Set partitions to use bounded-memory hash partitioning through temporary 
                 <code>right_on</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.join.JoinSelector">JoinSelector</span> | None</code>
+                  <code><span title="fpstreams.data.tabular.join.JoinSelector">JoinSelector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8661,7 +8661,7 @@ sides. Set partitions to use bounded-memory hash partitioning through temporary 
                 <code>validate</code>
             </td>
             <td>
-                  <code><span title="fpstreams.tabular.join.JoinValidation">JoinValidation</span></code>
+                  <code><span title="fpstreams.data.tabular.join.JoinValidation">JoinValidation</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8716,7 +8716,7 @@ unique right keys, 1:1 requires both, and m:m permits duplicates on both sides.<
 
   
       dataclass
-   (fpstreams.tabular.spill_limits.SpillLimits)" href="../errors/#fpstreams.SpillLimits">SpillLimits</a> | None</code>
+   (fpstreams.data.tabular.external.spill_limits.SpillLimits)" href="../errors/#fpstreams.SpillLimits">SpillLimits</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8742,7 +8742,7 @@ unique right keys, 1:1 requires both, and m:m permits duplicates on both sides.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8840,8 +8840,8 @@ expected.</p>
 
 
 
-<h2 id="fpstreams.tabular.GroupedRows" class="doc doc-heading">
-            <span class="doc doc-object-name doc-class-name">fpstreams.tabular.GroupedRows</span>
+<h2 id="fpstreams.data.tabular.GroupedRows" class="doc doc-heading">
+            <span class="doc doc-object-name doc-class-name">fpstreams.data.tabular.GroupedRows</span>
 
 
 </h2>
@@ -8849,7 +8849,7 @@ expected.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.tabular.grouped.T">T</span>]</code></p>
+              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.data.tabular.grouped.T">T</span>]</code></p>
 
 
 
@@ -8879,7 +8879,7 @@ expected.</p>
 <div class="doc doc-object doc-function">
 
 
-<h3 id="fpstreams.tabular.GroupedRows.spill" class="doc doc-heading">
+<h3 id="fpstreams.data.tabular.GroupedRows.spill" class="doc doc-heading">
             <span class="doc doc-object-name doc-function-name">spill</span>
 
 
@@ -8950,7 +8950,7 @@ expected.</p>
 
   
       dataclass
-   (fpstreams.tabular.spill_limits.SpillLimits)" href="../errors/#fpstreams.SpillLimits">SpillLimits</a> | None</code>
+   (fpstreams.data.tabular.external.spill_limits.SpillLimits)" href="../errors/#fpstreams.SpillLimits">SpillLimits</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8976,7 +8976,7 @@ expected.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.tabular.GroupedRows (fpstreams.tabular.grouped.GroupedRows)" href="#fpstreams.tabular.GroupedRows">GroupedRows</a>[<span title="fpstreams.tabular.grouped.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.data.tabular.GroupedRows (fpstreams.data.tabular.grouped.GroupedRows)" href="#fpstreams.data.tabular.GroupedRows">GroupedRows</a>[<span title="fpstreams.data.tabular.grouped.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8995,7 +8995,7 @@ expected.</p>
 <div class="doc doc-object doc-function">
 
 
-<h3 id="fpstreams.tabular.GroupedRows.aggregate" class="doc doc-heading">
+<h3 id="fpstreams.data.tabular.GroupedRows.aggregate" class="doc doc-heading">
             <span class="doc doc-object-name doc-function-name">aggregate</span>
 
 
@@ -9032,7 +9032,7 @@ expected.</p>
 
   
       dataclass
-   (fpstreams.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
+   (fpstreams.core.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9058,7 +9058,7 @@ expected.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">

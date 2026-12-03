@@ -4436,7 +4436,7 @@ Bounded reads remain lazy, and an identity <code>count()</code> returns the exac
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="fpstreams.streams.flow_terminals.FlowTerminalsMixin">FlowTerminalsMixin</span>[<span title="fpstreams.streams.flow.T">T</span>]</code>, <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.streams.flow.T">T</span>]</code></p>
+              Bases: <code><span title="fpstreams.core.streams.flow_terminals.FlowTerminalsMixin">FlowTerminalsMixin</span>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>, <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.core.streams.flow.T">T</span>]</code></p>
 
 
 
@@ -4514,7 +4514,7 @@ Bounded reads remain lazy, and an identity <code>count()</code> returns the exac
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="list">list</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>]</code>
+                  <code><span title="list">list</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4557,7 +4557,7 @@ Bounded reads remain lazy, and an identity <code>count()</code> returns the exac
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="tuple">tuple</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>, ...]</code>
+                  <code><span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>, ...]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4600,7 +4600,7 @@ Bounded reads remain lazy, and an identity <code>count()</code> returns the exac
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="set">set</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>]</code>
+                  <code><span title="set">set</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5272,7 +5272,7 @@ two or more numeric items add sample standard deviation as <code>std</code>.</p>
 
   
       dataclass
-   (fpstreams.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
+   (fpstreams.core.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5371,12 +5371,12 @@ and return a dictionary.</p>
                 <code>collector</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>]], <span title="fpstreams.streams.flow_terminals.C">C</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Collector
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>]], <span title="fpstreams.core.streams.flow_terminals.C">C</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Collector
 
 
   
       dataclass
-   (fpstreams.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="fpstreams.streams.flow_terminals.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.streams.flow_terminals.C">C</span>] | None</code>
+   (fpstreams.core.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.streams.flow_terminals.C">C</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5397,7 +5397,7 @@ and return a dictionary.</p>
 
   
       dataclass
-   (fpstreams.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="fpstreams.streams.flow_terminals.T">T</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
+   (fpstreams.core.collecting.collector.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>, <span title="typing.Any">Any</span>, <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5423,7 +5423,7 @@ and return a dictionary.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.C">C</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]</code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.C">C</span> | <span title="dict">dict</span>[<span title="str">str</span>, <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5547,7 +5547,7 @@ relational join.</p>
                 <code>action</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5600,7 +5600,7 @@ relational join.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5626,7 +5626,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="tuple">tuple</span>[<span title="list">list</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="list">list</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>]]</code>
+                  <code><span title="tuple">tuple</span>[<span title="list">list</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="list">list</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5745,7 +5745,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.AsyncFlow" href="../async_flow/#fpstreams.AsyncFlow">AsyncFlow</a>[<span title="fpstreams.streams.flow_terminals.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.AsyncFlow" href="../async_flow/#fpstreams.AsyncFlow">AsyncFlow</a>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5805,7 +5805,7 @@ relational join.</p>
               </div>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals._MISSING">_MISSING</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals._MISSING">_MISSING</span></code>
             </td>
           </tr>
       </tbody>
@@ -5823,7 +5823,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -5906,7 +5906,7 @@ relational join.</p>
               </div>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals._MISSING">_MISSING</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals._MISSING">_MISSING</span></code>
             </td>
           </tr>
       </tbody>
@@ -5924,7 +5924,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6001,7 +6001,7 @@ relational join.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6025,7 +6025,7 @@ relational join.</p>
               </div>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals._MISSING">_MISSING</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals._MISSING">_MISSING</span></code>
             </td>
           </tr>
       </tbody>
@@ -6043,7 +6043,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6114,7 +6114,7 @@ relational join.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6188,7 +6188,7 @@ relational join.</p>
                 <code>value</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.T">T</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6290,7 +6290,7 @@ relational join.</p>
               </div>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals._MISSING">_MISSING</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals._MISSING">_MISSING</span></code>
             </td>
           </tr>
       </tbody>
@@ -6308,7 +6308,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.T">T</span> | <span title="typing.Any">Any</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6776,7 +6776,7 @@ relational join.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6802,7 +6802,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.T">T</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6850,7 +6850,7 @@ relational join.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6876,7 +6876,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals.T">T</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6940,7 +6940,7 @@ relational join.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6966,7 +6966,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="list">list</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>]</code>
+                  <code><span title="list">list</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7032,7 +7032,7 @@ relational join.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7058,7 +7058,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="list">list</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>]</code>
+                  <code><span title="list">list</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7106,7 +7106,7 @@ relational join.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7132,7 +7132,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="tuple">tuple</span>[<span title="fpstreams.streams.flow_terminals.T">T</span>, <span title="fpstreams.streams.flow_terminals.T">T</span>]</code>
+                  <code><span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow_terminals.T">T</span>, <span title="fpstreams.core.streams.flow_terminals.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7203,7 +7203,7 @@ relational join.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7277,7 +7277,7 @@ relational join.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7351,7 +7351,7 @@ relational join.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7428,7 +7428,7 @@ relational join.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="typing.Any">Any</span>, <span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="typing.Any">Any</span>, <span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7452,7 +7452,7 @@ relational join.</p>
               </div>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals._MISSING">_MISSING</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals._MISSING">_MISSING</span></code>
             </td>
           </tr>
       </tbody>
@@ -7546,7 +7546,7 @@ relational join.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.T">T</span>, <span title="typing.Any">Any</span>], <span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.T">T</span>, <span title="typing.Any">Any</span>], <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7570,7 +7570,7 @@ relational join.</p>
               </div>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow_terminals._MISSING">_MISSING</span></code>
+                  <code><span title="fpstreams.core.streams.flow_terminals._MISSING">_MISSING</span></code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -7690,7 +7690,7 @@ relational join.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7706,7 +7706,7 @@ relational join.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow_terminals.R">R</span>, <span title="fpstreams.streams.flow_terminals.T">T</span>], <span title="fpstreams.streams.flow_terminals.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow_terminals.R">R</span>, <span title="fpstreams.core.streams.flow_terminals.T">T</span>], <span title="fpstreams.core.streams.flow_terminals.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7722,7 +7722,7 @@ relational join.</p>
                 <code>initializer</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.streams.flow_terminals.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.core.streams.flow_terminals.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7748,7 +7748,7 @@ relational join.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="dict">dict</span>[<span title="typing.Any">Any</span>, <span title="fpstreams.streams.flow_terminals.R">R</span>]</code>
+                  <code><span title="dict">dict</span>[<span title="typing.Any">Any</span>, <span title="fpstreams.core.streams.flow_terminals.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7796,7 +7796,7 @@ relational join.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7875,7 +7875,7 @@ count; the item itself is counted when omitted.</p>
                 <code>*items</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.R">R</span></code>
+                  <code><span title="fpstreams.core.streams.flow.R">R</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7901,7 +7901,7 @@ count; the item itself is counted when omitted.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7953,7 +7953,7 @@ count; the item itself is counted when omitted.</p>
                 <code>source</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7980,7 +7980,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8027,7 +8027,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8079,7 +8079,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
                 <code>value</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.R">R</span> | None</code>
+                  <code><span title="fpstreams.core.streams.flow.R">R</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8105,7 +8105,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8157,7 +8157,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
                 <code>seed</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.R">R</span></code>
+                  <code><span title="fpstreams.core.streams.flow.R">R</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8173,7 +8173,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.R">R</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.R">R</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8199,7 +8199,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8251,7 +8251,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
                 <code>supplier</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8277,7 +8277,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8331,7 +8331,7 @@ remain one-shot; other iterables can be evaluated repeatedly.</p>
                 <code>seed</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.C">C</span></code>
+                  <code><span title="fpstreams.core.streams.flow.C">C</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8348,7 +8348,7 @@ seed or <code>flow.defer</code> when each evaluation needs fresh mutable state.<
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.C">C</span>], <span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.R">R</span>, <span title="fpstreams.streams.flow.C">C</span>] | None]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.C">C</span>], <span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.R">R</span>, <span title="fpstreams.core.streams.flow.C">C</span>] | None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8375,7 +8375,7 @@ seed or <code>flow.defer</code> when each evaluation needs fresh mutable state.<
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8449,7 +8449,7 @@ the flow.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8475,7 +8475,7 @@ the flow.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8534,7 +8534,7 @@ creating unbounded work.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8566,7 +8566,7 @@ creating unbounded work.</p>
                 <code>backend</code>
             </td>
             <td>
-                  <code><span title="fpstreams.planning.sync.ParallelBackend">ParallelBackend</span></code>
+                  <code><span title="fpstreams.engine.planning.model.sync.ParallelBackend">ParallelBackend</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8644,7 +8644,7 @@ this executor or wait for unrelated tasks.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8750,7 +8750,7 @@ a <code>concurrent.futures.Executor</code>.</p>
                 <code>backend</code>
             </td>
             <td>
-                  <code><span title="fpstreams.planning.sync.ParallelBackend">ParallelBackend</span></code>
+                  <code><span title="fpstreams.engine.planning.model.sync.ParallelBackend">ParallelBackend</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8827,7 +8827,7 @@ cleans up only its own tasks and leaves the executor open.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8870,7 +8870,7 @@ cleans up only its own tasks and leaves the executor open.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8918,7 +8918,7 @@ cleans up only its own tasks and leaves the executor open.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], None]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8944,7 +8944,7 @@ cleans up only its own tasks and leaves the executor open.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8994,7 +8994,7 @@ requested.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9020,7 +9020,7 @@ requested.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9068,7 +9068,7 @@ requested.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="typing.Any">Any</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9094,7 +9094,7 @@ requested.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9146,7 +9146,7 @@ requested.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9173,7 +9173,7 @@ value is checked for <code>None</code>; without one, each item is checked direct
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9225,7 +9225,7 @@ encounter order.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow.R">R</span>]]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow.R">R</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9251,7 +9251,7 @@ encounter order.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9299,7 +9299,7 @@ encounter order.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.R">R</span> | None]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.R">R</span> | None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9325,7 +9325,7 @@ encounter order.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9373,7 +9373,7 @@ encounter order.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9399,7 +9399,7 @@ encounter order.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="typing.Any">Any</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9442,7 +9442,7 @@ encounter order.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9485,7 +9485,7 @@ encounter order.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9533,7 +9533,7 @@ encounter order.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9560,7 +9560,7 @@ key.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9614,7 +9614,7 @@ key.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9688,7 +9688,7 @@ key.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9742,7 +9742,7 @@ key.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9816,7 +9816,7 @@ key.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9872,7 +9872,7 @@ items bounded.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="typing.Any">Any</span>] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -9946,7 +9946,7 @@ items bounded.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10002,7 +10002,7 @@ items bounded.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span></code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10076,7 +10076,7 @@ items bounded.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10168,7 +10168,7 @@ items bounded.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, ...]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, ...]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10257,7 +10257,7 @@ Process callbacks and their inputs and results must be picklable.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, ...]], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, ...]], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10299,7 +10299,7 @@ Process callbacks and their inputs and results must be picklable.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10418,7 +10418,7 @@ Process callbacks and their inputs and results must be picklable.</p>
                 <code>get_size</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="int">int</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="int">int</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10426,7 +10426,7 @@ Process callbacks and their inputs and results must be picklable.</p>
               </div>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow._default_item_size">_default_item_size</span></code>
+                  <code><span title="fpstreams.core.streams.flow._default_item_size">_default_item_size</span></code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -10461,7 +10461,7 @@ singleton batch.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, ...]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, ...]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10585,7 +10585,7 @@ singleton batch.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, ...]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, ...]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10688,7 +10688,7 @@ produces one partial window; otherwise, partial trailing windows are omitted.</p
                 <code>combine</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10731,7 +10731,7 @@ Source values and returned aggregates must remain unchanged during iteration.</p
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10826,7 +10826,7 @@ constant per item; a stack transfer can take linear work in size.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10853,7 +10853,7 @@ omitted.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, ...]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, ...]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10896,7 +10896,7 @@ omitted.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.T">T</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.T">T</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10944,7 +10944,7 @@ omitted.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -10970,7 +10970,7 @@ omitted.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11044,7 +11044,7 @@ omitted.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="int">int</span>, <span title="fpstreams.streams.flow.T">T</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="int">int</span>, <span title="fpstreams.core.streams.flow.T">T</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11094,7 +11094,7 @@ omitted.</p>
                 <code>other</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow.U">U</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow.U">U</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11137,7 +11137,7 @@ lengths.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.U">U</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.U">U</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11187,7 +11187,7 @@ lengths.</p>
                 <code>other</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow.U">U</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow.U">U</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11229,7 +11229,7 @@ lengths.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span> | <span title="typing.Any">Any</span>, <span title="fpstreams.streams.flow.U">U</span> | <span title="typing.Any">Any</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span> | <span title="typing.Any">Any</span>, <span title="fpstreams.core.streams.flow.U">U</span> | <span title="typing.Any">Any</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11277,7 +11277,7 @@ lengths.</p>
                 <code>separator</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.T">T</span></code>
+                  <code><span title="fpstreams.core.streams.flow.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11303,7 +11303,7 @@ lengths.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11358,7 +11358,7 @@ Each input has at most one lookahead row; inputs are never sorted here.</p>
                 <code>other</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11374,7 +11374,7 @@ Each input has at most one lookahead row; inputs are never sorted here.</p>
                 <code>key</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11400,7 +11400,7 @@ Each input has at most one lookahead row; inputs are never sorted here.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11450,7 +11450,7 @@ weak references can remain reachable until that execution finishes.</p>
                 <code>*others</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11476,7 +11476,7 @@ weak references can remain reachable until that execution finishes.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11528,7 +11528,7 @@ both sources. An empty left source does not start the right source.</p>
                 <code>other</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.streams.flow.U">U</span>]</code>
+                  <code><span title="collections.abc.Iterable">Iterable</span>[<span title="fpstreams.core.streams.flow.U">U</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11570,7 +11570,7 @@ both sources. An empty left source does not start the right source.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.U">U</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.U">U</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11662,7 +11662,7 @@ both sources. An empty left source does not start the right source.</p>
                 <code>selector</code>
             </td>
             <td>
-                  <code><span title="fpstreams.expressions.selectors.Selector">Selector</span> | None</code>
+                  <code><span title="fpstreams.core.expressions.selectors.Selector">Selector</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11705,7 +11705,7 @@ both sources. An empty left source does not start the right source.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="int">int</span>, <span title="float">float</span> | None, <span title="float">float</span> | None]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="tuple">tuple</span>[<span title="int">int</span>, <span title="float">float</span> | None, <span title="float">float</span> | None]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11760,7 +11760,7 @@ take O(1), with additional rebuilds after severe cancellation.</p>
                 <code>initial</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.R">R</span></code>
+                  <code><span title="fpstreams.core.streams.flow.R">R</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11776,7 +11776,7 @@ take O(1), with additional rebuilds after severe cancellation.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.R">R</span>, <span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.R">R</span>, <span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11802,7 +11802,7 @@ take O(1), with additional rebuilds after severe cancellation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11852,7 +11852,7 @@ take O(1), with additional rebuilds after severe cancellation.</p>
                 <code>initial</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.C">C</span></code>
+                  <code><span title="fpstreams.core.streams.flow.C">C</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11869,7 +11869,7 @@ evaluation. Use <code>flow.defer</code> if mutable state must be freshly allocat
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.C">C</span>, <span title="fpstreams.streams.flow.T">T</span>], <span title="tuple">tuple</span>[<span title="fpstreams.streams.flow.C">C</span>, <span title="fpstreams.streams.flow.R">R</span>]]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.C">C</span>, <span title="fpstreams.core.streams.flow.T">T</span>], <span title="tuple">tuple</span>[<span title="fpstreams.core.streams.flow.C">C</span>, <span title="fpstreams.core.streams.flow.R">R</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11896,7 +11896,7 @@ Callbacks run sequentially even when the flow has parallel map defaults.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11974,7 +11974,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
                 <code>initial</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.R">R</span></code>
+                  <code><span title="fpstreams.core.streams.flow.R">R</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -11990,7 +11990,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.R">R</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.R">R</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12032,7 +12032,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12109,7 +12109,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
 
   
       dataclass
-   (fpstreams.planning.gather.Gatherer)" href="../gatherers/#fpstreams.Gatherer">Gatherer</a>[<span title="fpstreams.streams.flow.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.streams.flow.R">R</span>]</code>
+   (fpstreams.engine.planning.model.gather.Gatherer)" href="../gatherers/#fpstreams.Gatherer">Gatherer</a>[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="typing.Any">Any</span>, <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12135,7 +12135,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12186,7 +12186,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
                 <code>initializer</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12202,7 +12202,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.R">R</span>, <span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.R">R</span>, <span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12228,7 +12228,7 @@ for concurrent or repeated evaluations, as with <code>scan</code>.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12284,7 +12284,7 @@ the static contract; state values are not validated at runtime.</p>
                 <code>*values</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.T">T</span></code>
+                  <code><span title="fpstreams.core.streams.flow.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12310,7 +12310,7 @@ the static contract; state values are not validated at runtime.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12358,7 +12358,7 @@ the static contract; state values are not validated at runtime.</p>
                 <code>*values</code>
             </td>
             <td>
-                  <code><span title="fpstreams.streams.flow.T">T</span></code>
+                  <code><span title="fpstreams.core.streams.flow.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12384,7 +12384,7 @@ the static contract; state values are not validated at runtime.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12432,7 +12432,7 @@ the static contract; state values are not validated at runtime.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12458,7 +12458,7 @@ the static contract; state values are not validated at runtime.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12506,7 +12506,7 @@ the static contract; state values are not validated at runtime.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12532,7 +12532,7 @@ the static contract; state values are not validated at runtime.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12593,7 +12593,7 @@ the static contract; state values are not validated at runtime.</p>
                 <code>collapsible</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12609,12 +12609,12 @@ the static contract; state values are not validated at runtime.</p>
                 <code>merger</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Collector
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Collector
 
 
   
       dataclass
-   (fpstreams.collecting._collector_base.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="fpstreams.streams.flow.T">T</span>, <span title="fpstreams.streams.flow.C">C</span>, <span title="fpstreams.streams.flow.R">R</span>]</code>
+   (fpstreams.core.collecting._collector_base.Collector)" href="../collecting/#fpstreams.Collector">Collector</a>[<span title="fpstreams.core.streams.flow.T">T</span>, <span title="fpstreams.core.streams.flow.C">C</span>, <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12646,7 +12646,7 @@ or a <a class="autorefs autorefs-internal" title="fpstreams.Collector
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>] | <a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12707,7 +12707,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="fpstreams.streams.flow.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="fpstreams.core.streams.flow.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12733,7 +12733,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="../containers/#fpstreams.Result">Result</a>[<span title="fpstreams.streams.flow.R">R</span>]]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="../containers/#fpstreams.Result">Result</a>[<span title="fpstreams.core.streams.flow.R">R</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12782,7 +12782,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
                 <code>engine</code>
             </td>
             <td>
-                  <code><span title="fpstreams.planning.sync.Engine">Engine</span></code>
+                  <code><span title="fpstreams.engine.planning.model.sync.Engine">Engine</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12808,7 +12808,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12859,7 +12859,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
                 <code>terminal</code>
             </td>
             <td>
-                  <code><span title="fpstreams.planning.native.TerminalName">TerminalName</span></code>
+                  <code><span title="fpstreams.engine.planning.backends.native.TerminalName">TerminalName</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12885,7 +12885,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.planning.explain.PlanExplanation">PlanExplanation</span></code>
+                  <code><span title="fpstreams.engine.planning.explain.PlanExplanation">PlanExplanation</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -12975,7 +12975,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows" href="../rows/#fpstreams.Rows">Rows</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows" href="../rows/#fpstreams.Rows">Rows</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13229,7 +13229,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
 </h3>
 <div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">group_by</span><span class="p">(</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="n">selectors</span><span class="p">:</span> <span class="n">Selector</span><span class="p">,</span> <span class="o">**</span><span class="n">named</span><span class="p">:</span> <span class="n">Selector</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">fpstreams</span><span class="o">.</span><span class="n">tabular</span><span class="o">.</span><span class="n">GroupedRows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">fpstreams</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">tabular</span><span class="o">.</span><span class="n">GroupedRows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -13299,7 +13299,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13406,7 +13406,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13480,7 +13480,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13587,7 +13587,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13635,7 +13635,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13661,7 +13661,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13711,7 +13711,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13737,7 +13737,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13785,7 +13785,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.streams.flow.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -13811,7 +13811,7 @@ A finisher returning an awaitable emits that object without awaiting it.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.streams.flow.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Flow (fpstreams.core.streams.flow.Flow)" href="#fpstreams.Flow">Flow</a>[<span title="fpstreams.core.streams.flow.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">

@@ -1758,7 +1758,7 @@ successful value or an exception.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.primitives.option.T">T</span>]</code></p>
+              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.core.primitives.option.T">T</span>]</code></p>
 
 
 
@@ -1839,7 +1839,7 @@ or <a class="autorefs autorefs-internal" title="empty
                 <code>value</code>
             </td>
             <td>
-                  <code><span title="fpstreams.primitives.option.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.option.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -1870,7 +1870,7 @@ or <a class="autorefs autorefs-internal" title="empty
 
   
       dataclass
-   (fpstreams.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.primitives.option.T">T</span>]</code>
+   (fpstreams.core.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.core.primitives.option.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -1945,7 +1945,7 @@ or <a class="autorefs autorefs-internal" title="empty
                 <code>value</code>
             </td>
             <td>
-                  <code><span title="fpstreams.primitives.option.T">T</span> | None</code>
+                  <code><span title="fpstreams.core.primitives.option.T">T</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -1976,7 +1976,7 @@ or <a class="autorefs autorefs-internal" title="empty
 
   
       dataclass
-   (fpstreams.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.primitives.option.T">T</span>]</code>
+   (fpstreams.core.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.core.primitives.option.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2028,7 +2028,7 @@ or <a class="autorefs autorefs-internal" title="empty
 
   
       dataclass
-   (fpstreams.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.primitives.option.T">T</span>]</code>
+   (fpstreams.core.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.core.primitives.option.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2162,7 +2162,7 @@ or <a class="autorefs autorefs-internal" title="empty
                 <code>action</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.option.T">T</span>], None]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.option.T">T</span>], None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2215,7 +2215,7 @@ value produces a new empty option. Exceptions from <code>predicate</code> propag
                 <code>predicate</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.option.T">T</span>], <span title="bool">bool</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.option.T">T</span>], <span title="bool">bool</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2246,7 +2246,7 @@ value produces a new empty option. Exceptions from <code>predicate</code> propag
 
   
       dataclass
-   (fpstreams.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.primitives.option.T">T</span>]</code>
+   (fpstreams.core.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.core.primitives.option.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2296,7 +2296,7 @@ this method does not capture mapper exceptions.</p>
                 <code>mapper</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.option.T">T</span>], <span title="fpstreams.primitives.option.R">R</span> | None]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.option.T">T</span>], <span title="fpstreams.core.primitives.option.R">R</span> | None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2327,7 +2327,7 @@ this method does not capture mapper exceptions.</p>
 
   
       dataclass
-   (fpstreams.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.primitives.option.R">R</span>]</code>
+   (fpstreams.core.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.core.primitives.option.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2378,12 +2378,12 @@ passed through without additional wrapping or validation.</p>
                 <code>mapper</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.option.T">T</span>], <a class="autorefs autorefs-internal" title="fpstreams.Option
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.option.T">T</span>], <a class="autorefs autorefs-internal" title="fpstreams.Option
 
 
   
       dataclass
-   (fpstreams.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.primitives.option.R">R</span>]]</code>
+   (fpstreams.core.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.core.primitives.option.R">R</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2414,7 +2414,7 @@ passed through without additional wrapping or validation.</p>
 
   
       dataclass
-   (fpstreams.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.primitives.option.R">R</span>]</code>
+   (fpstreams.core.primitives.option.Option)" href="#fpstreams.Option">Option</a>[<span title="fpstreams.core.primitives.option.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2457,7 +2457,7 @@ passed through without additional wrapping or validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.primitives.option.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.option.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2528,7 +2528,7 @@ passed through without additional wrapping or validation.</p>
                 <code>other</code>
             </td>
             <td>
-                  <code><span title="fpstreams.primitives.option.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.option.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2554,7 +2554,7 @@ passed through without additional wrapping or validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.primitives.option.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.option.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2602,7 +2602,7 @@ passed through without additional wrapping or validation.</p>
                 <code>supplier</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.primitives.option.T">T</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.core.primitives.option.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2628,7 +2628,7 @@ passed through without additional wrapping or validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.primitives.option.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.option.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2702,7 +2702,7 @@ passed through without additional wrapping or validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.primitives.option.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.option.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2763,7 +2763,7 @@ passed through without additional wrapping or validation.</p>
 
     <div class="doc doc-contents first">
             <p class="doc doc-class-bases">
-              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.primitives.result.T">T</span>]</code></p>
+              Bases: <code><span title="typing.Generic">Generic</span>[<span title="fpstreams.core.primitives.result.T">T</span>]</code></p>
 
 
 
@@ -2873,7 +2873,7 @@ passed through without additional wrapping or validation.</p>
                 <code>value</code>
             </td>
             <td>
-                  <code><span title="fpstreams.primitives.result.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.result.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2899,7 +2899,7 @@ passed through without additional wrapping or validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2977,7 +2977,7 @@ passed through without additional wrapping or validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3031,7 +3031,7 @@ Exceptions outside the <code>Exception</code> hierarchy, such as <code>KeyboardI
                 <code>function</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[], <span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3057,7 +3057,7 @@ Exceptions outside the <code>Exception</code> hierarchy, such as <code>KeyboardI
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3193,7 +3193,7 @@ exception it raises becomes <code>Err</code>. A failed result returns itself unc
                 <code>mapper</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.result.T">T</span>], <span title="fpstreams.primitives.result.R">R</span>]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.result.T">T</span>], <span title="fpstreams.core.primitives.result.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3219,7 +3219,7 @@ exception it raises becomes <code>Err</code>. A failed result returns itself unc
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3269,7 +3269,7 @@ value is passed through without runtime type validation.</p>
                 <code>mapper</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.result.T">T</span>], <a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.R">R</span>]]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.result.T">T</span>], <a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.R">R</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3295,7 +3295,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3344,7 +3344,7 @@ value is passed through without runtime type validation.</p>
                 <code>mapper</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.result.T">T</span>], <a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.R">R</span>]]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.result.T">T</span>], <a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.R">R</span>]]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3370,7 +3370,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.R">R</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.R">R</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3447,7 +3447,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3523,7 +3523,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3572,7 +3572,7 @@ value is passed through without runtime type validation.</p>
                 <code>action</code>
             </td>
             <td>
-                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.primitives.result.T">T</span>], None]</code>
+                  <code><span title="collections.abc.Callable">Callable</span>[[<span title="fpstreams.core.primitives.result.T">T</span>], None]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3598,7 +3598,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3675,7 +3675,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.primitives.result.T">T</span>]</code>
+                  <code><a class="autorefs autorefs-internal" title="fpstreams.Result (fpstreams.core.primitives.result.Result)" href="#fpstreams.Result">Result</a>[<span title="fpstreams.core.primitives.result.T">T</span>]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3718,7 +3718,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.primitives.result.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.result.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3784,7 +3784,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.primitives.result.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.result.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3832,7 +3832,7 @@ value is passed through without runtime type validation.</p>
                 <code>default</code>
             </td>
             <td>
-                  <code><span title="fpstreams.primitives.result.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.result.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3858,7 +3858,7 @@ value is passed through without runtime type validation.</p>
       <tbody>
           <tr class="doc-section-item">
             <td>
-                  <code><span title="fpstreams.primitives.result.T">T</span></code>
+                  <code><span title="fpstreams.core.primitives.result.T">T</span></code>
             </td>
             <td>
               <div class="doc-md-description">
