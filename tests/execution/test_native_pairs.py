@@ -11,8 +11,8 @@ import pytest
 
 import fpstreams
 from fpstreams import agg, col, flow, lit
-from fpstreams.planning.source import Source, SourceCapabilities
-from fpstreams.runtime.failpoints import failpoint
+from fpstreams.engine.planning.model.source import Source, SourceCapabilities
+from fpstreams.engine.runtime.failpoints import failpoint
 
 
 def _dictionary_array(indices: list[int | None], values: list[object]) -> Any:
@@ -51,7 +51,7 @@ def test_arrow_dictionary_group_sum_stays_columnar_across_dictionary_layouts(
     differing_dictionaries: bool,
 ) -> None:
     """Canonical dictionaries, including null indices, must never box input rows."""
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     def forbidden_rows(_batch: object) -> list[dict[str, object]]:
         raise AssertionError("canonical dictionary grouping must stay columnar")
@@ -99,7 +99,7 @@ def test_arrow_dictionary_group_sum_declines_unsafe_dictionary_values(
     expected: list[dict[str, object]],
 ) -> None:
     """Noncanonical or unsupported dictionaries retain canonical Python grouping."""
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     pa = pytest.importorskip("pyarrow")
     if dictionary_case == "duplicate":
@@ -128,8 +128,8 @@ def test_arrow_dictionary_group_sum_active_failpoint_uses_canonical_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Instrumentation disables the dictionary specialization without changing results."""
-    from fpstreams.runtime.failpoints import failpoint
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted: list[int] = []
     convert_rows = arrow_adapter.batch_to_rows
@@ -155,7 +155,7 @@ def test_arrow_dictionary_guard_decline_does_not_reopen_native_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A speculative dictionary decline performs one native open before row fallback."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     pa = pytest.importorskip("pyarrow")
     native_opens = 0
@@ -342,7 +342,7 @@ def test_direct_pair_native_honors_replaced_public_aggregation_helper(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Public collector helpers remain authoritative over every native lane shape."""
-    pairs_module = sys.modules["fpstreams.streams.pairs"]
+    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
 
     def replacement(
         states: dict[str, int],
@@ -718,7 +718,7 @@ def test_pair_row_expression_group_sum_observes_replaced_python_boundaries(
 ) -> None:
     """Replaced source and expression boundaries remain observable through Python fallback."""
     from fpstreams import _native
-    from fpstreams.expressions.row import RowExpr
+    from fpstreams.core.expressions.row import RowExpr
 
     source = [(value, value + 1) for value in range(32)]
     key = col(0) % 2
@@ -874,7 +874,7 @@ def test_pair_row_expression_group_sum_declines_active_failpoints(
 ) -> None:
     """Active failpoints retain the observable Python execution path."""
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     def unexpected_native(*_arguments: object) -> object:
         raise AssertionError("an observed RowExpr group reached native execution")
@@ -1150,7 +1150,7 @@ def test_pair_row_expression_group_sum_keeps_opaque_callbacks_in_python(
 ) -> None:
     """Auto execution preserves opaque key-before-value callbacks exactly once per row."""
     from fpstreams import _native
-    from fpstreams.expressions.row import RowExpr
+    from fpstreams.core.expressions.row import RowExpr
 
     def unexpected_native(*_arguments: object) -> object:
         raise AssertionError("an opaque RowExpr group reached native execution")
@@ -1189,7 +1189,7 @@ def test_pair_row_expression_group_sum_keeps_opaque_callbacks_in_python(
 
 @pytest.mark.parametrize("kind", ["group", "merge", "join"])
 def test_sorted_execution_report_routes(kind, monkeypatch) -> None:
-    from fpstreams.execution import sorted_streams
+    from fpstreams.engine.execution.pipelines import sorted_streams
 
     calls = []
     if kind == "group":
@@ -1225,7 +1225,7 @@ def test_sorted_execution_report_routes(kind, monkeypatch) -> None:
 
 def test_optional_backend_fallback_contract(monkeypatch) -> None:
     from fpstreams import _native
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     monkeypatch.delattr(_native, "group_fixed_i64_rows_v1", raising=False)
     monkeypatch.delattr(_native, "group_fixed_i64_dict_rows_v1", raising=False)

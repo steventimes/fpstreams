@@ -384,7 +384,7 @@ points as in the general collector path, including when the output iterator is
 closed early. Release callbacks can therefore affect the next row or finisher as
 expected.
 
-::: fpstreams.tabular.GroupedRows
+::: fpstreams.data.tabular.GroupedRows
     options:
       members_order: source
       show_root_heading: true

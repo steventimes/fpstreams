@@ -25,17 +25,17 @@ import pytest
 
 import fpstreams
 from fpstreams import aflow
-from fpstreams.execution.asynchronous import execute_async_physical
-from fpstreams.physical.async_plan import compile_async_query
-from fpstreams.planning.source import Source
-from fpstreams.runtime.failpoints import failpoint, hit
-from fpstreams.runtime.limits import QueryLimits
-from fpstreams.runtime.metrics import QueryMetrics
-from fpstreams.runtime.query import QueryRuntime
-from fpstreams.runtime.resources import ResourceRegistry
-from fpstreams.runtime.tasks import TaskRole, TaskRuntime
-from fpstreams.storage.spill_store import SpillStore
-from fpstreams.streams.flow import flow
+from fpstreams.core.streams.flow import flow
+from fpstreams.data.storage.spill_store import SpillStore
+from fpstreams.engine.execution.asynchronous import execute_async_physical
+from fpstreams.engine.physical.async_plan import compile_async_query
+from fpstreams.engine.planning.model.source import Source
+from fpstreams.engine.runtime.failpoints import failpoint, hit
+from fpstreams.engine.runtime.limits import QueryLimits
+from fpstreams.engine.runtime.metrics import QueryMetrics
+from fpstreams.engine.runtime.ownership.query import QueryRuntime
+from fpstreams.engine.runtime.ownership.resources import ResourceRegistry
+from fpstreams.engine.runtime.ownership.tasks import TaskRole, TaskRuntime
 
 # --- Release and core environment contracts ---
 
@@ -356,7 +356,7 @@ def test_timer_arm_failpoint_releases_the_owned_task() -> None:
     async def scenario() -> None:
         runtime = TaskRuntime(QueryLimits(max_tasks=2), QueryMetrics())
         scope = runtime.scope("timer")
-        from fpstreams.execution.asynchronous.timers import TimerHandle
+        from fpstreams.engine.execution.asynchronous.timers import TimerHandle
 
         timer = TimerHandle(scope)
         with (
@@ -1124,7 +1124,7 @@ def test_browser_manifest_build_identity(tmp_path: Path, monkeypatch) -> None:
     tag_head = "f" * 40
     assert builder._build_provenance("2.1.0")["build"] == "development"
     tag_head = head
-    dirty = " M src/fpstreams/streams/flow.py"
+    dirty = " M src/fpstreams/core/streams/flow.py"
     assert builder._build_provenance("2.1.0")["dirty"] is True
     assert builder._build_provenance("2.1.0")["build"] == "development"
     dirty = ""

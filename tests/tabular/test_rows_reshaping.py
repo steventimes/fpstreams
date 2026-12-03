@@ -121,7 +121,7 @@ def test_rows_unpivot_preserves_exact_record_snapshots_and_protocol_fallback() -
 
 def test_row_expansions_share_one_sealed_terminal_plan_type() -> None:
     """The list terminal trusts one project plan, not an API-specific type allowlist."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
 
     exploded = fpstreams.rows([{"labels": [1, 2]}]).explode("labels", into="individual_label")
     unpivoted = fpstreams.rows([{"north": 1, "south": 2, "east": 3}]).unpivot(
@@ -149,7 +149,7 @@ def test_materialized_unpivot_keeps_exact_string_rows_on_the_direct_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Row width does not reject proven dictionaries; protocol keys still fall back."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     canonical_calls: list[tuple[str, int]] = []
     original_explode = rows_module._ExplodeExpansion.__call__
     original_unpivot = rows_module._UnpivotExpansion.__call__
@@ -213,9 +213,9 @@ def test_materialized_unpivot_sealed_appender_owns_one_shot_sources(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A list terminal can batch-expand one claimed source without reopening it."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original = rows_module._UnpivotExpansion.__call__
     canonical_calls = 0
 
@@ -529,7 +529,7 @@ def test_rows_pivot_native_gate_preserves_dynamic_and_instrumented_execution(
 ) -> None:
     """Python-only requests, upstream work, dynamic globals, and failpoints bypass native pivot."""
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     records = [{"site": 1, "metric": "cpu", "reading": 2}]
 
@@ -545,8 +545,8 @@ def test_rows_pivot_native_gate_preserves_dynamic_and_instrumented_execution(
         index="site", columns="metric", values="reading"
     ).to_list() == [{"site": 1, "cpu": 2}]
 
-    from fpstreams.streams.flow import Flow
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.data.tabular.rows import Rows
 
     class CustomRows(Rows[dict[str, object]]):
         def __iter__(self) -> Iterator[dict[str, object]]:
@@ -564,7 +564,7 @@ def test_rows_pivot_native_gate_preserves_dynamic_and_instrumented_execution(
     ).to_list() == [{"site": 3, "disk": 4}]
 
     pivoted = fpstreams.rows(records).pivot(index="site", columns="metric", values="reading")
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     monkeypatch.setattr(rows_module, "str", lambda _value: "renamed", raising=False)
     assert pivoted.to_list() == [{"site": 1, "renamed": 2}]
 
@@ -583,7 +583,7 @@ def test_rows_pivot_calls_live_field_selectors(
     monkeypatch: pytest.MonkeyPatch, engine: str, field: str, when: str, mutation: str
 ) -> None:
     """Direct dictionaries use the same live selector functions as other mappings."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     captured = {}
     closed = []
@@ -650,7 +650,7 @@ def test_rows_pivot_keeps_selector_global_callbacks(
     monkeypatch: pytest.MonkeyPatch, engine: str, raises: bool
 ) -> None:
     """Selector environment changes remain visible, including their original exceptions."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     record = {"id": 1, "column": "x", "value": 2}
     pipeline = (
         fpstreams.rows([record])
@@ -691,9 +691,9 @@ def test_rows_pivot_keeps_replaced_iteration_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pivot must consume the live opener, including its errors and iterator cleanup."""
-    from fpstreams.planning.source import Source
-    from fpstreams.streams.flow import Flow
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.data.tabular.rows import Rows
+    from fpstreams.engine.planning.model.source import Source
 
     rows = fpstreams.rows([{"id": 1, "metric": "reading", "value": 2}]).with_engine(engine)
     source = rows._flow._logical_plan.root.source
@@ -801,7 +801,7 @@ def test_rows_pivot_rechecks_dynamic_aggregate_objects_per_duplicate(
         events.append("callable")
         return canonical_callable(value)
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     monkeypatch.setattr(rows_module, "callable", tracked_callable, raising=False)
     pivoted = fpstreams.rows(
         [
@@ -835,7 +835,7 @@ def test_rows_pivot_truth_tests_callable_validation_once(
             return True
 
     decision = CallableDecision()
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     monkeypatch.setattr(rows_module, "callable", lambda _value: decision, raising=False)
 
     fpstreams.rows([{"sensor": 1, "channel": "heat", "reading": 2}]).pivot(
@@ -870,7 +870,7 @@ def test_rows_pivot_exact_reducer_observes_dynamic_callable_global(
         values="reading",
         aggregate=lambda left, right: left + right,
     )
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     monkeypatch.setattr(rows_module, "callable", lambda _value: False, raising=False)
 
     assert pivoted.to_list() == [{key_name: 1, "heat": 2}]
@@ -922,7 +922,7 @@ def test_rows_pivot_direct_gate_uses_saved_builtin_str_identity(
         def __contains__(self, _value: object) -> bool:
             raise RuntimeError("replacement selector containment")
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     monkeypatch.setattr(rows_module, "str", Selector, raising=False)
 
     fpstreams.rows([{"sensor": 1, "channel": "heat", "reading": 2}]).pivot(
@@ -983,7 +983,7 @@ def test_rows_pivot_uses_saved_builtin_str_identity_for_seen_columns(
             values=select_value,
         )
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     monkeypatch.setattr(rows_module, "str", ColumnName, raising=False)
     with pytest.raises(RuntimeError, match="column hash"):
         pivoted.to_list()
@@ -1156,7 +1156,7 @@ def test_rows_pivot_single_index_preserves_dynamic_constructors_and_mapping_prot
         events.append("zip")
         return canonical_zip(*iterables, **options)
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     monkeypatch.setattr(rows_module, "dict", tracked_dict, raising=False)
     monkeypatch.setattr(rows_module, "zip", tracked_zip, raising=False)
     records = [
@@ -1298,7 +1298,7 @@ def test_explode_exact_dict_sink_preserves_owned_outputs_and_record_protocol_fal
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exact dictionaries use owned snapshots while other records retain conversion."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     canonical_as_record = rows_module._as_record
     events: list[tuple[str, object]] = []
 
@@ -1483,7 +1483,7 @@ def test_explode_direct_field_bypasses_generated_selector_for_exact_dicts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Fully materialized exact dictionaries read top-level fields without a callback frame."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     selected_rows: list[object] = []
 
@@ -1986,7 +1986,7 @@ from importlib import import_module
 
 import fpstreams
 
-rows_module = import_module("fpstreams.tabular.rows")
+rows_module = import_module("fpstreams.data.tabular.rows")
 
 query = fpstreams.rows([{"profile": {"x": index}} for index in range(1_024)]).unnest("profile")
 events = []

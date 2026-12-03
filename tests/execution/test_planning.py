@@ -18,22 +18,14 @@ import pytest
 
 import fpstreams
 from fpstreams import aflow, agg, coalesce, col, fitem, flow, item, lit
-from fpstreams.collecting import Collector, Collectors
-from fpstreams.collecting.aggregate_program import NativeAggregateField, compile_aggregations
-from fpstreams.collecting.aggregation import prepare_aggregations
-from fpstreams.collecting.program import compile_collectors, run_collector_program
-from fpstreams.execution import physical
-from fpstreams.execution import physical as physical_executor
-from fpstreams.execution.pairs import dictionary as _pair_dict
-from fpstreams.execution.physical import (
-    PhysicalExecutionError,
-    execute_physical,
-    operations_from_physical_nodes,
-)
-from fpstreams.expressions import program as program_module
-from fpstreams.expressions import scalar
-from fpstreams.expressions.program import ExprEvaluator, ExprProgram, compile_expression
-from fpstreams.expressions.row_ir import (
+from fpstreams.core.collecting import Collector, Collectors
+from fpstreams.core.collecting.aggregate_program import NativeAggregateField, compile_aggregations
+from fpstreams.core.collecting.aggregation import prepare_aggregations
+from fpstreams.core.collecting.program import compile_collectors, run_collector_program
+from fpstreams.core.expressions import program as program_module
+from fpstreams.core.expressions import scalar
+from fpstreams.core.expressions.program import ExprEvaluator, ExprProgram, compile_expression
+from fpstreams.core.expressions.row_ir import (
     Binary,
     Call,
     Cast,
@@ -45,26 +37,38 @@ from fpstreams.expressions.row_ir import (
     PythonUDF,
     Unary,
 )
-from fpstreams.expressions.typed_ir import (
+from fpstreams.core.expressions.typed_ir import (
     Effect,
     ExpressionSource,
     TypedExpr,
     ValueType,
     lower_expression,
 )
-from fpstreams.physical.async_plan import compile_async_query
-from fpstreams.physical.compiled import ProgramFingerprint
-from fpstreams.physical.kernel_cache import KernelCache
-from fpstreams.physical.plan import (
+from fpstreams.data.tabular import rows
+from fpstreams.engine.execution.pairs import dictionary as _pair_dict
+from fpstreams.engine.execution.pipelines import physical
+from fpstreams.engine.execution.pipelines import physical as physical_executor
+from fpstreams.engine.execution.pipelines.physical import (
+    PhysicalExecutionError,
+    execute_physical,
+    operations_from_physical_nodes,
+)
+from fpstreams.engine.physical.async_plan import compile_async_query
+from fpstreams.engine.physical.compiled import ProgramFingerprint
+from fpstreams.engine.physical.kernel_cache import KernelCache
+from fpstreams.engine.physical.plan import (
     CompiledExpressionPhysicalNode,
     PhysicalNode,
     PhysicalPlan,
 )
-from fpstreams.physical.relational import (
-    JoinPhysicalNode,
+from fpstreams.engine.physical.relational import JoinPhysicalNode
+from fpstreams.engine.planning.compilation.compiler import compile_query
+from fpstreams.engine.planning.compilation.plan_cache import (
+    PhysicalPlanTemplate,
+    PlanCache,
+    PlanCacheKey,
 )
-from fpstreams.planning.compiler import compile_query
-from fpstreams.planning.logical import (
+from fpstreams.engine.planning.model.logical import (
     GlobalAggregateNode,
     GroupAggregateNode,
     JoinNode,
@@ -76,11 +80,9 @@ from fpstreams.planning.logical import (
     linear_pipeline,
     unary_chain,
 )
-from fpstreams.planning.plan_cache import PhysicalPlanTemplate, PlanCache, PlanCacheKey
-from fpstreams.planning.source import Source, SourceCapabilities
-from fpstreams.planning.sync import DropOp, FilterOp, MapOp, TakeOp
-from fpstreams.runtime.failpoints import failpoint
-from fpstreams.tabular import rows
+from fpstreams.engine.planning.model.source import Source, SourceCapabilities
+from fpstreams.engine.planning.model.sync import DropOp, FilterOp, MapOp, TakeOp
+from fpstreams.engine.runtime.failpoints import failpoint
 
 
 @pytest.mark.parametrize("raises", [False, True])
@@ -119,7 +121,7 @@ def test_native_frequency_iterator_stops_before_custom_key_protocols(raises: boo
     assert not exhausted
     assert key.calls == 0
     assert events == ["first", "boundary"]
-    from fpstreams.streams.flow_terminals import (
+    from fpstreams.core.streams.flow_terminals import (
         _prepend_frequency_boundary,
         _update_identity_frequency_counts,
     )
@@ -151,8 +153,8 @@ def test_numpy_frequency_iterator_preserves_runtime_error_ownership(
 
     import numpy as np
 
-    from fpstreams.execution import native
-    from fpstreams.runtime.query import QueryRuntime
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
     failure = RuntimeError(failure_kind)
     closes = []
@@ -225,7 +227,7 @@ def test_numpy_frequency_iterator_old_wheel_does_not_consume_twice(
     import numpy as np
 
     from fpstreams import _native
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     calls = []
     original = native.execute
@@ -253,8 +255,8 @@ def test_numpy_frequency_iterator_keeps_automatic_source_fallback(
 
     import numpy as np
 
-    from fpstreams.execution import native
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.planning.model.source import Source
 
     calls = []
     original_open = Source.open
@@ -294,7 +296,7 @@ def test_numpy_frequency_iterator_keeps_nan_payloads_and_signed_zero(engine: str
 def test_physical_forwarding_preserves_error_conversion_and_delegate_release(
     engine: str, failure_kind: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fpstreams.runtime.query import QueryRuntime
+    from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
     failure = StopIteration("factory") if failure_kind.endswith("stop") else RuntimeError("next")
     events = []
@@ -392,8 +394,9 @@ def test_physical_forwarding_retains_arrow_sort_delegate_on_error(
     import pyarrow as pa
 
     from fpstreams import rows
-    from fpstreams.execution import arrow, physical
-    from fpstreams.runtime.query import QueryRuntime
+    from fpstreams.engine.execution import arrow
+    from fpstreams.engine.execution.pipelines import physical
+    from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
     events, errors = [], []
     failure = StopIteration("sort factory") if kind == "factory_stop" else RuntimeError("sort next")
@@ -499,7 +502,7 @@ def test_compiler_binds_cached_expression_template_to_the_current_source() -> No
 
 def test_consume_physical_directly_owns_streaming_python_iteration(monkeypatch) -> None:
     """A sink can consume a selected Python plan without iterator forwarding layers."""
-    from fpstreams.planning.compiler import compile_iteration
+    from fpstreams.engine.planning.compilation.compiler import compile_iteration
 
     closed = False
 
@@ -526,7 +529,7 @@ def test_callable_map_filter_run_does_not_stack_builtin_iterators(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A common callable run executes in one loop instead of nested map/filter objects."""
-    from fpstreams.execution import sync
+    from fpstreams.engine.execution.pipelines import sync
 
     def reject_stacked_iterator(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("callable map/filter run used a stacked builtin iterator")
@@ -549,9 +552,9 @@ def test_consume_physical_falls_back_for_a_non_python_backend(monkeypatch) -> No
     """A non-Python decision remains owned by the canonical physical executor."""
     from dataclasses import replace
 
-    from fpstreams.physical.plan import BackendPayload
-    from fpstreams.planning.compiler import compile_iteration
-    from fpstreams.planning.native import EngineDecision
+    from fpstreams.engine.physical.plan import BackendPayload
+    from fpstreams.engine.planning.backends.native import EngineDecision
+    from fpstreams.engine.planning.compilation.compiler import compile_iteration
 
     plan = compile_iteration(flow([1])._query("iterate"))
     plan = replace(
@@ -573,8 +576,8 @@ def test_consume_physical_falls_back_for_a_non_python_backend(monkeypatch) -> No
 
 def test_consume_physical_preserves_source_open_stop_iteration_boundary() -> None:
     """Direct sinks retain the generator boundary around a failing source opener."""
-    from fpstreams.planning.compiler import compile_iteration
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.compilation.compiler import compile_iteration
+    from fpstreams.engine.planning.model.source import Source
 
     failure = StopIteration("source open stopped")
 
@@ -628,7 +631,7 @@ def test_rows_exact_map_stages_retain_query_bound_structural_descriptors() -> No
     """with_columns/select metadata must retain this query's exact selector identities."""
 
     from fpstreams import rows
-    from fpstreams.planning import arrow as arrow_planning
+    from fpstreams.engine.planning.backends import arrow as arrow_planning
 
     score = col("x") * 3 + col("y") - 1
     rows_query = rows([{"x": 1, "y": 2}]).with_columns(score=score).where(score=4)
@@ -662,7 +665,7 @@ def test_rows_exact_map_stages_retain_query_bound_structural_descriptors() -> No
 
 def test_pair_side_maps_retain_trusted_query_bound_descriptors() -> None:
     """Internal pair wrappers expose their exact side and original callback by identity."""
-    from fpstreams.planning.pairs import PairMapDescriptor
+    from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
 
     def map_key(value: str) -> str:
         return value.upper()
@@ -702,9 +705,9 @@ def test_pair_side_map_executor_skips_adapter_and_preserves_stop_iteration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Structured execution calls the original callback and retains map exhaustion semantics."""
-    from fpstreams.execution.sync import open_operations
-    from fpstreams.planning.pairs import PairMapDescriptor
-    from fpstreams.planning.sync import MapOp
+    from fpstreams.engine.execution.pipelines.sync import open_operations
+    from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
+    from fpstreams.engine.planning.model.sync import MapOp
 
     calls: list[int] = []
 
@@ -752,7 +755,7 @@ def test_pair_side_expressions_compile_once_per_execution(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pair-side scalar expressions resolve one evaluator instead of one per input row."""
-    from fpstreams.expressions.scalar import Expr, FExpr
+    from fpstreams.core.expressions.scalar import Expr, FExpr
 
     integer_compilations = 0
     float_compilations = 0
@@ -1099,7 +1102,7 @@ def test_pair_value_map_declines_native_sink_for_failpoints(
 ) -> None:
     """Failpoints retain the established Python value-map loop."""
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     endpoint = _native.pair_i64_value_map_to_dict_exact_prefix_v1
 
@@ -1124,7 +1127,7 @@ def test_pair_value_map_rechecks_live_guards_after_source_open(
 ) -> None:
     """Source opening cannot leave a stale native endpoint or scalar expression snapshot."""
     from fpstreams import _native
-    from fpstreams.planning.pairs import PairMapDescriptor
+    from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
     values = [(1, 2), (2, 3)]
@@ -1180,7 +1183,9 @@ def test_pair_value_map_explicitly_declines_duplicate_error_policy(
 def test_pair_value_map_native_signal_mutation_reaches_the_open_list_iterator() -> None:
     """A signal-time append remains visible to the already-open native iterator."""
 
-    from fpstreams.execution.pairs.dictionary import try_consume_pair_value_map_to_dict_opened
+    from fpstreams.engine.execution.pairs.dictionary import (
+        try_consume_pair_value_map_to_dict_opened,
+    )
 
     values: list[tuple[object, int]] = [(index % 8, 0) for index in range(500_000)]
     late = ("late", 2)
@@ -1213,7 +1218,7 @@ def test_pair_value_map_native_signal_mutation_reaches_the_open_list_iterator() 
 def test_pair_value_map_propagates_signal_keyboard_interrupt(engine: str) -> None:
     """Both native and canonical map sinks propagate asynchronous interruption."""
 
-    from fpstreams.execution.pairs.dictionary import (
+    from fpstreams.engine.execution.pairs.dictionary import (
         _consume_mapped_values,
         try_consume_pair_value_map_to_dict_opened,
     )
@@ -1291,7 +1296,7 @@ def test_pair_value_map_post_open_failpoint_closes_the_source_once(
     from contextlib import AbstractContextManager
 
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     values = [(1, 2), (2, 3)]
     entries = fpstreams.pairs(values).map_values(item * 2)
@@ -1359,9 +1364,9 @@ def test_pair_side_map_releases_previous_input_before_next_source_pull() -> None
     """The structured iterator retains no input pair beyond its mapped output."""
     from weakref import ReferenceType, ref
 
-    from fpstreams.execution.sync import open_operations
-    from fpstreams.planning.pairs import PairMapDescriptor
-    from fpstreams.planning.sync import MapOp
+    from fpstreams.engine.execution.pipelines.sync import open_operations
+    from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
+    from fpstreams.engine.planning.model.sync import MapOp
 
     class Pair:
         def __init__(self, key: str, value: int) -> None:
@@ -1402,9 +1407,9 @@ def test_pair_flat_map_retains_trusted_descriptor_and_skips_adapter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pair flat-map expands arguments directly on its exact internal fast path."""
-    from fpstreams.execution.sync import open_operations
-    from fpstreams.planning.pairs import PairFlatMapDescriptor
-    from fpstreams.planning.sync import FlatMapOp
+    from fpstreams.engine.execution.pipelines.sync import open_operations
+    from fpstreams.engine.planning.backends.pairs import PairFlatMapDescriptor
+    from fpstreams.engine.planning.model.sync import FlatMapOp
 
     calls: list[tuple[str, int]] = []
 
@@ -1436,7 +1441,7 @@ def test_pair_flat_map_retains_trusted_descriptor_and_skips_adapter(
 def test_pair_filters_retain_targets_and_preserve_access_order() -> None:
     """Each public pair filter exposes its exact target without touching another side."""
     import fpstreams
-    from fpstreams.planning.pairs import PairFilterDescriptor
+    from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
 
     class Pair:
         def __init__(self, events: list[str]) -> None:
@@ -1505,7 +1510,7 @@ def test_pair_filters_retain_targets_and_preserve_access_order() -> None:
 
 def test_pair_filter_accepts_a_row_expression_over_key_and_value() -> None:
     """A RowExpr receives the complete pair while ordinary callables keep two arguments."""
-    from fpstreams.planning.pairs import PairFilterDescriptor
+    from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
 
     expression = (fpstreams.col(0) + fpstreams.col(1)) % 2 == 0
     filtered = fpstreams.pairs([(1, 2), (2, 2), (3, 4)]).filter_pairs(expression)
@@ -1521,9 +1526,9 @@ def test_pair_filter_executor_skips_adapter_and_preserves_filter_exhaustion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Structured filtering bypasses its adapter and keeps truth and StopIteration semantics."""
-    from fpstreams.execution.sync import open_operations
-    from fpstreams.planning.pairs import PairFilterDescriptor
-    from fpstreams.planning.sync import FilterOp
+    from fpstreams.engine.execution.pipelines.sync import open_operations
+    from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
+    from fpstreams.engine.planning.model.sync import FilterOp
 
     def unexpected_adapter(
         _self: PairFilterDescriptor,
@@ -1563,9 +1568,9 @@ def test_pair_filter_truth_error_does_not_retain_its_input_pair() -> None:
     """A truth-test traceback must not keep the already-completed adapter input alive."""
     from weakref import ReferenceType, ref
 
-    from fpstreams.execution.sync import open_operations
-    from fpstreams.planning.pairs import PairFilterDescriptor
-    from fpstreams.planning.sync import FilterOp
+    from fpstreams.engine.execution.pipelines.sync import open_operations
+    from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
+    from fpstreams.engine.planning.model.sync import FilterOp
 
     class Pair:
         def __getitem__(self, index: int) -> str | int:
@@ -1690,7 +1695,7 @@ def test_arrow_prefix_retains_an_exact_query_bound_direct_projection() -> None:
     """A lone direct select carries ordered output/input names into Arrow execution."""
     pa = pytest.importorskip("pyarrow")
     from fpstreams import rows
-    from fpstreams.planning.arrow import ArrowProjectionSpec
+    from fpstreams.engine.planning.backends.arrow import ArrowProjectionSpec
 
     query = (
         rows.from_arrow(pa.table({"left": [1], "right": [2]}))
@@ -1783,10 +1788,10 @@ def test_arrow_first_prefix_accepts_only_complete_short_circuit_safe_shapes() ->
 
 def test_exact_i64_range_hint_normalizes_only_builtin_safe_comparisons() -> None:
     """The Parquet hint accepts exact i64 literals and never rewrites boundary operators."""
-    from fpstreams.expressions.row import RowExpr
-    from fpstreams.expressions.row_ir import Field
-    from fpstreams.planning.arrow import direct_exact_i64_range
-    from fpstreams.planning.sync import FilterOp
+    from fpstreams.core.expressions.row import RowExpr
+    from fpstreams.core.expressions.row_ir import Field
+    from fpstreams.engine.planning.backends.arrow import direct_exact_i64_range
+    from fpstreams.engine.planning.model.sync import FilterOp
 
     minimum = -(1 << 63)
     maximum = (1 << 63) - 1
@@ -1823,9 +1828,9 @@ def test_exact_i64_range_hint_normalizes_only_builtin_safe_comparisons() -> None
 def test_exact_rows_chain_compiles_to_one_query_bound_loop() -> None:
     """The common with_columns/where/select shape must have one statement-level row loop."""
     from fpstreams import rows
-    from fpstreams.execution._rows_fusion import compile_rows_fusion
-    from fpstreams.execution.physical import operations_from_physical_nodes
-    from fpstreams.execution.sync import open_operations
+    from fpstreams.engine.execution.pipelines._rows_fusion import compile_rows_fusion
+    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
+    from fpstreams.engine.execution.pipelines.sync import open_operations
 
     score = col("x") * 3 + col("y") - 1
     query = (
@@ -2024,8 +2029,8 @@ def test_native_row_filter_preserves_live_abs_resolution(
 def test_direct_row_filter_rejects_internal_dotted_field_nodes() -> None:
     """A dotted Field keeps canonical path lookup semantics even when manually constructed."""
     from fpstreams import rows
-    from fpstreams.expressions.row import RowExpr
-    from fpstreams.expressions.row_ir import Field
+    from fpstreams.core.expressions.row import RowExpr
+    from fpstreams.core.expressions.row_ir import Field
 
     records = [{"a": {"b": 0}, "a.b": 2} for _index in range(16_384)]
     dotted = RowExpr._from_node(Field("a.b"), "a.b")
@@ -2220,7 +2225,7 @@ def test_direct_row_filter_scope_keeps_small_and_forced_python_queries_canonical
 def test_direct_row_filter_declines_failpoints() -> None:
     """Active failpoints retain the canonical compiled-expression callback path."""
     from fpstreams import rows
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     query = rows([{"value": index} for index in range(16_384)]).where(col("value") >= 8_192)
 
@@ -2256,8 +2261,8 @@ def test_single_select_preserves_current_row_until_source_resumes() -> None:
 def test_small_direct_select_uses_builtin_map_until_codegen_can_amortize() -> None:
     """A simple projection avoids query-local AST cost while richer expressions still fuse."""
     from fpstreams import rows
-    from fpstreams.execution._rows_fusion import execute_rows_fusion
-    from fpstreams.execution.physical import operations_from_physical_nodes
+    from fpstreams.engine.execution.pipelines._rows_fusion import execute_rows_fusion
+    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
 
     direct = rows([{"id": 1, "value": 2}]).select("id", "value")._flow
     direct_plan = compile_query(direct._query("list"))
@@ -2321,7 +2326,7 @@ def test_compiler_cache_keeps_compiled_map_filter_and_negation_semantics_distinc
 
 def test_scalar_python_fusion_declines_unbounded_generated_programs() -> None:
     """A long stage chain must stay on the bounded canonical executor."""
-    from fpstreams.execution._scalar_fusion import compile_scalar_fusion
+    from fpstreams.engine.execution.pipelines._scalar_fusion import compile_scalar_fusion
 
     query = flow(range(2_048)).with_engine("python")
     for _ in range(33):
@@ -2339,7 +2344,7 @@ def test_compiler_cache_keeps_arrow_prefix_payloads_isolated_from_row_sources(
     """Arrow and ordinary row plans with matching expressions cannot exchange payloads."""
     pa = pytest.importorskip("pyarrow")
     from fpstreams import Flow, col, rows
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     records = [{"value": value} for value in range(64)]
     expression = col("value") + offset
@@ -2939,7 +2944,7 @@ def test_program_fingerprint_is_structural_and_address_free() -> None:
 def test_scalar_fingerprint_keeps_the_framed_binary_format(case: str, expected: str) -> None:
     """Stable fingerprints preserve integer width and each floating-point payload bit."""
 
-    from fpstreams.expressions.scalar import Expr, FExpr, fitem
+    from fpstreams.core.expressions.scalar import Expr, FExpr, fitem
 
     if case == "int_pipeline":
         expression = item * 3 + 1
@@ -3000,7 +3005,7 @@ def test_scalar_fingerprint_preserves_opcode_sign_and_width(
     family, opcode, integer_fingerprint, float_fingerprint
 ) -> None:
     """Opcode framing remains stable across the byte boundary and for wider integers."""
-    from fpstreams.expressions.scalar import Expr, FExpr
+    from fpstreams.core.expressions.scalar import Expr, FExpr
 
     expression = Expr.constant(1) if family == "integer" else FExpr.constant(1)
     operand = 1 << 257 if family == "integer" else -0.0
@@ -3023,7 +3028,7 @@ def test_program_fingerprint_frames_row_literals_without_delimiter_collisions() 
 
 def test_program_cache_isolates_float_nan_payloads_and_large_integer_constants() -> None:
 
-    from fpstreams.expressions.scalar import Expr, FExpr
+    from fpstreams.core.expressions.scalar import Expr, FExpr
 
     first_bits = bytes.fromhex("7ff80000000000a1")
     second_bits = bytes.fromhex("7ff80000000000b2")
@@ -3050,7 +3055,7 @@ def test_program_cache_isolates_float_nan_payloads_and_large_integer_constants()
 
 def test_explicit_python_nan_payload_is_stable_across_scalar_fusion_boundary() -> None:
 
-    from fpstreams.expressions.scalar import FExpr
+    from fpstreams.core.expressions.scalar import FExpr
 
     cached_bits = bytes.fromhex("7ff80000000000c3")
     expected_bits = bytes.fromhex("7ff80000000000d4")
@@ -3077,7 +3082,7 @@ def test_float_constant_sign_survives_instruction_and_evaluator_caches(
     first_negative: bool, depth: int
 ) -> None:
 
-    from fpstreams.expressions.scalar import FExpr, _compile_float_evaluator
+    from fpstreams.core.expressions.scalar import FExpr, _compile_float_evaluator
 
     _compile_float_evaluator.cache_clear()
     fingerprints = []
@@ -3102,7 +3107,7 @@ def test_float_constant_sign_is_independent_of_previously_compiled_plan(
     engine: str, first_negative: bool
 ) -> None:
 
-    from fpstreams.expressions.scalar import FExpr, _compile_float_evaluator
+    from fpstreams.core.expressions.scalar import FExpr, _compile_float_evaluator
 
     _compile_float_evaluator.cache_clear()
     for negative in (first_negative, not first_negative, first_negative):
@@ -3119,7 +3124,7 @@ def test_pair_float_constant_sign_keeps_the_native_value_map(
 ) -> None:
 
     from fpstreams import _native, fitem, pairs
-    from fpstreams.expressions.scalar import FExpr, _compile_float_evaluator
+    from fpstreams.core.expressions.scalar import FExpr, _compile_float_evaluator
 
     _compile_float_evaluator.cache_clear()
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
@@ -3144,7 +3149,7 @@ def test_pair_float_constant_sign_keeps_the_native_value_map(
 
 def test_float_evaluator_cache_distinguishes_explicit_signed_zero_instructions() -> None:
 
-    from fpstreams.expressions.scalar import FExpr, _compile_float_evaluator
+    from fpstreams.core.expressions.scalar import FExpr, _compile_float_evaluator
 
     _compile_float_evaluator.cache_clear()
     first = FExpr.constant(0.0)
@@ -3158,7 +3163,7 @@ def test_float_evaluator_cache_distinguishes_explicit_signed_zero_instructions()
 
 @pytest.mark.parametrize("numeric_type", [int, float], ids=["integer", "float"])
 def test_generated_expression_preserves_custom_constant_inspection_order(numeric_type) -> None:
-    from fpstreams.expressions.scalar import (
+    from fpstreams.core.expressions.scalar import (
         Expr,
         FExpr,
         _compile_float_evaluator,
@@ -3202,8 +3207,8 @@ def test_callback_program_has_no_compiled_fingerprint() -> None:
 
 @pytest.fixture
 def isolated_scalar_caches():
-    from fpstreams.expressions import scalar
-    from fpstreams.planning import compiler
+    from fpstreams.core.expressions import scalar
+    from fpstreams.engine.planning.compilation import compiler
 
     def clear():
         scalar._compile_int_evaluator.cache_clear()
@@ -3647,7 +3652,7 @@ def test_native_physical_execution_reuses_compiled_backend_decision(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Native dispatch receives the compiler's decision instead of selecting a backend again."""
-    from fpstreams import execution
+    from fpstreams.engine import execution
 
     physical = compile_query(flow(range(20)).map(item + 1)._query("list"))
 
@@ -3952,7 +3957,7 @@ def test_empty_relational_terminals_raise_the_public_empty_error(
 
 def test_relational_short_circuit_terminal_compiles_once_and_closes_sources(monkeypatch) -> None:
     """A relation terminal owns one plan and closes both branches after an early answer."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     events: list[str] = []
 

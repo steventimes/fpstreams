@@ -35,7 +35,7 @@ def observe_native(monkeypatch: pytest.MonkeyPatch) -> Callable[[str], list[int]
 
 
 def _reject_pair_iterator(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    from fpstreams.execution import sync
+    from fpstreams.engine.execution.pipelines import sync
 
     def unexpected(*_arguments: object) -> Iterator[object]:
         raise AssertionError("the final structured pair tail must be consumed directly")
@@ -228,7 +228,7 @@ def test_statistics_reject_numpy_complex_before_conversion_and_close_source(term
 
 @pytest.mark.parametrize("terminal", ["statistics", "rolling"])
 def test_numeric_fast_path_observes_live_classification(monkeypatch, terminal):
-    from fpstreams.collecting import statistics
+    from fpstreams.core.collecting import statistics
 
     calls = []
 
@@ -289,7 +289,7 @@ def test_shared_statistics_selects_and_converts_once_and_owns_fresh_state():
 def test_statistics_centered_variance_matches_exact_float_oracle(offset, scale):
     from fractions import Fraction
 
-    from fpstreams.collecting.statistics import compensated_mean
+    from fpstreams.core.collecting.statistics import compensated_mean
 
     values = [offset + scale * index for index in [0, 1, 2, 1, 3] * 17]
     exact = [Fraction(value) for value in values]
@@ -338,7 +338,7 @@ def test_centered_statistics_keep_nullable_group_state_across_spill_partitions(m
 
 
 def test_sketch_optional_import_is_lazy_and_preserves_nested_import_failures(monkeypatch):
-    from fpstreams.collecting import sketches
+    from fpstreams.core.collecting import sketches
 
     def missing(name):
         raise ModuleNotFoundError("absent", name="datasketches")
@@ -486,7 +486,7 @@ def test_bounded_collectors_normalize_index_counts_once_before_reuse(name, count
     ("operation", "count"), [("head", -1), ("tail", -1), ("partition", -1), ("partition", 0)]
 )
 def test_reducer_integer_indexes_keep_the_existing_nonnegative_or_positive_bounds(operation, count):
-    from fpstreams.collecting.reducer import run_partitioned_reducer
+    from fpstreams.core.collecting.reducer import run_partitioned_reducer
 
     bound = _IndexBound(count)
     with pytest.raises(ValueError):
@@ -513,7 +513,7 @@ def test_bounded_collectors_preserve_builtin_integer_bound_behavior(operation, c
 
 @pytest.mark.parametrize("operation", ["head", "tail", "partition"])
 def test_reducer_count_index_errors_precede_state_creation_and_source_open(operation):
-    from fpstreams.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
+    from fpstreams.core.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
 
     events = []
     failure = TypeError("integer count provider failed")
@@ -542,7 +542,7 @@ def test_reducer_count_index_errors_precede_state_creation_and_source_open(opera
 
 @pytest.mark.parametrize("bound", [1.5, 2.0, float("nan"), float("inf")])
 def test_partitioned_reducer_rejects_non_index_sizes_before_consumption(bound):
-    from fpstreams.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
+    from fpstreams.core.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
 
     events = []
 
@@ -563,7 +563,7 @@ def test_partitioned_reducer_rejects_non_index_sizes_before_consumption(bound):
 
 
 def test_partitioned_reducer_uses_normalized_index_size_without_changing_merge_order():
-    from fpstreams.collecting.reducer import LIST_LAWS, run_partitioned_reducer
+    from fpstreams.core.collecting.reducer import LIST_LAWS, run_partitioned_reducer
 
     calls = []
     bound = _IndexBound(2)
@@ -585,7 +585,7 @@ def test_partitioned_reducer_uses_normalized_index_size_without_changing_merge_o
 
 @pytest.mark.parametrize("assert_only", [False, True])
 def test_reducer_law_layouts_accept_and_report_normalized_index_sizes(assert_only):
-    from fpstreams.testing import assert_reducer_laws, check_reducer_laws
+    from fpstreams.core.testing import assert_reducer_laws, check_reducer_laws
 
     bounds = [_IndexBound(value) for value in (2, 3, 0, 5)]
     layouts = [(bounds[0], bounds[1]), (bounds[2], bounds[3])]
@@ -668,7 +668,7 @@ async def test_async_named_aggregate_accepts_composed_collectors_and_closes() ->
 
 @pytest.mark.parametrize("mode", ["flow", "pairs", "grouped"])
 def test_named_aggregate_does_not_trust_collector_native_metadata(mode: str) -> None:
-    from fpstreams.collecting.aggregation import NativeAggregation
+    from fpstreams.core.collecting.aggregation import NativeAggregation
 
     seen = []
     collector = fpstreams.Collector(
@@ -908,7 +908,7 @@ def test_multi_metric_grouping_observes_sibling_and_self_lifecycle_replacements(
         if value == 1:
             object.__setattr__(second, "done", lambda state: state >= 10)
         if value == 2:
-            from fpstreams.collecting._collector_base import _never_done
+            from fpstreams.core.collecting._collector_base import _never_done
 
             object.__setattr__(second, "done", _never_done)
             object.__setattr__(first, "step", lambda state, row: state + row["value"] * 10)
@@ -1107,7 +1107,7 @@ def test_collector_subclass_uses_inherited_live_lifecycle_fields() -> None:
 async def test_collapse_completed_collectors_observe_live_hooks_and_completion_truthiness(
     asynchronous,
 ):
-    from fpstreams.collecting._collector_base import _never_done
+    from fpstreams.core.collecting._collector_base import _never_done
 
     for resume in (False, True):
         events = []
@@ -1525,7 +1525,7 @@ def test_public_collectors_keep_step_failure_primary_when_input_close_fails(
 def test_teeing_merges_composed_partial_states_before_finishing() -> None:
     from fractions import Fraction
 
-    from fpstreams.collecting.program import compile_collectors
+    from fpstreams.core.collecting.program import compile_collectors
 
     finished = []
 
@@ -1979,7 +1979,7 @@ def test_pair_tail_to_dict_error_keeps_the_canonical_iterator(
     target: str,
 ) -> None:
     """Duplicate-error collection retains each structured tail's canonical iterator."""
-    from fpstreams.execution import sync
+    from fpstreams.engine.execution.pipelines import sync
 
     helper = "_map_pair_side" if target == "pair" else "_filter_pair_target"
     original = getattr(sync, helper)
@@ -2049,7 +2049,7 @@ def test_pair_tail_fusion_rechecks_consumer_after_source_open(
     tail: str,
 ) -> None:
     """A source-open mutation of PairDictConsumer.__call__ disables every tail fusion."""
-    from fpstreams.execution.pairs.dictionary import PairDictConsumer
+    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
 
     events: list[str] = []
     marker: dict[object, object] = {"sentinel": object()}
@@ -2222,7 +2222,7 @@ def test_pair_filter_to_dict_truth_exhaustion_closes_the_source(
 @pytest.mark.parametrize("side", ["value", "pair"])
 def test_pair_side_map_to_dict_retains_active_failpoint_boundaries(side: str) -> None:
     """Instrumentation keeps the canonical callback transition instead of using fusion."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     error = RuntimeError("stop before callback")
     pairs = fpstreams.pairs([("a", 1)])
@@ -2245,7 +2245,7 @@ def test_pair_structured_to_dict_rechecks_failpoints_activated_while_opening_sou
     """A source-open side effect can require instrumentation before the first callback."""
     from contextlib import AbstractContextManager
 
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     error = RuntimeError("stop before callback")
     callbacks: list[int] = []
@@ -2292,8 +2292,8 @@ def test_pair_structured_to_dict_rechecks_failpoints_activated_while_opening_sou
 @pytest.mark.parametrize("owner", ["pairs", "flow"])
 def test_pair_materializers_preserve_custom_iteration(owner: str) -> None:
     """Only canonical Pairs may bypass the public iterator forwarding layer."""
-    from fpstreams.streams.flow import Flow
-    from fpstreams.streams.pairs import Pairs
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.core.streams.pairs import Pairs
 
     class CustomPairs(Pairs[int, int]):
         def __iter__(self) -> Iterator[tuple[int, int]]:
@@ -2463,10 +2463,7 @@ def test_pair_row_expression_filter_rejects_mutated_cached_program(
 ) -> None:
     """Every live RowProgram component stays authoritative over native lowering."""
     from fpstreams import _native
-    from fpstreams.execution.pairs import (
-        row_filter as _pair_row_filter,  # noqa: F401 - freeze canonical snapshots
-    )
-    from fpstreams.expressions.row_eval import RowProgram
+    from fpstreams.core.expressions.row_eval import RowProgram
 
     def unexpected(*_arguments: object) -> object:
         raise AssertionError("a mutated RowProgram reached native execution")
@@ -2552,8 +2549,8 @@ def test_pair_row_expression_rechecks_source_methods_before_live_retained_lookup
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A post-open class mutation must resume without calling the replaced lookup."""
-    from fpstreams.planning.source import Source
-    from fpstreams.runtime import failpoints
+    from fpstreams.engine.planning.model.source import Source
+    from fpstreams.engine.runtime import failpoints
 
     values = [(index, index + 1) for index in range(2_048)]
     expression = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
@@ -2578,7 +2575,7 @@ def test_pair_value_filter_rechecks_source_methods_after_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A source-open class mutation resumes without calling the replaced inspection hook."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     values = _sequential_native_pairs()
     entries = fpstreams.pairs(values).filter_values(fpstreams.item >= 139_995)
@@ -2615,7 +2612,7 @@ def test_pair_value_filter_rejects_a_mismatched_cached_evaluator(
 ) -> None:
     """Native instructions cannot bypass the evaluator used by the Python sink."""
     from fpstreams import _native
-    from fpstreams.expressions.scalar import Expr, FExpr
+    from fpstreams.core.expressions.scalar import Expr, FExpr
 
     assert isinstance(expression, (Expr, FExpr))
     object.__setattr__(expression, "_evaluator", lambda _value: False)
@@ -2813,7 +2810,7 @@ def test_pair_value_filter_native_signal_mutation_is_seen_by_the_opened_list_ite
     """Signal handling can append a row that the already-open native iterator then consumes."""
     import signal
 
-    from fpstreams.execution.pairs.dictionary import try_consume_pair_value_filter_to_dict
+    from fpstreams.engine.execution.pairs.dictionary import try_consume_pair_value_filter_to_dict
 
     values: list[tuple[object, int]] = [(index % 8, 0) for index in range(500_000)]
     late = ("late", 2)
@@ -2850,7 +2847,7 @@ def test_pair_value_filter_post_open_failpoint_closes_the_source_once(
     from contextlib import AbstractContextManager
 
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     values = _sequential_native_pairs()
     entries = fpstreams.pairs(values).filter_values(fpstreams.item >= 0)
@@ -2901,7 +2898,7 @@ def test_pair_value_filter_rechecks_live_endpoint_and_operation(
 ) -> None:
     """Source opening cannot leave a stale endpoint or stale predicate in native execution."""
     from fpstreams import _native
-    from fpstreams.planning.pairs import PairFilterDescriptor
+    from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
 
     values = [(index % 8, index) for index in range(140_000)]
     entries = fpstreams.pairs(values).filter_values(fpstreams.item >= 139_995)
@@ -3095,7 +3092,7 @@ def test_pair_unique_to_dict_does_not_compare_engine_subclass_during_eligibility
     """Fast-path eligibility deopts an engine subclass without invoking its comparisons."""
     values = _sequential_native_pairs()
 
-    from fpstreams.execution.pairs import dictionary as _pair_dict
+    from fpstreams.engine.execution.pairs import dictionary as _pair_dict
 
     def run() -> tuple[list[tuple[str, object, object]], dict[int, int]]:
         events: list[tuple[str, object, object]] = []
@@ -3131,7 +3128,7 @@ def test_pair_unique_to_dict_rechecks_policy_mutated_during_source_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A live policy subclass deopts before its observable comparisons are skipped."""
-    from fpstreams.execution.pairs.dictionary import PairDictConsumer
+    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
 
     values = _sequential_native_pairs()
     entries = fpstreams.pairs(values).unique_keys()
@@ -3166,7 +3163,7 @@ def test_pair_unique_to_dict_rechecks_consumer_class_mutated_during_source_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A live same-layout class replacement retains canonical dynamic dispatch."""
-    from fpstreams.execution.pairs.dictionary import PairDictConsumer
+    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
 
     values = _sequential_native_pairs()
     captured: list[PairDictConsumer] = []
@@ -3222,7 +3219,7 @@ def test_pair_unique_native_signal_stop_iteration_is_not_pep479(engine: str) -> 
     """StopIteration raised by a signal handler remains a normal terminal exception."""
     import signal
 
-    from fpstreams.execution.pairs.dictionary import (
+    from fpstreams.engine.execution.pairs.dictionary import (
         PairDictConsumer,
         try_consume_pair_unique_to_dict,
     )
@@ -3269,7 +3266,7 @@ def test_pair_unique_to_dict_rechecks_failpoints_activated_during_source_open() 
     """A post-open failpoint resumes the instrumented canonical iterator exactly once."""
     from contextlib import AbstractContextManager
 
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     values = _sequential_native_pairs()
     entries = fpstreams.pairs(values).unique_keys()
@@ -3338,7 +3335,7 @@ def test_pair_unique_post_open_respects_noncallable_execution_hook(
     engine: str,
 ) -> None:
     """A source-open replacement of the live executor fails on both engine paths."""
-    from fpstreams.execution import physical
+    from fpstreams.engine.execution.pipelines import physical
 
     values = _sequential_native_pairs()
     entries = fpstreams.pairs(values).unique_keys()
@@ -3372,10 +3369,10 @@ def test_pair_unique_to_dict_rechecks_live_native_guards(  # noqa: C901 - guard-
 ) -> None:
     """Source opening cannot leave a stale endpoint or bypass a replaced opener."""
     from fpstreams import _native
-    from fpstreams.execution import sync_ops
-    from fpstreams.execution.pairs.dictionary import PairDictConsumer
-    from fpstreams.planning.source import Source
-    from fpstreams.planning.sync import UniqueOp
+    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
+    from fpstreams.engine.execution.pipelines import sync_ops
+    from fpstreams.engine.planning.model.source import Source
+    from fpstreams.engine.planning.model.sync import UniqueOp
 
     values = _sequential_native_pairs()
     entries = fpstreams.pairs(values).unique_keys()
@@ -3713,7 +3710,7 @@ def test_aggregate_values_freezes_guards_before_direct_source_open(
     guard: str,
 ) -> None:
     """Direct source opening cannot replace the guard that validates its own mutations."""
-    pairs_module = sys.modules["fpstreams.streams.pairs"]
+    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
     total = fpstreams.agg.sum()
 
     def replacement_step(
@@ -3728,7 +3725,7 @@ def test_aggregate_values_freezes_guards_before_direct_source_open(
                 monkeypatch.setattr(pairs_module, "_aggregation_helpers_are_live", lambda: True)
                 monkeypatch.setattr(pairs_module, "step_aggregations", replacement_step)
             else:
-                from fpstreams.execution.pairs import ClosedPairAggregations
+                from fpstreams.engine.execution.pairs import ClosedPairAggregations
 
                 monkeypatch.setattr(ClosedPairAggregations, "is_live", lambda _self: True)
                 monkeypatch.setattr(
@@ -3745,7 +3742,7 @@ def test_aggregate_values_revalidates_helpers_after_the_first_lazy_pull(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """In-place helper code changes remain authoritative over compact lanes."""
-    pairs_module = sys.modules["fpstreams.streams.pairs"]
+    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
 
     def replacement(_states: object, _items: object, _value: object) -> None:
         raise RuntimeError("live step helper")
@@ -3791,7 +3788,7 @@ def test_aggregate_values_freezes_helper_guard_code_before_lazy_pull(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A source cannot forge the post-pull public-helper guard itself."""
-    pairs_module = sys.modules["fpstreams.streams.pairs"]
+    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
 
     def always_live() -> bool:
         return True
@@ -3848,7 +3845,7 @@ def test_aggregate_values_observes_finish_helper_mutation_after_later_pull(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A lazy source can replace the authoritative finishing helper after grouping starts."""
-    pairs_module = sys.modules["fpstreams.streams.pairs"]
+    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
     events: list[str] = []
 
     def replacement(_states: object, _items: object) -> dict[str, int]:
@@ -3902,7 +3899,7 @@ def test_aggregate_values_revalidates_after_lazy_relational_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A relational upstream may not run its source body until the first terminal pull."""
-    from fpstreams.streams.pairs import Pairs
+    from fpstreams.core.streams.pairs import Pairs
 
     total = fpstreams.agg.sum()
 
@@ -3945,9 +3942,9 @@ def test_aggregate_values_closes_source_before_live_finish() -> None:
 
 
 def test_reducer_metadata_and_partitioned_execution_are_observable() -> None:
-    from fpstreams.collecting.reducer import merge_reducer_states, run_partitioned_reducer
-    from fpstreams.planning.semantics import StateProfile
-    from fpstreams.testing import ReducerLawReport, assert_reducer_laws, check_reducer_laws
+    from fpstreams.core.collecting.reducer import merge_reducer_states, run_partitioned_reducer
+    from fpstreams.core.testing import ReducerLawReport, assert_reducer_laws, check_reducer_laws
+    from fpstreams.engine.planning.model.semantics import StateProfile
 
     laws = fpstreams.ReducerLaws(
         True,
@@ -4024,7 +4021,7 @@ def test_reducer_metadata_and_partitioned_execution_are_observable() -> None:
 def test_partitioned_reducer_closes_owned_source_before_merge_or_finish(
     phase, close_fails, expected_error
 ):
-    from fpstreams.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
+    from fpstreams.core.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
 
     events = []
     primary = KeyboardInterrupt("source interrupted") if phase == "next" else RuntimeError(phase)
@@ -4101,7 +4098,7 @@ def test_partitioned_reducer_closes_owned_source_before_merge_or_finish(
 
 
 def test_collector_program_rejects_missing_combiners_before_any_callback() -> None:
-    from fpstreams.collecting.program import compile_collectors
+    from fpstreams.core.collecting.program import compile_collectors
 
     calls = []
 
@@ -4131,8 +4128,8 @@ def test_collector_program_rejects_missing_combiners_before_any_callback() -> No
 def test_reducer_law_checks_do_not_reuse_mutated_partial_states(operation):
     from dataclasses import replace
 
-    from fpstreams.collecting.reducer import COUNT_LAWS
-    from fpstreams.testing import assert_reducer_laws, check_reducer_laws
+    from fpstreams.core.collecting.reducer import COUNT_LAWS
+    from fpstreams.core.testing import assert_reducer_laws, check_reducer_laws
 
     def step(state, value):
         state[0] += value
@@ -4168,8 +4165,8 @@ def test_reducer_law_checks_do_not_reuse_mutated_partial_states(operation):
 @pytest.mark.parametrize("source_fails", [False, True])
 @pytest.mark.parametrize("close_fails", [False, True])
 def test_reducer_law_checks_close_source_before_replaying_examples(source_fails, close_fails):
-    from fpstreams.collecting.reducer import COUNT_LAWS
-    from fpstreams.testing import check_reducer_laws
+    from fpstreams.core.collecting.reducer import COUNT_LAWS
+    from fpstreams.core.testing import check_reducer_laws
 
     events = []
     primary, cleanup = RuntimeError("source failed"), OSError("close failed")
@@ -4213,8 +4210,8 @@ def test_reducer_law_checks_close_source_before_replaying_examples(source_fails,
 
 @pytest.mark.parametrize("side", ["left", "right"])
 def test_reducer_law_checker_tests_both_identity_sides(side):
-    from fpstreams.collecting.reducer import COUNT_LAWS
-    from fpstreams.testing import check_reducer_laws
+    from fpstreams.core.collecting.reducer import COUNT_LAWS
+    from fpstreams.core.testing import check_reducer_laws
 
     def merge(left, right):
         if side == "left" and left == 0:
@@ -4228,8 +4225,8 @@ def test_reducer_law_checker_tests_both_identity_sides(side):
 
 
 def test_reducer_law_checker_respects_done_and_reports_unchecked_samples():
-    from fpstreams.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
-    from fpstreams.testing import check_reducer_laws
+    from fpstreams.core.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
+    from fpstreams.core.testing import check_reducer_laws
 
     def step(state, value):
         assert not state
@@ -4262,7 +4259,7 @@ def test_reducer_law_checker_respects_done_and_reports_unchecked_samples():
 
 
 def test_reducer_law_declarations_reject_invalid_contracts() -> None:
-    from fpstreams.planning.semantics import StateProfile
+    from fpstreams.engine.planning.model.semantics import StateProfile
 
     fields = (
         fpstreams.EmptyInputPolicy.FINISH_IDENTITY,
@@ -4613,9 +4610,9 @@ async def test_distinct_string_collisions_preserve_protocol_trace(
 
 
 def test_sorted_aggregate_streaming_contract() -> None:
-    from fpstreams.collecting.aggregation import Aggregator, prepare_aggregations
-    from fpstreams.execution.sorted_streams import aggregate_sorted_rows
-    from fpstreams.planning.source import Source
+    from fpstreams.core.collecting.aggregation import Aggregator, prepare_aggregations
+    from fpstreams.engine.execution.pipelines.sorted_streams import aggregate_sorted_rows
+    from fpstreams.engine.planning.model.source import Source
 
     pulled = []
     closed = []
@@ -4692,7 +4689,7 @@ def test_sorted_aggregate_streaming_contract() -> None:
 )
 def test_native_tracking_provenance(monkeypatch, observe_native, cached, kind):
     calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix_v1")
-    from fpstreams.expressions import row, selectors
+    from fpstreams.core.expressions import row, selectors
 
     expr = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
     pipeline = fpstreams.pairs([(index % 37, index) for index in range(256)]).filter_pairs(expr)
@@ -4732,7 +4729,7 @@ def test_native_tracking_provenance(monkeypatch, observe_native, cached, kind):
 @pytest.mark.parametrize("cached", [False, True])
 def test_codegen_binding_after_creation(monkeypatch, observe_native, cached):
     calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix_v1")
-    from fpstreams.expressions import _row_codegen
+    from fpstreams.core.expressions import _row_codegen
 
     expr = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
     pipeline = fpstreams.pairs([(index % 37, index) for index in range(256)]).filter_pairs(expr)

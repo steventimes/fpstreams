@@ -81,7 +81,7 @@ def test_static_dependencies_use_live_closures_and_mark_opaque_boundaries_unknow
 def test_row_stage_metadata_requires_the_registered_function_and_current_code():
     from types import FunctionType
 
-    from fpstreams.planning.arrow import (
+    from fpstreams.engine.planning.backends.arrow import (
         RowStageDescriptor,
         _register_row_stage,
         _row_stage_descriptor,
@@ -116,7 +116,7 @@ def test_row_stage_metadata_releases_query_bound_values_with_its_function():
     import gc
     import weakref
 
-    from fpstreams.planning.arrow import RowStageDescriptor, _register_row_stage
+    from fpstreams.engine.planning.backends.arrow import RowStageDescriptor, _register_row_stage
 
     class QueryValue:
         pass
@@ -139,7 +139,7 @@ def test_row_stage_metadata_concurrent_registration_reads_and_reclamation():
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
-    from fpstreams.planning.arrow import (
+    from fpstreams.engine.planning.backends.arrow import (
         RowStageDescriptor,
         _register_row_stage,
         _row_stage_descriptor,
@@ -213,8 +213,8 @@ def test_static_dependencies_preserve_rename_schema_and_reintroduced_literal_fie
 
 def test_static_dependencies_visit_shared_expression_nodes_once_and_detach_exports(monkeypatch):
     from fpstreams import RowExpr, col, rows
-    from fpstreams.expressions.row_ir import Binary
-    from fpstreams.planning import lineage
+    from fpstreams.core.expressions.row_ir import Binary
+    from fpstreams.engine.planning import lineage
 
     expression = col("x")
     for _ in range(30):
@@ -242,7 +242,7 @@ def test_static_dependencies_visit_shared_expression_nodes_once_and_detach_expor
 
 def test_static_dependencies_reuse_each_columns_analysis_only_within_the_step(monkeypatch):
     from fpstreams import col, rows
-    from fpstreams.planning import lineage
+    from fpstreams.engine.planning import lineage
 
     left, right = col("x") + 1, col("y") + 1
     explanation = rows([]).with_columns(a=left, b=right).with_columns(a=left, b=right).explain()
@@ -266,7 +266,7 @@ def test_static_dependencies_reuse_each_columns_analysis_only_within_the_step(mo
 
 def test_static_dependencies_stop_at_opaque_columns_before_a_later_invalid_graph():
     from fpstreams import RowExpr, rows
-    from fpstreams.expressions.row_ir import InputRow, PythonUDF
+    from fpstreams.core.expressions.row_ir import InputRow, PythonUDF
 
     def unread_source():
         raise AssertionError("dependency export must not open the source")
@@ -289,7 +289,7 @@ def test_static_dependencies_stop_at_opaque_columns_before_a_later_invalid_graph
 @pytest.mark.parametrize("kind", ["input", "index"])
 def test_static_dependencies_keep_unknown_whole_row_and_index_columns(kind):
     from fpstreams import RowExpr, col, rows
-    from fpstreams.expressions.row_ir import Index, InputRow
+    from fpstreams.core.expressions.row_ir import Index, InputRow
 
     unknown = RowExpr._from_node(InputRow() if kind == "input" else Index(0), "unknown")
     explanation = rows([]).with_columns(unknown=unknown, known=col("x") + 1).explain()
@@ -416,7 +416,7 @@ def test_with_columns_copies_exact_dicts_without_the_generic_record_adapter(
 ) -> None:
     from importlib import import_module
 
-    rows_module = import_module("fpstreams.tabular.rows")
+    rows_module = import_module("fpstreams.data.tabular.rows")
 
     adapted: list[object] = []
     original_as_record = rows_module._as_record
@@ -525,8 +525,8 @@ def test_identity_arrow_to_columns_never_boxes_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A retained Arrow table should transpose columns without constructing row dicts."""
-    from fpstreams.planning.arrow import source as arrow_planning
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+    from fpstreams.engine.planning.backends.arrow import source as arrow_planning
 
     def reject_rows(_batch: object) -> list[dict[str, object]]:
         raise AssertionError("identity Arrow to_columns must not box rows")
@@ -551,8 +551,8 @@ def test_identity_arrow_to_columns_preserves_engine_and_failpoint_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Forced Python and instrumentation keep the canonical row-opening path."""
-    from fpstreams.runtime.failpoints import failpoint
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted: list[int] = []
     convert_rows = arrow_adapter.batch_to_rows
@@ -604,8 +604,8 @@ def test_from_columns_retains_numpy_buffers_for_existing_arrow_plans() -> None:
     """Independent columns should enter the mature Arrow planner without a stacked copy."""
     import numpy as np
 
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     keys = np.arange(32, dtype=np.int64) % 4
     values = np.arange(32, dtype=np.int64)
@@ -642,7 +642,7 @@ def test_from_columns_validates_its_boundary_before_arrow_planning() -> None:
 @pytest.mark.parametrize("raises", [False, True])
 def test_select_snapshot_retains_replaced_sibling_until_row_finishes(raises: bool) -> None:
     """Selector-list edits affect the next row without releasing a current sibling early."""
-    from fpstreams.tabular.rows import _build_select_project
+    from fpstreams.data.tabular.rows import _build_select_project
 
     events = []
     failure = RuntimeError("original selector failure")
@@ -726,9 +726,9 @@ def test_structured_rows_fusion_preserves_copy_sibling_and_literal_identity() ->
 
 def test_structured_rows_fusion_inlines_callable_with_columns_for_exact_dicts() -> None:
     """Opaque selectors keep their callback while the surrounding row update is fused."""
-    from fpstreams.execution._rows_fusion import compile_rows_fusion
-    from fpstreams.execution.physical import operations_from_physical_nodes
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines._rows_fusion import compile_rows_fusion
+    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     calls: list[int] = []
 
@@ -761,9 +761,9 @@ def test_structured_rows_fusion_binds_external_slots_as_loop_locals() -> None:
     """Generated hot loops must not index the query slot tuple for every row."""
     import dis
 
-    from fpstreams.execution._rows_fusion import compile_rows_fusion
-    from fpstreams.execution.physical import operations_from_physical_nodes
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines._rows_fusion import compile_rows_fusion
+    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     query = fpstreams.rows([{"value": 1}]).select("value")._flow
     physical = compile_query(query._query("list"))
@@ -805,7 +805,7 @@ def test_structured_rows_fusion_preserves_map_exhaustion_and_lookup_translation(
 @pytest.mark.parametrize("engine", ["python", "auto"])
 def test_rows_with_columns_keeps_live_sibling_list_and_original_row(monkeypatch, engine):
     """Enrichment copies first, then reads the live selector list against the input row."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_build = rows_module._CANONICAL_BUILD_WITH_COLUMNS_ENRICHER
     captured = []
 
@@ -849,7 +849,7 @@ def test_rows_with_columns_uses_live_expression_evaluator(
     monkeypatch, engine, source_kind, boundary, terminal
 ):
     """Computed-column terminals recheck evaluators after claiming their source."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     size = 600
     calls = []
@@ -898,7 +898,7 @@ def test_rows_with_columns_observes_accessor_changes_during_consumption(
     monkeypatch, engine, boundary, raises
 ):
     """A live accessor controls later rows, errors, and the number of source pulls."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     captured = []
     pulled = []
@@ -954,7 +954,7 @@ def test_rows_with_columns_reads_captured_accessor_bindings(
     monkeypatch, engine, source_kind, mutation, compiled
 ):
     """Computed columns use the current accessor even through a retained plan."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     captured = []
 
@@ -1016,7 +1016,7 @@ def test_rows_select_revalidates_captured_accessors(
     compiled: bool,
 ) -> None:
     """Terminal shortcuts and retained physical plans read the live selected field."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     captured = {}
 
@@ -1071,7 +1071,7 @@ def test_rows_select_keeps_accessor_changes_during_source_reads(
     monkeypatch: pytest.MonkeyPatch, engine: str, change_at: int
 ) -> None:
     """A one-shot source can change an accessor before or after the generated loop starts."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     captured = {}
     pulls = []
@@ -1109,9 +1109,9 @@ def test_numpy_select_revalidates_after_native_source_open(
 ) -> None:
     """A native source-open callback cannot leave a cached projection reading an old field."""
     np = pytest.importorskip("numpy")
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     captured = {}
     opened = []
@@ -1151,10 +1151,10 @@ def test_arrow_select_keeps_live_accessors_and_batch_fields(
 ) -> None:
     """Batch callbacks preserve unprojected fields for fallback without reopening the stream."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     original_compile = rows_module.compile_selector
     captured = {}
     selected = []
@@ -1246,10 +1246,10 @@ def test_arrow_select_rechecks_projection_after_source_claim(
 ) -> None:
     """A source claim can change a projected field and its dtype before a scan starts."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     compile_selector = rows_module.compile_selector
     captured = {}
     opened = []
@@ -1296,7 +1296,7 @@ def test_arrow_select_rechecks_projection_after_source_claim(
 
     monkeypatch.setattr(Source, "open_native", changing_open)
     if terminal == "preserved_table":
-        from fpstreams.execution.arrow import try_arrow_table
+        from fpstreams.engine.execution.arrow import try_arrow_table
 
         handled, table = try_arrow_table(
             query._flow._terminal_context("list")[1], batch_size=1, preserve_source_schema=True
@@ -1333,7 +1333,7 @@ def test_arrow_projection_preserves_replaced_library_openers(  # noqa: C901 - op
     import pyarrow.dataset as dataset
     import pyarrow.parquet as parquet
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     compile_selector = rows_module.compile_selector
     captured = {}
     selected = []
@@ -1556,7 +1556,7 @@ def test_retained_direct_select_deopts_for_failpoints_and_reports(
 ) -> None:
     """Failpoint instrumentation keeps the ordinary Python projection loop active."""
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     query = fpstreams.rows([{"id": index} for index in range(2_100)]).select("id")
 
@@ -1576,9 +1576,9 @@ def test_retained_direct_select_deopts_for_failpoints_and_reports(
 
 def test_structured_rows_fusion_inlines_cast_and_fill_without_changing_value_rules() -> None:
     """Cast sees evolving copies while fill keeps callable literals and row expressions distinct."""
-    from fpstreams.execution._rows_fusion import compile_rows_fusion
-    from fpstreams.execution.physical import operations_from_physical_nodes
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines._rows_fusion import compile_rows_fusion
+    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     def marker() -> str:
         return "literal callable"
@@ -1829,7 +1829,7 @@ def test_rows_cast_copies_exact_dicts_without_the_generic_record_adapter(
     """The common dictionary path stays direct while record subclasses retain protocol handling."""
     from importlib import import_module
 
-    rows_module = import_module("fpstreams.tabular.rows")
+    rows_module = import_module("fpstreams.data.tabular.rows")
 
     original_as_record = rows_module._as_record
     adapted: list[object] = []
@@ -1859,9 +1859,9 @@ def test_rows_fill_nulls_keeps_literals_direct_and_expressions_dynamic(
     """Literal replacements avoid expression dispatch while RowExpr values remain dynamic."""
     from importlib import import_module
 
-    from fpstreams.expressions.row import RowExpr
+    from fpstreams.core.expressions.row import RowExpr
 
-    rows_module = import_module("fpstreams.tabular.rows")
+    rows_module = import_module("fpstreams.data.tabular.rows")
     original_as_record = rows_module._as_record
     original_call = RowExpr.__call__
     adapted: list[object] = []
@@ -2247,7 +2247,7 @@ def test_drop_nulls_direct_field_fast_path_preserves_protocol_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Only exact dictionaries with exact top-level strings bypass selector dispatch."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     canonical_compile = rows_module.compile_selector
     calls: list[tuple[object, type[object]]] = []
 
@@ -2326,7 +2326,7 @@ def test_drop_nulls_direct_field_fast_path_preserves_protocol_fallback(
 
 def test_drop_nulls_single_field_exposes_only_its_sealed_materialized_sink() -> None:
     """Only the project-owned one-field plan may bypass the lazy filter iterator."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
 
     single = fpstreams.rows([{"nullable": 1}]).drop_nulls("nullable")
     multiple = fpstreams.rows([{"left": 1, "right": 2}]).drop_nulls("left", "right")
@@ -2463,7 +2463,7 @@ def test_retained_drop_nulls_native_prefix_deopts_for_failpoints(
 ) -> None:
     """Active failpoints retain the canonical Python drop-null loop."""
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     records = [{"nullable": index} for index in range(600)]
     query = fpstreams.rows(records).drop_nulls("nullable")
@@ -2480,7 +2480,7 @@ def test_drop_nulls_materialized_sink_ignores_a_replaced_iter_builtin(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The canonical for-loop does not consult a module-level iter replacement."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     records = [{"nullable": 1}]
     query = fpstreams.rows(records).drop_nulls("nullable")
 
@@ -2493,7 +2493,7 @@ def test_drop_nulls_cleanup_stop_iteration_keeps_generator_conversion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A cleanup StopIteration remains the canonical PEP 479 RuntimeError."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     query = fpstreams.rows([{"nullable": 1}]).drop_nulls("nullable")
 
@@ -2518,7 +2518,7 @@ def test_drop_nulls_uses_one_sealed_lazy_filter_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Canonical execution recognizes the project plan without one call per exact row."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     calls = 0
     original = rows_module._DropNullsPlan.__call__
 
@@ -2544,7 +2544,7 @@ def test_select_then_drop_nulls_keeps_the_sealed_filter_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A preceding row map must not turn the sealed null plan back into a callback."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
 
     def unexpected_callback(_plan: object, _row: object) -> bool:
         raise AssertionError("sealed drop_nulls plan ran through its adapter")
@@ -2559,7 +2559,7 @@ def test_drop_nulls_whole_record_uses_one_sealed_lazy_filter_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Whole-record null policies avoid one callback and two generators per exact row."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     records = [{"left": 1, "right": 2}, {"left": None, "right": 3}]
     query = fpstreams.rows(records).drop_nulls()
     operation = query.to_flow()._pipeline.operations[0]
@@ -2596,9 +2596,9 @@ def test_drop_nulls_whole_record_rechecks_any_after_source_open(
     missing: str,
 ) -> None:
     """A source-time replacement keeps ownership of the whole-record null policy."""
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     calls = 0
 
     def replacement(_values: Iterable[object]) -> bool:
@@ -2622,7 +2622,7 @@ def test_drop_nulls_whole_record_rechecks_record_conversion_before_iteration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A live record converter remains authoritative over whole-record filtering."""
-    rows_module = sys.modules["fpstreams.tabular.rows"]
+    rows_module = sys.modules["fpstreams.data.tabular.rows"]
     calls: list[object] = []
     query = fpstreams.rows([{"kept": 1}]).drop_nulls()
 
@@ -2668,9 +2668,9 @@ def test_drop_nulls_rechecks_operation_opener_after_source_open(
     """A live canonical operation opener remains authoritative after source effects."""
     from contextlib import contextmanager
 
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
-    terminal_module = sys.modules["fpstreams.streams.flow_terminals"]
+    terminal_module = sys.modules["fpstreams.core.streams.flow_terminals"]
     calls = 0
 
     @contextmanager
@@ -2767,8 +2767,8 @@ def test_native_identity_failpoint_closes_reader_before_first_pull(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A claimed one-shot reader is released even if opening fails before its generator starts."""
-    from fpstreams.runtime.failpoints import failpoint
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     batch = pa.record_batch({"value": [1]})
     reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
@@ -2848,8 +2848,8 @@ def test_rows_materializers_consume_the_flow_directly_without_bypassing_subclass
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Canonical Rows skip iterator forwarding while custom iteration remains authoritative."""
-    from fpstreams.streams.flow import Flow
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.data.tabular.rows import Rows
 
     np = pytest.importorskip("numpy")
 
@@ -2984,8 +2984,8 @@ def test_custom_materializers_keep_primary_failure_when_iterator_close_fails(
     materializer: str,
 ) -> None:
     """Custom public iteration remains owned without replacing its primary failure."""
-    from fpstreams.streams.pairs import Pairs
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.core.streams.pairs import Pairs
+    from fpstreams.data.tabular.rows import Rows
 
     primary = ValueError("materializer failed")
 
@@ -3073,9 +3073,9 @@ def test_single_row_map_loop_keeps_callback_ownership_separate_between_queries(m
     import weakref
     from types import MappingProxyType
 
-    from fpstreams.execution._rows_fusion import compile_rows_fusion
-    from fpstreams.execution.physical import operations_from_physical_nodes
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines._rows_fusion import compile_rows_fusion
+    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     class Callback:
         def __init__(self, marker):

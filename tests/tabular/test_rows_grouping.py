@@ -25,7 +25,7 @@ def test_composite_selector_fast_path_is_exact_and_keeps_canonical_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Only two or three exact direct parts may bypass their compiled selectors."""
-    from fpstreams.tabular import join as join_module
+    from fpstreams.data.tabular import join as join_module
 
     canonical_compile = join_module.compile_selector
 
@@ -113,8 +113,8 @@ def test_composite_direct_selector_matches_component_exception_boundaries(
     wrapped: bool,
 ) -> None:
     """A direct part retains the exact exception set, message, and cause of its selector."""
-    from fpstreams.expressions.selectors import compile_selector
-    from fpstreams.tabular.join import _compile_join_selector
+    from fpstreams.core.expressions.selectors import compile_selector
+    from fpstreams.data.tabular.join import _compile_join_selector
 
     first = 101 if type(part) is str else "first"
 
@@ -162,9 +162,9 @@ def test_generic_multi_key_group_uses_one_composite_selector_and_keeps_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The generic in-memory loop reads exact dict keys without component callables."""
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.tabular import join as join_module
+    from fpstreams.data.tabular import join as join_module
+    from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     canonical_compile = join_module.compile_selector
     calls: list[object] = []
@@ -291,7 +291,7 @@ def test_composite_group_type_guard_does_not_compare_metaclasses(
 
 def test_generic_composite_group_closes_one_shot_on_selection_and_failpoint() -> None:
     """The composite key path keeps canonical source ownership and state transitions."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     count = fpstreams.Aggregator(lambda: 0, lambda state, _row: state + 1)
     events: list[str] = []
@@ -513,7 +513,7 @@ def test_rows_max_min_fixed_lane_preserves_requested_comparison_order() -> None:
 
 def test_rows_min_max_fixed_lane_closes_on_error_and_failpoint() -> None:
     """Comparison failure and state failpoints stop later reads and close the source."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     events: list[str] = []
 
@@ -786,7 +786,7 @@ import numpy  # Load optional dependency internals before applying the narrow po
 
 builtins.reversed = lambda values: values
 import fpstreams
-from fpstreams.planning.pairs.i64_expression import lower_pair_i64_row_filter
+from fpstreams.engine.planning.backends.pairs.i64_expression import lower_pair_i64_row_filter
 
 values = [(index, index % 4) for index in range(128)]
 expression = (fpstreams.col(1) - 1) == 1
@@ -811,7 +811,7 @@ def selective_enumerate(values, start=0):
     if (
         type(values) is tuple
         and values
-        and type(values[0]).__module__.startswith("fpstreams.collecting.")
+        and type(values[0]).__module__.startswith("fpstreams.core.collecting.")
     ):
         return original_enumerate((), start)
     return original_enumerate(values, start)
@@ -892,8 +892,8 @@ def test_selected_tuple_group_sum_native_decline_replays_protocol_rows_once() ->
 
 def test_selected_tuple_group_sum_short_row_replays_and_closes_once() -> None:
     """A late short exact tuple enters one canonical selection-error lifecycle."""
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     retained = [(1, 2), (1,)]
     events: list[str] = []
@@ -1263,9 +1263,9 @@ def test_direct_exact_size_global_count_never_opens_its_source(
     monkeypatch: pytest.MonkeyPatch, source_kind: str
 ) -> None:
     """A direct project-owned count may use a trusted exact source cardinality."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     records = [{"value": 1}, {"value": 2}, {"value": 3}]
     if source_kind == "list":
@@ -1302,9 +1302,9 @@ def test_direct_native_record_global_sum_never_opens_python_rows(
     monkeypatch: pytest.MonkeyPatch, source_kind: str
 ) -> None:
     """A direct exact-record i64 sum should reduce its retained source in native code."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     records = [
         {"gross_total": 2, "label": "a"},
@@ -1342,9 +1342,9 @@ def test_direct_native_multi_global_aggregate_never_opens_python_rows(
     row_kind: str,
 ) -> None:
     """Closed exact-i64 lanes should reduce one retained source in one native scan."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     if row_kind == "dict":
         records: list[object] = [
@@ -1402,8 +1402,8 @@ def test_direct_native_multi_global_aggregate_never_opens_python_rows(
 @pytest.mark.parametrize("size", [127, 128])
 def test_native_multi_global_aggregate_uses_a_measured_small_source_threshold(size: int) -> None:
     """Auto planning pays the native fixed cost only after its generic crossover."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     records = [(index, -index) for index in range(size)]
     aggregated = fpstreams.rows(records).aggregate(
@@ -1575,8 +1575,8 @@ def test_native_multi_global_aggregate_revalidates_live_collectors(
 ) -> None:
     """A compiled shortcut must yield to a collector whose transition code changed."""
     from fpstreams import _native
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     rows = fpstreams.agg.count()
     total = fpstreams.agg.sum("value")
@@ -1672,7 +1672,7 @@ def test_native_multi_global_aggregate_preserves_failpoint_observation(
 ) -> None:
     """Instrumented execution stays on the canonical source transition path."""
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     def unexpected_kernel(_source: object, _lanes: object) -> object:
         raise AssertionError("an instrumented global aggregate reached native execution")
@@ -1696,7 +1696,7 @@ def test_group_aggregation_marker_metadata_is_bound_to_its_step(
 ) -> None:
     """Frozen-marker bypasses cannot relabel the operator or its captured selector."""
     np = pytest.importorskip("numpy")
-    from fpstreams.collecting.aggregation import native_group_aggregation
+    from fpstreams.core.collecting.aggregation import native_group_aggregation
 
     aggregation = fpstreams.agg.mean("value") if mutation == "kind" else fpstreams.agg.sum("value")
     hint = native_group_aggregation(aggregation)
@@ -1734,7 +1734,7 @@ def test_group_sum_deopts_after_any_lifecycle_code_change(
 ) -> None:
     """All five factory lifecycle functions must retain their original Python code."""
     np = pytest.importorskip("numpy")
-    from fpstreams.collecting.aggregation import native_group_aggregation
+    from fpstreams.core.collecting.aggregation import native_group_aggregation
 
     total = fpstreams.agg.sum("value")
 
@@ -2140,7 +2140,7 @@ def test_native_record_global_sum_declines_one_shot_and_instrumented_sources(
 ) -> None:
     """One-shot ownership and failpoint observation stay on the canonical row executor."""
     from fpstreams import _native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     def unexpected_kernel(_source: object, _field: str) -> int | None:
         raise AssertionError("protocol-sensitive source reached the native global sum")
@@ -2165,9 +2165,9 @@ def test_native_record_global_sum_declines_one_shot_and_instrumented_sources(
 
 def test_exact_size_global_count_declines_transforms_forced_python_and_failpoints() -> None:
     """Only a direct automatic count may bypass canonical source observation."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     source = fpstreams.rows([1, 2, 3])
     candidates = (
@@ -2193,7 +2193,7 @@ def test_guarded_eager_frame_identity_count_never_opens_python_rows(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """Unknown adapter size may be counted from zero-operation batches without boxing."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"value": [1, 2, 3, 4]}
     source = (
@@ -2217,7 +2217,7 @@ def test_guarded_eager_frame_identity_count_never_opens_python_rows(
 @pytest.mark.parametrize("engine", ["python", "auto"])
 def test_group_by_sorted_public_contract(engine) -> None:
     from fpstreams import NativeUnsupportedError, agg, flow
-    from fpstreams.planning.logical import SortedGroupAggregateNode, walk_logical
+    from fpstreams.engine.planning.model.logical import SortedGroupAggregateNode, walk_logical
 
     opened = []
     pulled = []
@@ -2356,7 +2356,7 @@ def test_sorted_group_selector_stopiteration_is_wrapped_before_source_cleanup() 
 
 @pytest.mark.parametrize("builtin", ["tuple", "len"])
 def test_sorted_group_key_wrapper_observes_constructor_replacements(builtin, monkeypatch) -> None:
-    from fpstreams.execution import sorted_streams
+    from fpstreams.engine.execution.pipelines import sorted_streams
 
     events = []
     original = tuple if builtin == "tuple" else len

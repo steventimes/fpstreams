@@ -781,9 +781,9 @@ async def test_async_map_preserves_upstream_failure_and_drains_mapper(error_type
 async def test_async_map_cancellation_drains_waiting_source_pull_and_mapper(
     ordered, cleanup_waiter
 ) -> None:
-    from fpstreams.execution.asynchronous import execute_async_physical
-    from fpstreams.physical.async_plan import compile_async_query
-    from fpstreams.runtime.query import QueryRuntime
+    from fpstreams.engine.execution.asynchronous import execute_async_physical
+    from fpstreams.engine.physical.async_plan import compile_async_query
+    from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
     pulling = asyncio.Event()
     mapping = asyncio.Event()
@@ -848,7 +848,7 @@ async def test_async_map_cancellation_drains_waiting_source_pull_and_mapper(
 
 @pytest.mark.asyncio
 async def test_async_map_publish_failure_propagates_and_closes_source() -> None:
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     class Source:
         def __init__(self) -> None:
@@ -1145,7 +1145,7 @@ async def test_async_prefetch_propagates_an_upstream_cancelled_error() -> None:
 
 @pytest.mark.asyncio
 async def test_async_prefetch_closes_upstream_when_producer_task_creation_fails() -> None:
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     class Source:
         def __init__(self) -> None:
@@ -1274,7 +1274,7 @@ async def test_scope_cleanup_submission_failure_cancels_before_source_close(
 async def test_async_prefetch_aclose_runs_both_cleanup_phases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.runtime.tasks import TaskScope
+    from fpstreams.engine.runtime.ownership.tasks import TaskScope
 
     original_aclose = TaskScope.aclose
 
@@ -1316,7 +1316,7 @@ async def test_async_prefetch_aclose_runs_both_cleanup_phases(
 async def test_async_prefetch_preserves_pipeline_error_over_both_cleanup_failures(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.runtime.tasks import TaskScope
+    from fpstreams.engine.runtime.ownership.tasks import TaskScope
 
     original_aclose = TaskScope.aclose
 
@@ -1498,7 +1498,7 @@ async def test_async_prefetch_preserves_one_shot_source_semantics() -> None:
 
 @pytest.mark.asyncio
 async def test_async_prefetch_uses_physical_semantic_and_report_architecture() -> None:
-    from fpstreams.physical.async_plan import AsyncPrefetchNode, compile_async_query
+    from fpstreams.engine.physical.async_plan import AsyncPrefetchNode, compile_async_query
 
     plain = fpstreams.aflow([1, 2])
     values = plain.prefetch(3)
@@ -3544,7 +3544,7 @@ async def test_timeout_caller_cancellation_waits_for_pull_cleanup_before_source_
 
 @pytest.mark.asyncio
 async def test_timeout_cancel_failure_still_closes_source() -> None:
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     source = _PrefetchBlockingSource(block_first=True)
     with failpoint("task.cancel.before", RuntimeError("timer cancellation failed")):
@@ -3819,7 +3819,7 @@ async def test_async_terminal_body_failure_closes_source_immediately(terminal: s
 
 @pytest.mark.asyncio
 async def test_async_cleanup_attempts_every_owned_iterator() -> None:
-    import fpstreams.execution.asynchronous.operators as async_ops
+    import fpstreams.engine.execution.asynchronous.operators as async_ops
 
     events: list[str] = []
 
@@ -3982,7 +3982,7 @@ async def test_switch_map_initial_task_failure_cancels_and_closes_owned_source(
     """An unstarted outer source still owns a real file that must close on admission failure."""
     from contextlib import nullcontext
 
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     path = tmp_path / "outer.txt"
     path.write_text("1\n", encoding="utf-8")
@@ -4216,9 +4216,9 @@ async def test_async_root_cleanup_continues_after_runtime_closes_root(upstream_s
     import gc
     import weakref
 
-    from fpstreams.execution.asynchronous import execute_async_physical
-    from fpstreams.physical.async_plan import compile_async_query
-    from fpstreams.runtime.query import QueryRuntime
+    from fpstreams.engine.execution.asynchronous import execute_async_physical
+    from fpstreams.engine.physical.async_plan import compile_async_query
+    from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
     references = []
     pulls = []
@@ -4263,7 +4263,7 @@ async def test_async_sync_adapter_cleanup_continues_releasing_traversal_before_o
     """Exhaustion releases a separate traversal before invoking the owner's close hook."""
     import weakref
 
-    from fpstreams.planning.async_ import _to_async_iterator
+    from fpstreams.engine.planning.model.async_ import _to_async_iterator
 
     references = []
     closed = []
@@ -4314,7 +4314,7 @@ async def test_async_sync_adapter_cancellation_and_stop_errors_keep_cleanup(
     mode, error_type
 ) -> None:
     """An eager close owner must retain the old generator boundary's error semantics."""
-    from fpstreams.planning.async_ import _to_async_iterator
+    from fpstreams.engine.planning.model.async_ import _to_async_iterator
 
     error = {
         "stop": StopIteration,
@@ -4483,7 +4483,7 @@ async def test_async_retained_list_terminals_read_live_length_and_values() -> No
 
 @pytest.mark.asyncio
 async def test_async_retained_identity_deopts_for_failpoints() -> None:
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     with failpoint("unrelated.transition", RuntimeError("unused")):
         instrumented = await fpstreams.aflow([1, 2]).run_with_report("count")
@@ -4603,7 +4603,7 @@ async def test_session_window_resets_the_idle_timer_after_every_item() -> None:
 async def test_session_window_prefers_a_pull_when_pull_and_timer_are_both_ready(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.execution.asynchronous import timers as async_timers
+    from fpstreams.engine.execution.asynchronous import timers as async_timers
 
     async def wait_for_all(
         futures: set[asyncio.Task[object]],
@@ -4656,7 +4656,7 @@ async def test_session_window_short_circuit_cancels_pull_and_closes_upstream() -
 
 
 def test_session_window_validates_and_uses_bounded_timer_planning() -> None:
-    from fpstreams.physical.async_plan import AsyncTimerNode, compile_async_query
+    from fpstreams.engine.physical.async_plan import AsyncTimerNode, compile_async_query
 
     class Count:
         def __index__(self) -> int:
@@ -5468,7 +5468,7 @@ async def test_async_concat_does_not_compare_or_hash_custom_cursor_type():
 
 @pytest.mark.asyncio
 async def test_async_concat_registration_failure_closes_opened_cursor(monkeypatch):
-    from fpstreams.runtime.iterators import _IteratorIdentities
+    from fpstreams.engine.runtime.ownership.iterators import _IteratorIdentities
 
     failure = MemoryError("registration failed")
     closed = []
@@ -5502,7 +5502,7 @@ async def test_async_concat_registration_failure_closes_opened_cursor(monkeypatc
 
 @pytest.mark.asyncio
 async def test_async_concat_root_registration_failure_closes_root(monkeypatch):
-    from fpstreams.runtime.iterators import _IteratorIdentities
+    from fpstreams.engine.runtime.ownership.iterators import _IteratorIdentities
 
     failure = MemoryError("root registration failed")
     closed = []

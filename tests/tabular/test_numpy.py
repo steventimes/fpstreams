@@ -30,8 +30,8 @@ def test_direct_numpy_global_aggregate_never_opens_python_rows(
 ) -> None:
     """Direct integer lanes must reduce the retained ndarray without forwarding or boxing."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import relational
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
+    from fpstreams.engine.execution import relational
 
     matrix = np.asarray([[9, 2], [8, -3], [7, 4], [6, 1]] * 16, dtype=np.int64)
     aggregated = fpstreams.rows.from_numpy(matrix, columns=("id", "value")).aggregate(
@@ -65,7 +65,7 @@ def test_direct_numpy_global_list_preserves_exact_count_priority(
 ) -> None:
     """A count-only matrix keeps the cheaper trusted-cardinality shortcut."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     aggregated = fpstreams.rows.from_numpy(
         np.arange(64, dtype=np.int64).reshape(-1, 1),
@@ -87,9 +87,9 @@ def test_direct_numpy_global_sum_and_mean_preserve_chunked_order(
 ) -> None:
     """Columnar sum/mean lanes must continue one state across bounded chunks."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import relational
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     if dtype_name == "int64":
         raw = [2**53, 1, -(2**53), 3, -7, 11] * 11
@@ -131,11 +131,11 @@ def test_compiled_numpy_mean_revalidates_statistics_globals(
     import builtins
 
     np = pytest.importorskip("numpy")
-    from fpstreams.collecting.aggregation import native_group_aggregation
-    from fpstreams.collecting.statistics import OnlineStatistics
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.core.collecting.aggregation import native_group_aggregation
+    from fpstreams.core.collecting.statistics import OnlineStatistics
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     mean = fpstreams.agg.mean("value")
     source = fpstreams.rows.from_numpy(
@@ -169,8 +169,8 @@ def test_compiled_numpy_mean_revalidates_statistics_globals(
 def test_compiled_numpy_aggregates_revalidate_live_dtype(changed_dtype: str, extrema: bool) -> None:
     """Retained plans recheck dtype, including Python extrema semantics after float mutation."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     matrix = np.arange(32, dtype=np.int64).reshape(-1, 1)
     source = fpstreams.rows.from_numpy(matrix, columns=("value",))
@@ -206,10 +206,10 @@ def test_compiled_numpy_mean_revalidates_statistics_type_layout(
 ) -> None:
     """The direct mean lane requires the state type's original write boundaries."""
     np = pytest.importorskip("numpy")
-    from fpstreams.collecting.aggregation import native_group_aggregation
-    from fpstreams.collecting.statistics import OnlineStatistics
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.core.collecting.aggregation import native_group_aggregation
+    from fpstreams.core.collecting.statistics import OnlineStatistics
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     mean = fpstreams.agg.mean("value")
     query = fpstreams.rows.from_numpy(
@@ -241,8 +241,8 @@ def test_numpy_global_endpoint_probe_does_not_observe_live_callable(
 
     np = pytest.importorskip("numpy")
     from fpstreams import _native
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     query = fpstreams.rows.from_numpy(
         np.arange(32, dtype=np.float64).reshape(-1, 1),
@@ -292,12 +292,12 @@ def test_compiled_numpy_aggregate_revalidates_live_aggregators(
 ) -> None:
     """A compiled NumPy choice must decline when a retained collector changes later."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.physical.relational import (
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.physical.relational import (
         GlobalAggregatePhysicalNode,
         GroupAggregatePhysicalNode,
     )
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     rows = fpstreams.agg.count()
     total = fpstreams.agg.sum("value")
@@ -363,9 +363,9 @@ def test_compiled_numpy_count_revalidates_before_exact_size_shortcut(
 ) -> None:
     """A stale count lifecycle must decline the earlier exact-cardinality shortcut."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     rows = fpstreams.agg.count()
     source = fpstreams.rows.from_numpy(
@@ -396,9 +396,9 @@ def test_compiled_numpy_extreme_revalidates_lifecycle_globals(
 ) -> None:
     """A live lifecycle globals change must invalidate a compiled NumPy extreme."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     extreme = getattr(fpstreams.agg, kind)("value")
     source = fpstreams.rows.from_numpy(
@@ -424,9 +424,9 @@ def test_numpy_global_aggregate_deopts_after_source_factory_code_change(
 ) -> None:
     """Retained NumPy metadata must not outlive the Python opener that describes it."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.physical import execute_physical
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     table = fpstreams.rows.from_numpy(
         np.ones((32, 1), dtype=np.int64),
@@ -656,7 +656,7 @@ def test_identity_numpy_to_list_skips_executor_forwarding_with_fresh_rows(
 ) -> None:
     """Exact Rows and Flow collect canonical fresh dictionaries at the source boundary."""
     np = pytest.importorskip("numpy")
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     values = np.asarray([[1, 2], [1, 2]], dtype=np.int64)
     source = fpstreams.rows.from_numpy(values, columns=("left", "right"))
@@ -685,7 +685,7 @@ def test_identity_numpy_to_list_skips_executor_forwarding_with_fresh_rows(
 def test_numpy_identity_rows_boxes_values_in_bounded_matrix_batches(width: int) -> None:
     """The eager identity sink avoids both per-row ndarray calls and one giant snapshot."""
     np = pytest.importorskip("numpy")
-    from fpstreams.tabular.numpy import (
+    from fpstreams.data.tabular.adapters.numpy import (
         _NUMPY_IDENTITY_ROW_BATCH_SIZE,
         NumpyRowSource,
         numpy_identity_rows,
@@ -796,8 +796,8 @@ def test_numpy_native_record_assembly_covers_identity_and_projected_prefix(
 ) -> None:
     """Private column batches bypass both Python record builders when the ABI is genuine."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_prefix
-    from fpstreams.tabular import numpy as numpy_adapter
+    from fpstreams.data.tabular.adapters import numpy as numpy_adapter
+    from fpstreams.engine.execution.arrays import numpy_prefix
 
     values = np.arange(520 * 5, dtype=np.int64).reshape(520, 5)
     names = tuple(f"c{index}" for index in range(5))
@@ -844,7 +844,7 @@ def test_numpy_record_assembly_rejects_replaced_native_endpoint(
 
 def test_numpy_identity_rows_releases_partial_batches_after_memory_error() -> None:
     """A failed later batch cannot leak the already boxed partial result."""
-    from fpstreams.tabular.numpy import (
+    from fpstreams.data.tabular.adapters.numpy import (
         _NUMPY_IDENTITY_ROW_BATCH_SIZE,
         NumpyRowSource,
         numpy_identity_rows,
@@ -959,7 +959,7 @@ def test_numpy_identity_sinks_deopt_on_free_threaded_python(
 ) -> None:
     """Mutable ndarray batching stays behind the GIL-build boundary."""
     np = pytest.importorskip("numpy")
-    from fpstreams.tabular import numpy as numpy_adapter
+    from fpstreams.data.tabular.adapters import numpy as numpy_adapter
 
     monkeypatch.setattr(sys, "_is_gil_enabled", lambda: False, raising=False)
 
@@ -1085,9 +1085,9 @@ def test_numpy_to_list_subclasses_keep_their_canonical_boundaries(
 ) -> None:
     """Rows iteration and Flow execution subclasses both bypass the retained direct sink."""
     np = pytest.importorskip("numpy")
-    from fpstreams.streams.flow import Flow
-    from fpstreams.tabular import numpy as numpy_adapter
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.data.tabular.adapters import numpy as numpy_adapter
+    from fpstreams.data.tabular.rows import Rows
 
     marker = {"left": 9, "right": 10}
 
@@ -1117,7 +1117,7 @@ def test_numpy_to_list_subclasses_keep_their_canonical_boundaries(
 def test_identity_numpy_to_list_declines_python_operations_and_failpoints() -> None:
     """Only an uninstrumented auto identity plan may collect retained NumPy rows directly."""
     np = pytest.importorskip("numpy")
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     values = np.asarray([[1, 2], [3, 4]], dtype=np.int64)
     source = fpstreams.rows.from_numpy(values, columns=("left", "right"))
@@ -1165,7 +1165,7 @@ import fpstreams
 import fpstreams.errors as errors
 
 selection_error_type = errors.SelectionError
-assert "fpstreams.execution.numpy_prefix" not in sys.modules
+assert "fpstreams.engine.execution.arrays.numpy_prefix" not in sys.modules
 
 class ReplacedSelectionError(selection_error_type):
     pass
@@ -1216,8 +1216,8 @@ group_auto = rows.group_by("key").aggregate(total=fpstreams.agg.sum("value"))
 group_python = rows.with_engine("python").group_by("key").aggregate(
     total=fpstreams.agg.sum("value")
 )
-assert "fpstreams.execution.numpy_prefix" not in sys.modules
-assert "fpstreams.execution.numpy_group" not in sys.modules
+assert "fpstreams.engine.execution.arrays.numpy_prefix" not in sys.modules
+assert "fpstreams.engine.execution.arrays.numpy_group" not in sys.modules
 
 original_cast = typing.cast
 def changed_cast(target, value):
@@ -1313,7 +1313,7 @@ def test_identity_numpy_to_columns_never_boxes_rows(
 ) -> None:
     """A retained matrix should transpose its Python values without row dictionaries."""
     np = pytest.importorskip("numpy")
-    from fpstreams.tabular import io as tabular_io
+    from fpstreams.data.tabular import io as tabular_io
 
     values = np.asarray(
         [[1, float("nan"), "first"], [2, -0.0, None]],
@@ -1340,7 +1340,7 @@ def test_identity_numpy_arrow_materializers_never_box_rows(
 ) -> None:
     """Arrow and pandas sinks should share the retained matrix column conversion."""
     np = pytest.importorskip("numpy")
-    from fpstreams.tabular import io as tabular_io
+    from fpstreams.data.tabular import io as tabular_io
 
     values = np.asarray([[1.25, 2.5], [3.5, float("nan")]], dtype=np.float32)
     source = fpstreams.rows.from_numpy(values, columns=("left", "right"))
@@ -1368,8 +1368,8 @@ def test_numpy_arrow_resize_after_first_batch_has_one_adapter_error(
 ) -> None:
     """Auto and Python scans should reject a live dimensionality change identically."""
     np = pytest.importorskip("numpy")
-    from fpstreams.tabular import arrow as arrow_adapter
-    from fpstreams.tabular import io as tabular_io
+    from fpstreams.data.tabular import io as tabular_io
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     def resizing_arrow_modules(values: object) -> Callable[[], tuple[object, object, object]]:
         resized = False
@@ -1431,7 +1431,7 @@ def test_numpy_to_list_resize_after_sink_entry_has_one_adapter_error(
 ) -> None:
     """Direct and forced-Python list sinks reject the same live dimensionality change."""
     np = pytest.importorskip("numpy")
-    from fpstreams.tabular import numpy as numpy_adapter
+    from fpstreams.data.tabular.adapters import numpy as numpy_adapter
 
     canonical_width = numpy_adapter._retained_numpy_width
     errors: list[BaseException] = []
@@ -1473,7 +1473,7 @@ def test_numpy_group_deopts_after_executor_builtin_alias_replacement(
 ) -> None:
     """Group kernels cannot observe a replaced executor integer constructor."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group
+    from fpstreams.engine.execution.arrays import numpy_group
 
     source = (
         fpstreams.rows.from_numpy(
@@ -1582,7 +1582,7 @@ def test_flow_from_numpy_i64_supports_exact_native_full_scan_terminals() -> None
     assert automatic.explain("list").to_dict()["selected_engine"] == "native"
     assert automatic.to_list() == list(range(32))
 
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     failure = RuntimeError("instrumented NumPy source")
     with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
@@ -1601,7 +1601,7 @@ def test_flow_from_numpy_planning_classifies_buffer_once(
 ) -> None:
     """A fused decision should reuse its validated buffer kind throughout planning."""
     np = pytest.importorskip("numpy")
-    from fpstreams.planning import native
+    from fpstreams.engine.planning.backends import native
 
     pipeline = fpstreams.flow.from_numpy(np.arange(32, dtype=dtype))
     if engine is not None:
@@ -1660,14 +1660,14 @@ def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
         empty.min()
     assert empty_failure.value.__context__ is None
 
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     failure = RuntimeError("instrumented NumPy min")
     with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
         pipeline.min()
     assert captured.value is failure
 
-    from fpstreams.runtime import failpoints as failpoints_module
+    from fpstreams.engine.runtime import failpoints as failpoints_module
 
     def replaced_hit(name: str) -> None:
         raise RuntimeError(f"replaced hit:{name}")
@@ -1695,7 +1695,7 @@ def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
         assert type(captured_builtin) is RuntimeError
         assert str(captured_builtin) == message
 
-    from fpstreams.tabular.numpy import NumpyColumnSource
+    from fpstreams.data.tabular.adapters.numpy import NumpyColumnSource
 
     def replaced_len(_source: object) -> int:
         raise RuntimeError("replaced NumPy column length")
@@ -1708,7 +1708,7 @@ def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
     def replaced_size(_source: object) -> int:
         raise RuntimeError("replaced exact size")
 
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     with monkeypatch.context() as scoped:
         scoped.setattr(Source, "current_exact_size", replaced_size)
@@ -1722,7 +1722,7 @@ def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
     assert rebound_execution.value == 0
     assert rebound_execution.report.strategy != "numpy_direct"
 
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     with (
         monkeypatch.context() as scoped,
@@ -2001,7 +2001,7 @@ def test_numpy_scalar_iteration_reads_live_same_width_dtype(engine: str) -> None
 
 def test_numpy_scalar_iteration_keeps_custom_shape_protocol() -> None:
     """Nonstandard scalar sources keep their shape reads and never need a size property."""
-    from fpstreams.tabular.numpy import _numpy_scalars
+    from fpstreams.data.tabular.adapters.numpy import _numpy_scalars
 
     calls = []
 
@@ -2113,7 +2113,7 @@ def test_rows_to_numpy_direct_fields_bypass_generated_selectors_for_exact_dicts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exact dictionaries use the direct field path while mixed rows retain fallback semantics."""
-    from fpstreams.tabular import io as tabular_io
+    from fpstreams.data.tabular import io as tabular_io
 
     original_compile = tabular_io.compile_selector
     selected_rows: list[object] = []
@@ -2205,8 +2205,11 @@ def test_rows_to_numpy_obeys_installed_numpy_copy_modes() -> None:
 def test_numpy_group_planner_marks_only_direct_integer_columnar_shapes() -> None:
     """Planning should expose the bounded NumPy candidate without widening its contract."""
     np = pytest.importorskip("numpy")
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode, NumpyGroupAggregateSpec
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import (
+        GroupAggregatePhysicalNode,
+        NumpyGroupAggregateSpec,
+    )
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     source = fpstreams.rows.from_numpy(
         np.asarray([[1, 2], [1, 3]], dtype=np.int64),
@@ -2249,7 +2252,8 @@ def test_numpy_group_aggregate_is_bounded_columnar_single_pass_and_reported(
 ) -> None:
     """One chunk factorization should feed every lane and preserve first-seen order."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     matrix = np.asarray(
         [[2, 4], [1, -7], [2, 3], [3, 9], [1, 5], [2, -8], [3, 1]],
@@ -2298,7 +2302,8 @@ def test_numpy_group_native_state_reduces_i64_chunks_without_numpy_factorization
 ) -> None:
     """One stable native scan should serve repeated lanes and multiple bounded chunks."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     matrix = np.asarray(
         [
@@ -2350,7 +2355,7 @@ def test_numpy_group_native_state_reads_strided_source_columns_without_v1_copy(
     """The GIL build should aggregate direct column views without a packed intermediate."""
     np = pytest.importorskip("numpy")
     from fpstreams import _native
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     matrix = np.asarray(
         [
@@ -2402,7 +2407,8 @@ def test_numpy_group_native_partial_commits_only_after_live_revalidation(
     """A shortened retained matrix must discard and recompute its pending native chunk."""
     np = pytest.importorskip("numpy")
     from fpstreams import _native
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     live = np.asarray([[2, 10], [1, 20], [3, 30]], dtype=np.int64)
     query = (
@@ -2458,7 +2464,8 @@ def test_numpy_group_native_decline_discards_state_and_restarts_numpy_from_zero(
     """A later ABI decline must not leak already committed native rows into fallback."""
     np = pytest.importorskip("numpy")
     from fpstreams import _native
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     matrix = np.asarray(
         [[2, 10], [1, 20], [2, 30], [3, 40], [1, 50], [3, 60]],
@@ -2510,7 +2517,8 @@ def test_numpy_group_reuses_only_a_closed_compact_domain_with_a_count_lane(
 ) -> None:
     """Holes, missing counts, and wide domains must retain full factorization."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     original_factorization = numpy_group._factorize_numpy_group_keys
 
@@ -2599,7 +2607,8 @@ def test_numpy_group_closed_domain_reuse_covers_fixed_width_integer_boundaries(
 ) -> None:
     """Known dense codes remain exact at signed, unsigned, boolean, and endian edges."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     opposite = ">" if sys.byteorder == "little" else "<"
     cases = (
@@ -2659,7 +2668,8 @@ def test_numpy_group_single_chunk_does_not_build_an_unused_dense_domain(
 ) -> None:
     """A terminal chunk keeps the original factorizer without a state-only rescan."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     matrix = np.asarray([[1, 2], [0, 3], [1, 4], [0, 5]], dtype=np.int64)
     query = (
@@ -2686,7 +2696,8 @@ def test_numpy_group_closed_domain_rechecks_a_shrinking_live_array(
 ) -> None:
     """Dense-state reuse must recompute a partial chunk after retained-array shrinkage."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     live = np.asarray(
         [[1, 10], [0, 1], [1, 20], [0, 2], [1, 30], [0, 3], [1, 40], [0, 4]],
@@ -2727,7 +2738,8 @@ def test_numpy_group_closed_domain_discards_speculative_state_after_regrowth(
 ) -> None:
     """A shrink retry cannot reuse removed keys to reorder a subsequently grown tail."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     live = np.asarray(
         [
@@ -2824,8 +2836,8 @@ def test_numpy_group_fixed_width_materialization_reads_lane_metadata_once(
     expected: list[dict[str, int]],
 ) -> None:
     """Two-to-four-lane output must not rescan lane metadata for every group."""
-    from fpstreams.execution.numpy_group import _materialize_numpy_group_rows
-    from fpstreams.physical.relational import NumpyGroupLaneSpec
+    from fpstreams.engine.execution.arrays.numpy_group import _materialize_numpy_group_rows
+    from fpstreams.engine.physical.relational import NumpyGroupLaneSpec
 
     class CountingLaneStates(list[list[int]]):
         iterations = 0
@@ -2940,7 +2952,7 @@ def test_numpy_group_aggregate_keeps_python_integer_and_boolean_semantics() -> N
 def test_numpy_group_low_cardinality_overflow_sum_stays_columnar() -> None:
     """Exact wide totals must not fall back to a Python loop for every source row."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.numpy_group import _exact_numpy_group_sum
+    from fpstreams.engine.execution.arrays.numpy_group import _exact_numpy_group_sum
 
     class NoRowList(np.ndarray):
         def tolist(self) -> list[object]:
@@ -2961,7 +2973,7 @@ def test_numpy_group_float_exact_integer_sum_uses_bincount(
 ) -> None:
     """Safely bounded integer sums should use the faster exact weighted reduction."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.numpy_group import _exact_numpy_group_sum
+    from fpstreams.engine.execution.arrays.numpy_group import _exact_numpy_group_sum
 
     values = np.asarray([100_000, -100_000, 7, -3] * 8, dtype=np.int32)
     inverse = np.arange(32, dtype=np.intp) % 4
@@ -3010,7 +3022,7 @@ def test_numpy_group_keeps_internal_list_checks_stable(
         .group_by("key")
         .aggregate(total=fpstreams.agg.sum("value"))
     )
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     def forbidden_rows(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("an implementation-only list replacement must stay columnar")
@@ -3042,7 +3054,7 @@ def test_numpy_group_exact_limb_sum_covers_extremes_and_byte_orders(
 ) -> None:
     """Both signed limbs and endian conversions must remain exact without row boxing."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.numpy_group import _exact_numpy_group_sum
+    from fpstreams.engine.execution.arrays.numpy_group import _exact_numpy_group_sum
 
     class NoRowList(np.ndarray):
         def tolist(self) -> list[object]:
@@ -3068,7 +3080,7 @@ def test_numpy_group_exact_limb_sum_keeps_high_cardinality_fallback(
 ) -> None:
     """The measured low-cardinality kernel must not penalize one-group-per-row data."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group
+    from fpstreams.engine.execution.arrays import numpy_group
 
     def forbidden_limb(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("high-cardinality groups must keep the Python fallback")
@@ -3086,7 +3098,8 @@ def test_numpy_group_exact_limb_partials_merge_across_bounded_chunks(
 ) -> None:
     """Python integer state must merge limb partials without wrapping or reordering keys."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
 
     assert relational._NUMPY_GROUP_CHUNK_ROWS <= numpy_group._MAX_EXACT_LIMB_ROWS
     monkeypatch.setattr(relational, "_NUMPY_GROUP_CHUNK_ROWS", 16)
@@ -3115,8 +3128,9 @@ def test_numpy_group_aggregate_deopts_for_failpoints_and_tracks_source_changes(
 ) -> None:
     """Failpoints and live shape changes keep their canonical boundaries."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, relational
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.execution.arrays import numpy_group
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     matrix = np.asarray([[1, 2], [1, 3]], dtype=np.int64)
     source = fpstreams.rows.from_numpy(matrix, columns=("key", "value"))
@@ -3210,8 +3224,8 @@ def test_numpy_group_matches_python_during_signal_time_same_width_dtype_changes(
     import warnings
 
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group
-    from fpstreams.tabular import numpy as numpy_adapter
+    from fpstreams.data.tabular.adapters import numpy as numpy_adapter
+    from fpstreams.engine.execution.arrays import numpy_group
 
     canonical_validation = numpy_adapter._validate_retained_numpy_iteration
 
@@ -3337,7 +3351,7 @@ def test_numpy_row_prefix_rejects_rebound_native_descriptor(
 ) -> None:
     """A replacement native descriptor must not detach execution from the source factory."""
     np = pytest.importorskip("numpy")
-    from fpstreams.tabular.numpy import NumpyRowSource
+    from fpstreams.data.tabular.adapters.numpy import NumpyRowSource
 
     query = fpstreams.rows.from_numpy(
         np.asarray([[1], [0]], dtype=np.int64),
@@ -3663,7 +3677,7 @@ def test_numpy_row_prefix_conjunction_preserves_reachable_missing_rhs(
     assert str(automatic.value) == str(canonical.value)
     assert type(automatic.value.__cause__) is type(canonical.value.__cause__) is KeyError
 
-    from fpstreams.execution import numpy_prefix
+    from fpstreams.engine.execution.arrays import numpy_prefix
 
     monkeypatch.setattr(numpy_prefix, "_NUMPY_PREFIX_CHUNK_ROWS", 2)
     later_chunk = fpstreams.rows.from_numpy(
@@ -3681,7 +3695,7 @@ def test_numpy_row_prefix_rechecks_filter_dtype_at_execution_boundary() -> None:
     """A retained dtype changed after compilation must deopt before NumPy comparison."""
 
     np = pytest.importorskip("numpy")
-    from fpstreams.execution.numpy_prefix import try_numpy_prefix_list
+    from fpstreams.engine.execution.arrays.numpy_prefix import try_numpy_prefix_list
 
     values = np.asarray([[1], [2]], dtype=np.int64)
     query = fpstreams.rows.from_numpy(values, columns=("value",)).where(fpstreams.col("value") > 0)
@@ -3701,8 +3715,8 @@ def test_numpy_row_prefix_materializes_lists_and_columns_without_python_rows(
 ) -> None:
     """A complete primitive prefix should reach both sinks before the row executor."""
     np = pytest.importorskip("numpy")
-    from fpstreams.streams import flow_terminals
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams import flow_terminals
+    from fpstreams.core.streams.flow import Flow
 
     values = np.asarray(
         [[0, 9, 100], [1, 8, 101], [2, 7, 102], [3, 6, 103], [4, 5, 104]],
@@ -3991,8 +4005,8 @@ def test_numpy_row_scans_match_python_on_threaded_same_width_dtype_changes(
     from threading import Event, Thread
 
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_group, numpy_prefix
-    from fpstreams.tabular import numpy as numpy_adapter
+    from fpstreams.data.tabular.adapters import numpy as numpy_adapter
+    from fpstreams.engine.execution.arrays import numpy_group, numpy_prefix
 
     canonical_validation = numpy_adapter._validate_retained_numpy_iteration
 
@@ -4085,7 +4099,7 @@ def test_numpy_row_prefix_preserves_live_matrix_boundaries(
     """Each bounded prefix chunk revalidates live length, width, dimensions, and dtype."""
 
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import numpy_prefix
+    from fpstreams.engine.execution.arrays import numpy_prefix
 
     initial = (
         [[1, 10], [2, 20]]
@@ -4149,7 +4163,7 @@ def test_numpy_group_consumes_safe_filtered_projection_and_rename_prefixes(
 ) -> None:
     """Safe schema-only prefixes should feed the existing bounded NumPy group kernel."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     values = np.asarray(
         [[2, 4, 1], [1, 7, 0], [2, 3, 1], [1, 5, 1], [3, 9, 1]],
@@ -4217,7 +4231,7 @@ def test_numpy_group_deopts_before_replaced_hash_is_observed(
     """Columnar grouping cannot bypass either dynamic lookup tier of canonical hash()."""
 
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     source = fpstreams.rows.from_numpy(
         np.asarray([[1, 2, 1], [1, 3, 1], [2, 4, 0]], dtype=np.int64),

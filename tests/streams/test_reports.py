@@ -75,7 +75,7 @@ def test_numeric_iterator_mean_reports_direct_and_hybrid_execution() -> None:
     """Reports distinguish an all-Rust reduction from a Python suffix continuation."""
     from fractions import Fraction
 
-    from fpstreams.collecting.statistics import compensated_mean
+    from fpstreams.core.collecting.statistics import compensated_mean
 
     direct = fpstreams.flow(iter(range(1_000))).run_with_report("mean")
     mixed_values = [*range(128), Fraction(1, 3), 7]
@@ -352,7 +352,7 @@ def test_pairs_run_with_report_preserves_single_consumption_and_arguments(termin
 
 
 def test_pairs_run_with_report_native_and_python_aggregation_routes(monkeypatch) -> None:
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     values = [(1, 1), (1, 2), (2, 4)]
     native = fpstreams.pairs(values).run_with_report("aggregate_values", total=fpstreams.agg.sum())
@@ -367,7 +367,7 @@ def test_pairs_run_with_report_native_and_python_aggregation_routes(monkeypatch)
 
 
 def test_pairs_run_with_report_errors_and_nested_reports_leave_outer_context_intact() -> None:
-    from fpstreams.runtime.report import _current_recorder
+    from fpstreams.engine.runtime.report import _current_recorder
 
     failure = RuntimeError("callback failed")
 

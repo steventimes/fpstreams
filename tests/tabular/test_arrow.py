@@ -23,12 +23,12 @@ import pyarrow.parquet as pq
 import pytest
 
 import fpstreams
-from fpstreams.execution import arrow as arrow_execution
-from fpstreams.execution import arrow as execution
-from fpstreams.execution import relational as relational_execution
-from fpstreams.tabular import arrow
-from fpstreams.tabular import arrow as adapter
-from fpstreams.tabular import arrow as arrow_adapter
+from fpstreams.data.tabular.adapters import arrow
+from fpstreams.data.tabular.adapters import arrow as adapter
+from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+from fpstreams.engine.execution import arrow as arrow_execution
+from fpstreams.engine.execution import arrow as execution
+from fpstreams.engine.execution import relational as relational_execution
 
 
 def _observe_row_batches(monkeypatch: pytest.MonkeyPatch) -> list[int]:
@@ -93,8 +93,8 @@ def _arrow_reader_source(
     row_converter: Callable[[Any], Any] | None = None,
 ):
     """Build one-shot Arrow ownership with forbidden or explicitly controlled row fallback."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     descriptor = ArrowBatchSource(open_batches, "reader", batch_size, schema, False)
 
@@ -205,8 +205,8 @@ def test_safe_arrow_batches_never_box_or_rebuild_rows(
 @pytest.mark.parametrize("override_rows", [False, True])
 def test_native_arrow_batches_close_one_shot_stream_after_short_circuit(override_rows) -> None:
     """Closing the emitted Flow must release a claimed native batch stream immediately."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     events: list[str] = []
     batches = [
@@ -469,7 +469,7 @@ def test_batch_native_to_arrow_backend_decline_falls_back_without_reopening(
     monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]
 ) -> None:
     """Recoverable lowering errors finish from the already-opened batch iterator."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     source = fpstreams.rows.from_arrow(pa.table({"value": [1, 3]}))
     query = source.where(fpstreams.col("value") >= 2).select("value")
@@ -513,7 +513,7 @@ def test_batch_native_to_arrow_unexpected_errors_propagate_without_row_fallback(
 
 def test_batch_native_to_arrow_failpoints_and_empty_projection_use_canonical_path() -> None:
     """Instrumented execution and uninferrable empty records keep the established path."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     query = fpstreams.rows.from_arrow(pa.table({"value": [1]})).where(fpstreams.col("value") >= 1)
     with (
@@ -698,7 +698,7 @@ def test_native_identity_to_arrow_preserves_zero_column_cardinality() -> None:
 @pytest.mark.parametrize("name", ["source.open.after", "arrow.reader.after"])
 def test_native_identity_to_arrow_observes_active_failpoints(name: str) -> None:
     """Instrumentation keeps the canonical open and reader boundaries observable."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     query = fpstreams.rows.from_arrow(pa.table({"value": [1]}))
     with (
@@ -797,8 +797,8 @@ def test_direct_columnar_global_reduction_is_visible_to_the_guarded_planner(
     adapter: str, kind: str
 ) -> None:
     """A direct reusable int64 scalar reduction retains its guarded marker."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     data = {"value": [2, 3]}
     if adapter == "arrow":
@@ -829,9 +829,9 @@ def test_direct_columnar_global_multi_aggregate_never_boxes_rows(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """Closed global lanes should share one guarded columnar input without row boxing."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"value": [2, 3, -1], "payload": [20, 30, -10]}
     if adapter == "arrow":
@@ -921,7 +921,7 @@ def test_eager_dataframe_global_multi_fallback_reuses_one_arrow_snapshot(
         total=fpstreams.agg.sum("value"),
         low=fpstreams.agg.min("value"),
     )
-    from fpstreams.tabular import dataframe
+    from fpstreams.data.tabular.adapters import dataframe
 
     table = dataframe._without_pandas_index
     conversions = 0
@@ -1149,7 +1149,7 @@ def test_parquet_global_count_declines_unbound_metadata_openers(
 ) -> None:
     """A metadata counter must remain bound to the same canonical local-path source."""
 
-    from fpstreams.planning.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
     target = tmp_path / "global-count-bound.parquet"
     other_target = tmp_path / "global-count-other.parquet"
@@ -1184,8 +1184,8 @@ def test_direct_parquet_global_count_uses_metadata_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A direct aggregate count should share the source's metadata-aware terminal."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     target = tmp_path / "aggregate-count.parquet"
     pq.write_table(pa.table({"id": list(range(10))}), target, row_group_size=2)
@@ -1207,9 +1207,9 @@ def test_parquet_global_count_declines_transforms_forced_python_and_failpoints(
     tmp_path: Path,
 ) -> None:
     """Only the direct automatic one-count shape may bypass canonical rows."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     target = tmp_path / "guarded-aggregate-count.parquet"
     pq.write_table(pa.table({"id": [1, 2]}), target)
@@ -1237,9 +1237,9 @@ def test_direct_columnar_global_sum_never_opens_python_rows(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """A direct global sum must ignore adapter batch slicing and avoid input row boxing."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"value": [2, 3, -1]}
     if adapter == "arrow":
@@ -1271,8 +1271,8 @@ def test_arrow_reader_global_sum_streams_without_boxing_and_consumes_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A direct reader sum should consume its imported C stream exactly once as columns."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     table = pa.table(
         {
@@ -1300,8 +1300,8 @@ def test_arrow_c_stream_global_multi_aggregate_never_boxes_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A one-shot C stream should reduce closed global lanes directly from its batches."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     table = pa.table(
         {
@@ -1713,7 +1713,7 @@ def test_arrow_reader_global_reduction_failpoint_keeps_the_canonical_row_path(
     expected: int,
 ) -> None:
     """Instrumentation must continue observing row conversion and source transitions."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted = _observe_row_batches(monkeypatch)
     batch = pa.record_batch({"value": pa.array([2, 3], type=pa.int64())})
@@ -1837,8 +1837,8 @@ def test_arrow_reader_missing_sum_pulls_empty_then_nonempty_and_closes() -> None
 
 def test_direct_columnar_global_sum_is_rejected_for_protocol_sensitive_shapes() -> None:
     """Only the exact direct, eager, automatic, single-sum shape earns the marker."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     table = pa.table({"value": [2, 3], "nested.value": [4, 5]})
     direct = fpstreams.rows.from_arrow(table)
@@ -1894,7 +1894,7 @@ def test_arrow_global_aggregate_revalidates_captured_source_function_code(
 
 def test_direct_arrow_global_sum_preserves_empty_fallback_and_bigint_semantics() -> None:
     """The columnar reduction keeps Python's selector timing, errors, and exact integers."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     maximum = 2**63 - 1
     minimum = -(2**63)
@@ -1944,7 +1944,7 @@ def test_direct_arrow_global_sum_bigints_do_not_reopen_python_rows(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Both decimal128 overflow guards must finish from the retained Arrow table."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     maximum = 2**63 - 1
     minimum = -(2**63)
@@ -2045,8 +2045,8 @@ def test_guarded_columnar_filter_count_never_opens_python_rows(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """A complete safe filter should count surviving batch rows without record boxing."""
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"value": [1, 3, 5, 2]}
     if adapter == "arrow":
@@ -2085,9 +2085,9 @@ def test_safe_arrow_prefix_global_count_never_opens_python_input_rows(
     expected: int,
 ) -> None:
     """A closed count should reuse every table-safe retained Arrow prefix."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     source = fpstreams.rows.from_arrow(
         pa.table(
@@ -2130,8 +2130,8 @@ def test_safe_arrow_prefix_global_count_never_opens_python_input_rows(
 
 def test_arrow_prefix_global_count_preserves_projection_and_reader_boundaries() -> None:
     """Count keeps empty projection semantics and never claims a one-shot reader prefix."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     empty = fpstreams.rows.from_arrow(pa.table({"present": pa.array([], pa.int64())}))
     assert empty.select("missing").aggregate(rows=fpstreams.agg.count()).to_list() == [{"rows": 0}]
@@ -2174,9 +2174,9 @@ def test_safe_arrow_prefix_global_reduction_never_opens_python_input_rows(
     expected: int,
 ) -> None:
     """Total int64 reductions should consume a safe retained prefix columnarly."""
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     source = fpstreams.rows.from_arrow(
         pa.table(
@@ -2217,9 +2217,9 @@ def test_safe_arrow_prefix_global_reduction_never_opens_python_input_rows(
 @pytest.mark.parametrize("grouped", [False, True])
 def test_arrow_prefix_preserves_earlier_aggregate_error(grouped: bool) -> None:
     """A later prefix error must not replace an earlier streaming reduction error."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batches = (
         pa.record_batch(
@@ -2294,7 +2294,7 @@ def test_arrow_prefix_global_reduction_falls_back_on_its_claimed_table(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A late kernel decline must not reopen an already materialized prefix."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     source = fpstreams.rows.from_arrow(pa.table({"value": [2, 3, 4], "flag": [True, False, True]}))
     input_source = source._flow._pipeline.source
@@ -2318,9 +2318,9 @@ def test_arrow_prefix_global_reduction_falls_back_on_its_claimed_table(
 
 def test_guarded_columnar_count_preserves_selector_errors_and_failpoints() -> None:
     """Batch counting keeps canonical empty, missing, null, division, and hook behavior."""
-    from fpstreams.physical.plan import BackendPayload
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.physical.plan import BackendPayload
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     empty = fpstreams.rows.from_arrow(pa.table({"present": pa.array([], pa.int64())}))
     assert empty.select("missing").count() == 0
@@ -2366,7 +2366,7 @@ def test_guarded_columnar_count_backend_decline_falls_back_per_batch(
     monkeypatch: pytest.MonkeyPatch, error_type: type[Exception]
 ) -> None:
     """Recoverable compute errors convert only that batch and never reopen the source."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     lowered = arrow_execution.lower_row_expression
     input_rows = fpstreams.rows.from_arrow(pa.table({"value": [1, 3, 5]}), batch_size=1)
@@ -2447,7 +2447,7 @@ def test_safe_arrow_prefix_group_never_opens_python_input_rows(
     expected: list[dict[str, int]],
 ) -> None:
     """Every table-safe Arrow prefix should hand columns directly to grouping."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     table = pa.table(
         {
@@ -2488,7 +2488,7 @@ def test_safe_arrow_prefix_group_keeps_closed_aggregate_lanes_columnar(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Count, sum, min, and max should consume a safe filtered table without row boxing."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     source = fpstreams.rows.from_arrow(
         pa.table(
@@ -2776,8 +2776,8 @@ def test_direct_arrow_global_does_not_swallow_output_name_hash_errors() -> None:
 
 def test_direct_arrow_group_sum_is_visible_only_for_the_guarded_plan_shape() -> None:
     """Only direct replayable Arrow fields earn the speculative columnar marker."""
-    from fpstreams.physical.relational import ArrowGroupSumSpec, GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import ArrowGroupSumSpec, GroupAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     table = pa.table({"key": [1, 2], "value": [3, 4]})
     direct = (
@@ -2866,9 +2866,9 @@ def test_file_arrow_group_sum_streams_supported_fields_without_row_boxing(
 
 def test_file_arrow_group_sum_unsupported_schema_continues_without_reopening() -> None:
     """A speculative file schema decline must consume the already-opened batch stream once."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batch = pa.record_batch({"key": [1.5, 2.5, 1.5], "value": [2, 3, 4]})
     events: list[str] = []
@@ -2950,9 +2950,9 @@ def test_file_arrow_group_sum_null_stops_before_later_batches_and_closes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A null value raises at its row without pulling or reopening the next file batch."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batches = (
         pa.record_batch({"key": [1, 2], "value": [2, 3]}),
@@ -2996,8 +2996,8 @@ def test_file_arrow_group_sum_memory_error_closes_without_reopening(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Allocation failure propagates unchanged and releases the claimed file iterator."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     imported = relational_execution.import_module
     actual_compute = imported("pyarrow.compute")
@@ -3098,7 +3098,7 @@ def test_file_arrow_group_sum_active_failpoint_uses_the_canonical_row_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Instrumentation bypasses the file specialization before it can claim a native stream."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     target = tmp_path / "instrumented-group.csv"
     target.write_text("key,value\n1,2\n1,3\n", encoding="utf-8")
@@ -3150,8 +3150,8 @@ def test_file_arrow_group_sum_small_inputs_skip_arrow_kernel_setup(
     kind: str,
 ) -> None:
     """Small files fold the already-opened projected stream without hash-kernel overhead."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batch = pa.record_batch(
         {
@@ -3195,8 +3195,8 @@ def test_file_arrow_group_sum_many_tiny_batches_skip_arrow_kernel_setup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A large row count cannot make a one-row batch pay one hash kernel per row."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     unit = pa.record_batch({"key": [1], "value": [1]})
     events: list[str] = []
@@ -3265,8 +3265,11 @@ def test_arrow_reader_group_multi_merges_batches_without_boxing_and_closes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Closed reader lanes merge exact partials in global first-seen order."""
-    from fpstreams.physical.relational import ArrowGroupAggregateSpec, GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import (
+        ArrowGroupAggregateSpec,
+        GroupAggregatePhysicalNode,
+    )
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MULTI_MIN_ROWS", 0)
     maximum = 2**63 - 1
@@ -3322,7 +3325,7 @@ def test_arrow_reader_group_null_stops_before_later_batches_and_closes(
     multi_lane: bool,
 ) -> None:
     """A claimed nullable batch keeps row-major lane errors and stops pulling."""
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     if multi_lane:
         monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MULTI_MIN_ROWS", 0)
@@ -3454,8 +3457,8 @@ def test_arrow_reader_group_multi_unsupported_schema_falls_back_before_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A non-int64 value lane is rejected before the one-shot reader is opened natively."""
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     batch = pa.record_batch(
         {
@@ -3688,8 +3691,8 @@ def test_arrow_reader_group_sum_uses_true_first_seen_order_not_hash_order(
 
 def test_arrow_reader_group_sum_empty_missing_selectors_stay_empty() -> None:
     """A missing field is never inspected when a one-shot reader has no rows."""
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     batch = pa.record_batch({"present": pa.array([], pa.int64())})
     reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
@@ -3711,8 +3714,8 @@ def test_arrow_reader_group_sum_unsupported_shapes_fall_back_before_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Missing, float, dictionary, and non-int64 schemas retain row execution."""
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     converted = _observe_row_batches(monkeypatch)
     dictionary = pa.DictionaryArray.from_arrays(pa.array([0, 1]), pa.array(["a", "b"]))
@@ -3751,7 +3754,7 @@ def test_arrow_reader_group_sum_failpoint_and_forced_python_keep_row_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Instrumentation and explicit engine choice bypass the reader specialization."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted = _observe_row_batches(monkeypatch)
     batch = pa.record_batch({"key": [1, 1], "value": [2, 3]})
@@ -3781,8 +3784,8 @@ def test_arrow_reader_group_sum_failpoint_and_forced_python_keep_row_boundaries(
 @pytest.mark.parametrize("adapter", ["dataframe", "polars"])
 def test_eager_columnar_frames_are_visible_to_the_arrow_group_sum_planner(adapter: str) -> None:
     """Reusable eager dataframe batches should earn the guarded columnar group marker."""
-    from fpstreams.physical.relational import ArrowGroupSumSpec, GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import ArrowGroupSumSpec, GroupAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     if adapter == "dataframe":
         source = fpstreams.rows.from_dataframe(pd.DataFrame({"key": [1], "value": [2]}))
@@ -3801,9 +3804,9 @@ def test_eager_columnar_frame_group_sum_never_opens_python_rows(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """Even batch_size=1 must aggregate an eager frame without boxing its input records."""
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"key": [3, 1, 3, 2, 1], "value": [5, 7, 11, -4, 2]}
     if adapter == "dataframe":
@@ -3836,7 +3839,7 @@ def test_eager_columnar_group_decline_reuses_its_canonical_table(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """A safe table conversion should not be repeated after a group-kernel decline."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"key": [1.5, 2.5, 1.5], "value": [2, 3, 4]}
     source = (
@@ -3863,7 +3866,7 @@ def test_eager_columnar_global_decline_reuses_its_selected_table(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """A non-i64 reduction should not reconvert unrelated eager-frame columns."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"value": [1.5, 2.5, -1.0], "unused": ["a", "b", "c"]}
     source = (
@@ -4099,9 +4102,9 @@ def test_eager_columnar_frame_group_multi_aggregate_never_boxes_rows(
     monkeypatch: pytest.MonkeyPatch, adapter: str
 ) -> None:
     """Removing eager-frame planning must expose forbidden Arrow batch conversion."""
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode, SourcePhysicalNode
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode, SourcePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     data = {"key": [2, 1, 2], "value": [4, 7, 3]}
     source = (
@@ -4379,8 +4382,11 @@ def test_arrow_group_multi_aggregate_planner_keeps_strict_source_and_lane_bounda
     tmp_path: Path,
 ) -> None:
     """Only schema-proven readers cross the strict source and lane boundaries."""
-    from fpstreams.physical.relational import ArrowGroupAggregateSpec, GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import (
+        ArrowGroupAggregateSpec,
+        GroupAggregatePhysicalNode,
+    )
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     table = pa.table({"key": [1, 1], "value": [2, 3]})
     reader = pa.RecordBatchReader.from_batches(table.schema, table.to_batches())
@@ -4607,7 +4613,7 @@ def test_arrow_group_sum_uses_the_retained_table_without_batch_size_slicing(
     monkeypatch: pytest.MonkeyPatch, as_batch: bool
 ) -> None:
     """Tiny adapter batches cannot create O(row_count) batch objects before grouping."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
     def forbidden_batches(self: ArrowBatchSource, **_options: object) -> Iterator[object]:
         raise AssertionError("eager Arrow grouping must use its retained columnar object")
@@ -4656,7 +4662,7 @@ def test_arrow_group_sum_declines_float_keys_null_values_and_failpoints(
 ) -> None:
     """Protocol-sensitive cases reopen the canonical row executor without semantic drift."""
 
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted = _observe_row_batches(monkeypatch)
     nan_groups = (
@@ -4739,8 +4745,8 @@ def test_arrow_group_sum_preserves_empty_selector_timing_and_same_field_sum() ->
 
 def test_arrow_group_sum_closes_its_retained_batch_iterator() -> None:
     """The speculative columnar scan owns and closes the descriptor iterator."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batch = pa.record_batch({"key": [1, 1], "value": [2, 3]})
     events: list[str] = []
@@ -4782,10 +4788,10 @@ def test_arrow_group_sum_closes_its_retained_batch_iterator() -> None:
 @pytest.mark.parametrize("kind", ["table", "record_batch"])
 def test_rows_arrow_c_stream_defers_known_native_batches_until_pull(kind: Any) -> None:
     """Importing a known-schema in-memory stream must not request its first batch."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.streams.flow import Flow
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.data.tabular.rows import Rows
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batch = pa.record_batch({"id": [1, 2]})
     events: list[str] = []
@@ -4815,10 +4821,10 @@ def test_rows_arrow_c_stream_defers_known_native_batches_until_pull(kind: Any) -
 
 def test_rows_arrow_c_stream_claims_known_native_source_on_first_pull() -> None:
     """The lazy native opener must cross the source claim boundary exactly once."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.streams.flow import Flow
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.data.tabular.rows import Rows
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batch = pa.record_batch({"id": [1]})
     descriptor = ArrowBatchSource(
@@ -4874,7 +4880,7 @@ def test_rows_arrow_c_stream_closes_unknown_schema_iterator_on_first_batch_error
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A schema-inference failure must close the opened batch iterator before escaping."""
-    from fpstreams.tabular.rows import Rows
+    from fpstreams.data.tabular.rows import Rows
 
     events: list[str] = []
 
@@ -5042,7 +5048,7 @@ def test_arrow_c_stream_provider_closes_imported_reader_before_first_pull(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A source-open failure must release the reader imported from the C stream capsule."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     batch = pa.record_batch({"id": [1]})
 
@@ -5075,7 +5081,7 @@ def test_arrow_record_batches_honor_batch_size_before_row_conversion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """RecordBatch and reader sources bound first-row conversion just like Tables."""
-    from fpstreams.planning.arrow.source import batch_to_rows as convert_rows
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows as convert_rows
 
     converted_sizes: list[int] = []
 
@@ -5100,7 +5106,7 @@ def test_arrow_record_batches_honor_batch_size_before_row_conversion(
 
 def test_arrow_row_conversion_uses_the_owned_pylist_dictionaries_directly() -> None:
     """The adapter does not duplicate dictionaries already materialized by Arrow."""
-    from fpstreams.planning.arrow.source import batch_to_rows
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows
 
     record = {"id": 1}
 
@@ -5120,8 +5126,8 @@ def test_arrow_identity_list_collects_batches_without_opening_the_row_iterator(
     as_record_batch: bool,
 ) -> None:
     """Identity list materialization should not forward every converted row through Flow."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source
 
     table = pa.table({"id": list(range(5)), "value": list(range(10, 15))})
     source_value = table.to_batches()[0] if as_record_batch else table
@@ -5145,8 +5151,8 @@ def test_arrow_identity_list_forced_python_uses_the_canonical_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Forced Python must open rows instead of claiming the direct Arrow list path."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source
 
     canonical_opens = 0
     open_rows = Source.open
@@ -5177,7 +5183,7 @@ def test_arrow_identity_list_closes_batches_when_row_conversion_fails(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A conversion error must not leak the direct Arrow batch iterator."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
     events: list[str] = []
     batches = _TrackedArrowBatches([pa.record_batch({"id": [1]})], events)
@@ -5209,7 +5215,7 @@ def test_arrow_row_source_skips_per_batch_failpoint_calls_when_uninstrumented(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Ordinary Arrow iteration must not call the no-op transition hook per batch or row."""
-    from fpstreams.runtime import failpoints
+    from fpstreams.engine.runtime import failpoints
 
     observed: list[str] = []
 
@@ -5229,7 +5235,7 @@ def test_arrow_row_source_skips_per_batch_failpoint_calls_when_uninstrumented(
 
 def test_arrow_batch_failpoint_remains_reachable_when_instrumented() -> None:
     """Caching instrumentation state must retain the active per-row Arrow boundary."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     with (
         failpoint("arrow.batch.after", OSError("batch")),
@@ -5316,8 +5322,8 @@ def test_arrow_scalar_reductions_consume_a_safe_columnar_prefix(
     expected: object,
 ) -> None:
     """Full-scan scalar terminals should keep a proven Arrow map on its columnar path."""
-    from fpstreams.planning.compiler import compile_query
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.compilation.compiler import compile_query
+    from fpstreams.engine.planning.model.source import Source
 
     query = fpstreams.flow.from_arrow(
         pa.table({"value": [1, 2, 3, 4], "unused": [9, 8, 7, 6]}),
@@ -5460,8 +5466,8 @@ def test_arrow_i64_reader_reduction_propagates_after_claim_and_closes(
     terminal: str,
 ) -> None:
     """A claimed one-shot reader must close and expose its reduction backend error."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     events: list[str] = []
     batch = pa.record_batch({"value": pa.array(range(129), type=pa.int64())})
@@ -5604,7 +5610,7 @@ def test_direct_arrow_mean_preserves_dynamic_compensated_mean_dependencies(
     """Replacing a Python mean dependency must deopt the direct Arrow kernel."""
     import builtins
 
-    from fpstreams.collecting import statistics as statistics_module
+    from fpstreams.core.collecting import statistics as statistics_module
 
     table = pa.table({"value": pa.array([1.0, 2.0], type=pa.float64())})
     automatic = fpstreams.flow.from_arrow(table).map(fpstreams.col("value"))
@@ -5638,7 +5644,7 @@ def test_arrow_i64_reader_reduction_preserves_late_pull_value_error(
     error_type: type[Exception],
 ) -> None:
     """A later reader pull failure keeps its error, closure, and consumption."""
-    from fpstreams.planning.arrow.source import batch_to_rows
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows
 
     batch = pa.record_batch({"value": pa.array([7], type=pa.int64())})
 
@@ -5700,7 +5706,7 @@ def test_arrow_i64_reader_reduction_preserves_synchronous_opener_value_error(
     error_type: type[Exception],
 ) -> None:
     """A synchronous reader opener failure retains its error and spends the source once."""
-    from fpstreams.planning.arrow.source import batch_to_rows
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows
 
     schema = pa.schema([pa.field("value", pa.int64())])
 
@@ -5733,7 +5739,7 @@ def test_arrow_i64_reader_reduction_preserves_synchronous_opener_value_error(
 
 def test_arrow_scalar_reduction_prefix_rejects_non_total_or_parallel_shapes() -> None:
     """Reduction pushdown must not batch-evaluate filters, arithmetic, or parallel work."""
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     source = fpstreams.flow.from_arrow(pa.table({"value": [1, 2, 3]}))
     rejected = (
@@ -5809,7 +5815,7 @@ def test_arrow_scalar_reduction_prefix_preserves_empty_missing_and_null_semantic
 @pytest.mark.parametrize("name", ["arrow.reader.after", "arrow.batch.after"])
 def test_transformed_arrow_prefix_observes_active_reader_failpoints(name: str) -> None:
     """A transformed query keeps the canonical reader instrumentation boundaries visible."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     query = fpstreams.rows.from_arrow(pa.table({"value": [1]})).where(fpstreams.col("value") == 1)
 
@@ -6013,9 +6019,9 @@ def test_arrow_exact_select_keeps_missing_field_timing_and_canonical_error() -> 
 
 def test_arrow_projection_closes_and_claims_its_one_shot_batch_source_on_error() -> None:
     """A projection fallback error closes the opened batches and consumes the source once."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batch = pa.record_batch({"present": [1]})
     events: list[str] = []
@@ -6047,7 +6053,7 @@ def test_arrow_projection_closes_and_claims_its_one_shot_batch_source_on_error()
 
 def test_arrow_select_iteration_and_early_terminals_keep_canonical_batch_pulls() -> None:
     """Iteration stays row-latency-owned, while first/take close before a second batch."""
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
 
     batches = (
         pa.record_batch({"id": [1], "unused": [10]}),
@@ -6093,7 +6099,7 @@ def test_arrow_first_boxes_only_one_csv_or_parquet_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The specialized terminal slices its first surviving batch before Python conversion."""
-    from fpstreams.planning.arrow.source import batch_to_rows as convert_rows
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows as convert_rows
 
     csv_path = tmp_path / "first.csv"
     csv_path.write_text("id,payload\n1,one\n2,two\n3,three\n", encoding="utf-8")
@@ -6122,9 +6128,9 @@ def test_arrow_first_boxes_only_one_csv_or_parquet_row(
 
 def test_arrow_first_close_failure_raises_or_annotates_primary_error() -> None:
     """A found row cannot hide failed cleanup; a query failure remains primary."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     batch = pa.record_batch({"id": [1]})
     closed: list[str] = []
@@ -6241,10 +6247,10 @@ def test_arrow_first_preserves_missing_fields_public_columns_and_unsafe_short_ci
 
 def test_arrow_first_bypasses_native_batches_while_a_failpoint_is_active() -> None:
     """The terminal retains canonical transition injection before claiming an Arrow source."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.runtime.failpoints import failpoint
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     opened: list[str] = []
 
@@ -6330,9 +6336,9 @@ def test_structured_rows_fusion_never_skips_an_arrow_prefix_stage() -> None:
 
 
 def test_arrow_batch_guard_names_each_fallback_reason() -> None:
-    from fpstreams.execution.arrow import prove_batch_safe
-    from fpstreams.planning.arrow import ArrowProjectionSpec
-    from fpstreams.planning.sync import FilterOp
+    from fpstreams.engine.execution.arrow import prove_batch_safe
+    from fpstreams.engine.planning.backends.arrow import ArrowProjectionSpec
+    from fpstreams.engine.planning.model.sync import FilterOp
 
     batch = pa.record_batch({"value": [1, 2]})
     nullable = pa.record_batch({"value": [None, 1]})
@@ -6391,7 +6397,7 @@ def test_parquet_source_keeps_batches_columnar_through_filter_and_projection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A chainable scan must not box every unselected Parquet field into Python rows."""
-    from fpstreams.planning.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
     target = tmp_path / "columnar.parquet"
     pq.write_table(
@@ -6423,7 +6429,7 @@ def test_parquet_identity_count_uses_scanner_count_rows_without_batches(
 ) -> None:
     """An identity count should use Parquet metadata instead of opening scan batches."""
 
-    from fpstreams.planning.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
     target = tmp_path / "metadata-count.parquet"
     pq.write_table(
@@ -6455,7 +6461,7 @@ def test_parquet_identity_count_uses_scanner_count_rows_without_batches(
 def test_parquet_transformed_count_keeps_batch_semantic_guards(tmp_path: Path) -> None:
     """A query filter must not be replaced by the source-only metadata terminal."""
 
-    from fpstreams.planning.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
     target = tmp_path / "guarded-count.parquet"
     pq.write_table(pa.table({"id": [1, 2, 3]}), target)
@@ -6477,7 +6483,7 @@ def test_parquet_transformed_count_keeps_batch_semantic_guards(tmp_path: Path) -
 def test_parquet_count_callback_decline_falls_back_to_batches(tmp_path: Path) -> None:
     """An unavailable scanner terminal should retain the established batch count."""
 
-    from fpstreams.planning.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
     target = tmp_path / "declined-count.parquet"
     pq.write_table(pa.table({"id": [1, 2, 3]}), target)
@@ -6507,8 +6513,8 @@ def test_parquet_count_callback_decline_falls_back_to_batches(tmp_path: Path) ->
 def test_parquet_metadata_count_respects_failpoints(tmp_path: Path) -> None:
     """Instrumentation forces the canonical source boundary before metadata counting."""
 
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     target = tmp_path / "instrumented-count.parquet"
     pq.write_table(pa.table({"id": [1]}), target)
@@ -6671,7 +6677,7 @@ def test_parquet_conversion_validation_skips_only_safe_unused_fields(
     hint: str | None,
 ) -> None:
     """One scan retains all fallible fields in source order and every query dependency."""
-    from fpstreams.planning.arrow.source import ArrowScanRequest
+    from fpstreams.engine.planning.backends.arrow.source import ArrowScanRequest
 
     target = tmp_path / "validation-columns.parquet"
     table = pa.table(
@@ -7043,7 +7049,7 @@ def test_parquet_explicit_source_hints_define_the_conversion_boundary(tmp_path: 
 def test_parquet_invalidated_projection_also_discards_automatic_predicate(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replaced_opener: bool
 ) -> None:
-    from fpstreams.planning.arrow.source import ArrowScanRequest
+    from fpstreams.engine.planning.backends.arrow.source import ArrowScanRequest
 
     target = tmp_path / "invalidated-hints.parquet"
     pq.write_table(pa.table({"id": [0, 1], "value": [10, 20]}), target, row_group_size=1)
@@ -7271,8 +7277,8 @@ def test_parquet_range_first_keeps_python_short_circuit_and_error_order(tmp_path
 
 def test_parquet_equality_hint_rejects_an_internal_dotted_field_node(tmp_path: Path) -> None:
     """A dotted Field is a Python path, not a top-level Parquet column with the same name."""
-    from fpstreams.expressions.row import RowExpr
-    from fpstreams.expressions.row_ir import Field
+    from fpstreams.core.expressions.row import RowExpr
+    from fpstreams.core.expressions.row_ir import Field
 
     target = tmp_path / "dotted-field.parquet"
     pq.write_table(
@@ -7294,8 +7300,8 @@ def test_parquet_equality_hint_rejects_an_internal_dotted_field_node(tmp_path: P
 
 def test_parquet_range_hint_rejects_an_internal_dotted_field_node(tmp_path: Path) -> None:
     """A dotted Python path cannot prune by an unrelated top-level Parquet field."""
-    from fpstreams.expressions.row import RowExpr
-    from fpstreams.expressions.row_ir import Field
+    from fpstreams.core.expressions.row import RowExpr
+    from fpstreams.core.expressions.row_ir import Field
 
     target = tmp_path / "dotted-range-field.parquet"
     pq.write_table(
@@ -7603,7 +7609,7 @@ def test_parquet_first_scanner_disables_arrow_readahead(
 ) -> None:
     """A first-only request must not ask Arrow to prefetch later batches or files."""
 
-    from fpstreams.planning.arrow.source import ArrowScanRequest
+    from fpstreams.engine.planning.backends.arrow.source import ArrowScanRequest
 
     options: list[dict[str, object]] = []
     schema = pa.schema([("id", pa.int64())])
@@ -8001,8 +8007,8 @@ def test_retained_arrow_unique_join_repeated_match_reuses_right_payload(
 
 def test_retained_arrow_unique_join_planner_marks_only_the_exact_top_level_shape() -> None:
     """The columnar marker excludes modes whose protocol timing is still observable."""
-    from fpstreams.physical.relational import ArrowUniqueJoinSpec, JoinPhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import ArrowUniqueJoinSpec, JoinPhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     left = fpstreams.rows.from_arrow(pa.table({"id": range(70), "left": range(70)}))
     right = fpstreams.rows.from_arrow(pa.table({"id": range(70), "right": range(70)}))
@@ -8194,7 +8200,7 @@ def test_retained_arrow_unique_join_kernel_decline_and_memory_error_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Expected Arrow errors replay canonically; allocation failure propagates unchanged."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     left = pa.table({"left_id": list(range(130)), "left": list(range(130))})
     right = pa.table({"right_id": list(range(130)), "right": list(range(130))})
@@ -8934,7 +8940,7 @@ def test_arrow_transformed_list_collects_prefix_once_and_preserves_batch_observe
 ):
     from contextlib import contextmanager
 
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     table = pa.table({"x": [1, 2, 3], "unused": [4, 5, 6]})
     data = table if retained == "table" else table.to_batches()[0]

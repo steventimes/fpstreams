@@ -16,17 +16,20 @@ import pytest
 
 import fpstreams
 from fpstreams import FlowConsumedError, aflow, agg, flow, item, rows
-from fpstreams.execution.asynchronous import execute_async_physical
-from fpstreams.execution.asynchronous.concurrent import execute_async_map
-from fpstreams.execution.physical import execute_physical
-from fpstreams.physical.async_plan import AsyncMapNode, compile_async_query
-from fpstreams.planning.async_ import AsyncOperation
-from fpstreams.planning.compiler import compile_query
-from fpstreams.planning.explain import explain_physical
-from fpstreams.planning.logical import Query
-from fpstreams.planning.semantics.analysis import ASYNC_OPERATOR_RULES, SYNC_OPERATOR_RULES
-from fpstreams.planning.sync import Operation
-from fpstreams.runtime import QueryRuntime
+from fpstreams.engine.execution.asynchronous import execute_async_physical
+from fpstreams.engine.execution.asynchronous.concurrent import execute_async_map
+from fpstreams.engine.execution.pipelines.physical import execute_physical
+from fpstreams.engine.physical.async_plan import AsyncMapNode, compile_async_query
+from fpstreams.engine.planning.compilation.compiler import compile_query
+from fpstreams.engine.planning.explain import explain_physical
+from fpstreams.engine.planning.model.async_ import AsyncOperation
+from fpstreams.engine.planning.model.logical import Query
+from fpstreams.engine.planning.model.semantics.analysis import (
+    ASYNC_OPERATOR_RULES,
+    SYNC_OPERATOR_RULES,
+)
+from fpstreams.engine.planning.model.sync import Operation
+from fpstreams.engine.runtime import QueryRuntime
 
 # --- Synchronous semantics ---
 
@@ -620,7 +623,7 @@ def test_terminal_constructs_one_query(monkeypatch, build, invoke) -> None:
 )
 def test_terminal_compiles_one_physical_plan(monkeypatch, terminal, invoke) -> None:
     """Representative direct terminals route through exactly one compiler invocation."""
-    from fpstreams.planning import compiler
+    from fpstreams.engine.planning.compilation import compiler
 
     calls = []
     original = compiler.compile_query
@@ -629,7 +632,7 @@ def test_terminal_compiles_one_physical_plan(monkeypatch, terminal, invoke) -> N
         calls.append(query)
         return original(query)
 
-    monkeypatch.setattr("fpstreams.streams.flow_terminals.compile_query", tracked)
+    monkeypatch.setattr("fpstreams.core.streams.flow_terminals.compile_query", tracked)
     invoke(flow(range(5)))
 
     assert [query.terminal.name for query in calls] == [terminal]
@@ -681,7 +684,7 @@ async def test_map_task_limit_rejection_closes_unscheduled_coroutine() -> None:
     import gc
     import warnings
 
-    from fpstreams.runtime import QueryLimits
+    from fpstreams.engine.runtime import QueryLimits
 
     pipeline = aflow([1, 2]).map_async(
         lambda value: asyncio.sleep(0, result=value),
@@ -710,8 +713,8 @@ async def test_map_task_limit_rejection_closes_unscheduled_coroutine() -> None:
 
 def test_analyzable_map_and_filter_compile_once(monkeypatch) -> None:
     """Physical compilation creates one reusable program for each scalar expression node."""
-    from fpstreams.physical.kernel_cache import KernelCache
-    from fpstreams.planning import compiler
+    from fpstreams.engine.physical.kernel_cache import KernelCache
+    from fpstreams.engine.planning.compilation import compiler
 
     calls = 0
     original = compiler.compile_expression
@@ -733,7 +736,7 @@ def test_relational_compilation_uses_live_unary_compiler_without_opening_sources
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Recursive plans share the current compiler while keeping callbacks and input unopened."""
-    from fpstreams.planning import compiler
+    from fpstreams.engine.planning.compilation import compiler
 
     events: list[str] = []
     original = compiler._compile_node
@@ -903,7 +906,7 @@ async def test_physical_merge_map_uses_shared_runtime_and_cleans_all_inners() ->
 @pytest.mark.asyncio
 async def test_merge_map_retires_many_short_non_idempotent_inners() -> None:
     """Completed inners leave constant registry state and close exactly once."""
-    from fpstreams.execution.asynchronous import _OwnedAsyncSourceIterator
+    from fpstreams.engine.execution.asynchronous import _OwnedAsyncSourceIterator
 
     class OneShotInner:
         def __init__(self, value: int) -> None:

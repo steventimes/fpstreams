@@ -17,7 +17,7 @@ def test_dataframe_global_aggregate_observes_lifecycle_mutated_during_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A delayed dataframe conversion may replace collector hooks before its first row."""
-    from fpstreams.tabular import dataframe
+    from fpstreams.data.tabular.adapters import dataframe
 
     events: list[str] = []
     total = fpstreams.agg.sum("value")
@@ -57,8 +57,8 @@ def test_stateful_dataframe_provider_is_not_reopened_after_global_sum_decline() 
             table = pa.table({"value": pa.array([self.calls], type=pa.int32())})
             return table.__arrow_c_stream__(requested_schema)
 
-    from fpstreams.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     frame = StatefulFrame()
     aggregated = fpstreams.rows.from_dataframe(frame).aggregate(total=fpstreams.agg.sum("value"))
@@ -99,8 +99,8 @@ def test_polars_object_group_prefix_keeps_python_key_objects() -> None:
 
 def test_lazy_polars_group_sum_does_not_claim_an_eager_table_opener() -> None:
     """A LazyFrame keeps its batch collector until it has a genuine whole-table opener."""
-    from fpstreams.physical.relational import GroupAggregatePhysicalNode
-    from fpstreams.planning.compiler import compile_query
+    from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode
+    from fpstreams.engine.planning.compilation.compiler import compile_query
 
     grouped = (
         fpstreams.rows.from_polars(pl.DataFrame({"key": [1], "value": [2]}).lazy())

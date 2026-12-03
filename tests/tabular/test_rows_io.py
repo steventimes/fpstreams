@@ -248,7 +248,7 @@ def test_rows_csv_identity_list_direct_sink_is_narrow_and_preserves_pep479(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.tabular.io import text as _text_sources
+    from fpstreams.data.tabular.io import text as _text_sources
 
     path = tmp_path / "identity.csv"
     path.write_text("id,name\n1,Ada\n2,Lin\n", encoding="utf-8")
@@ -284,7 +284,7 @@ def test_rows_csv_direct_sink_revalidates_bound_source_method_code(
 ) -> None:
     """Retained CSV metadata must not outlive its bound Python opener method."""
     rows = fpstreams.rows.from_csv(lambda: io.StringIO("value\n1\n"))
-    from fpstreams.tabular.io import text as _text_sources
+    from fpstreams.data.tabular.io import text as _text_sources
 
     def replacement(_source: object) -> Iterator[dict[str, str]]:
         yield {"value": "9"}
@@ -304,8 +304,8 @@ def test_rows_csv_identity_list_declines_failpoints(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.runtime.failpoints import failpoint
-    from fpstreams.tabular.io import text as _text_sources
+    from fpstreams.data.tabular.io import text as _text_sources
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     path = tmp_path / "observed.csv"
     path.write_text("id\n1\n", encoding="utf-8")
@@ -457,7 +457,7 @@ def test_scan_csv_keeps_source_fields_before_query_projection(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Typed scans validate every visible source field before query projection."""
-    from fpstreams.execution import arrow as arrow_execution
+    from fpstreams.engine.execution import arrow as arrow_execution
 
     path = tmp_path / "wide.csv"
     path.write_text(
@@ -580,7 +580,7 @@ def test_scan_csv_closes_early_terminal_and_projected_streams(
     path = tmp_path / "close.csv"
     path.write_text("id,unused\n1,10\n2,20\n", encoding="utf-8")
     opened: list[object] = []
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     close = arrow_adapter._close
 
@@ -1396,8 +1396,8 @@ def test_atomic_text_export_preserves_primary_error(
     """Body and cleanup failures retain their order across every owned text writer."""
     import builtins
 
-    import fpstreams.streams.flow_terminals as flow_terminals
-    import fpstreams.tabular.io as rows_io
+    import fpstreams.core.streams.flow_terminals as flow_terminals
+    import fpstreams.data.tabular.io as rows_io
 
     target = tmp_path / "output"
     target.write_bytes(b"old target")

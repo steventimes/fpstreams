@@ -10,16 +10,16 @@ import pytest
 
 import fpstreams
 from fpstreams import col, flow
-from fpstreams.physical.relational import (
+from fpstreams.data.tabular import rows
+from fpstreams.engine.physical.relational import (
     GroupAggregatePhysicalNode,
     JoinPhysicalNode,
     JoinStrategy,
     NativeGroupSumSpec,
 )
-from fpstreams.planning.compiler import compile_query
-from fpstreams.planning.source import Source, SourceCapabilities
-from fpstreams.runtime.failpoints import failpoint
-from fpstreams.tabular import rows
+from fpstreams.engine.planning.compilation.compiler import compile_query
+from fpstreams.engine.planning.model.source import Source, SourceCapabilities
+from fpstreams.engine.runtime.failpoints import failpoint
 
 
 def test_relational_nodes_preserve_join_and_aggregate_results() -> None:
@@ -72,7 +72,7 @@ def test_top_level_python_group_list_materializes_directly_and_closes_source(
     shape: str,
 ) -> None:
     """A built-in list sink owns canonical Python grouping without executor forwarding."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     events: list[str] = []
     first_key = int("1000000")
@@ -266,8 +266,8 @@ def test_single_collector_group_avoids_collector_program_state_wrappers(
     row_kind: str,
 ) -> None:
     """One generic collector lane must not allocate the multi-lane program state."""
-    from fpstreams.collecting.program import CollectorProgram
-    from fpstreams.execution import relational
+    from fpstreams.core.collecting.program import CollectorProgram
+    from fpstreams.engine.execution import relational
 
     records, key_selector, aggregation, expected = _single_collector_group_case(
         aggregation_kind,
@@ -302,7 +302,7 @@ def test_single_collector_direct_field_pic_guards_provenance_and_polymorphism(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The field shortcut rejects changed selectors and preserves polymorphic inputs."""
-    from fpstreams.expressions import selectors
+    from fpstreams.core.expressions import selectors
 
     class DivergentRow(Mapping[str, int]):
         def __init__(self, attribute_key: int, mapping_key: int) -> None:
@@ -515,7 +515,7 @@ def test_single_collector_group_refreshes_live_lifecycle_at_callback_boundaries(
     expected: list[dict[str, object]] | None,
 ) -> None:
     """Cached hooks retain CollectorProgram's current-row and next-row replacement rules."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     harness = _SingleCollectorLifecycleHarness(mutation_boundary, source_kind)
     grouped = harness.grouped()
@@ -548,7 +548,7 @@ def test_single_collector_group_releases_transient_hooks_before_key_lookup(
     fail_lookup: bool,
 ) -> None:
     """Do not retain a hook installed by key selection and replaced by hashing."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     if execution_path == "executor":
         monkeypatch.setattr(relational, "try_direct_group_list", lambda plan: (None, plan))
@@ -628,8 +628,8 @@ def test_single_collector_group_refreshes_after_instrumented_state_boundary(
     execution_path: str,
 ) -> None:
     """A returning transition hook may replace the step used for the new group's row."""
-    from fpstreams.execution import relational
-    from fpstreams.runtime import failpoints
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.runtime import failpoints
 
     harness = _SingleCollectorLifecycleHarness("failpoint", "list")
     grouped = harness.grouped()
@@ -662,8 +662,8 @@ def test_single_collector_group_preserves_live_done_completion_cache(
     expected_steps: list[int],
 ) -> None:
     """A live done replacement keeps the cached bit unless it becomes never-done."""
-    from fpstreams.collecting._collector_base import _never_done
-    from fpstreams.execution import relational
+    from fpstreams.core.collecting._collector_base import _never_done
+    from fpstreams.engine.execution import relational
 
     steps: list[int] = []
     replaced = False
@@ -712,8 +712,8 @@ def test_single_collector_group_preserves_live_done_completion_cache(
 def test_single_group_completion_truth_keeps_current_hooks(
     monkeypatch, engine, execution_path, mutation
 ):
-    from fpstreams.collecting._collector_base import _never_done
-    from fpstreams.execution import relational
+    from fpstreams.core.collecting._collector_base import _never_done
+    from fpstreams.engine.execution import relational
 
     if execution_path == "executor":
         monkeypatch.setattr(relational, "try_direct_group_list", lambda plan: (None, plan))
@@ -792,7 +792,7 @@ def test_single_group_completion_truth_keeps_current_hooks(
 def test_single_group_releases_replaced_completion_before_next_pull(
     monkeypatch, engine, execution_path
 ):
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     if execution_path == "executor":
         monkeypatch.setattr(relational, "try_direct_group_list", lambda plan: (None, plan))
@@ -1068,7 +1068,7 @@ def test_simple_group_sum_observes_lifecycle_mutations_at_source_boundaries(
     expected_events: list[str],
 ) -> None:
     """Fixed-state grouping retains dynamic Aggregator lifecycle semantics."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     aggregation = fpstreams.agg.sum("value")
@@ -1134,7 +1134,7 @@ def _assert_multi_lane_group_observes_sum_lifecycle_mutation(
     execution_path: str,
     mutation_boundary: str,
 ) -> None:
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     aggregation = fpstreams.agg.sum("value")
@@ -1240,7 +1240,7 @@ def test_closed_count_observes_step_replacement_on_first_source_pull(
     execution_path: str,
 ) -> None:
     """Every fixed collector lane remains live after its source has been opened."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     aggregation = fpstreams.agg.count()
@@ -1286,7 +1286,7 @@ def test_fixed_multi_lane_group_retained_list_observes_sum_lifecycle_mutation(
     mutation_boundary: str,
 ) -> None:
     """A retained exact list does not freeze the sum lifecycle after planning."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     aggregation = fpstreams.agg.sum("value")
@@ -1381,7 +1381,7 @@ def test_fixed_multi_lane_group_revalidates_sum_after_custom_key_hash(
     execution_path: str,
 ) -> None:
     """A retained row's key protocol may replace the step for that same row."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     aggregation = fpstreams.agg.sum("value")
@@ -1433,7 +1433,7 @@ def test_closed_group_selector_step_replacement_starts_on_the_next_row(
     execution_path: str,
 ) -> None:
     """Replacing step from inside its selector neither reselects nor restarts that step."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     mutated = False
@@ -1508,7 +1508,7 @@ def test_composite_group_calls_live_functions_after_source_mutation(  # noqa: C9
     total_factor: int,
 ) -> None:
     """Adding a count lane must not hide live function-code or closure changes."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     if execution_path == "executor":
         monkeypatch.setattr(relational, "try_direct_group_list", lambda plan: (None, plan))
@@ -1718,7 +1718,7 @@ def test_native_composite_group_revalidates_compiled_key_functions(
     monkeypatch: pytest.MonkeyPatch, mutation: str
 ) -> None:
     from fpstreams import _native
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     query = (
         fpstreams.rows([(1, 2, 3), (1, 2, 4)])
@@ -1803,7 +1803,7 @@ def test_group_sum_reads_the_live_finisher_for_each_group(
     execution_path: str,
 ) -> None:
     """One group's finisher replacement is visible while materializing the next group."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     aggregation = fpstreams.agg.sum("value")
@@ -1985,7 +1985,7 @@ def test_direct_row_expression_relations_preserve_selection_errors(relation: str
 
 def test_opaque_row_expression_group_callbacks_keep_order_and_identity() -> None:
     """A PythonUDF RowExpr stays opaque and executes key before value once per row."""
-    from fpstreams.expressions.row import RowExpr
+    from fpstreams.core.expressions.row import RowExpr
 
     records = ({"key": 2, "value": 3}, {"key": 1, "value": 5}, {"key": 2, "value": 7})
     calls: list[tuple[str, int]] = []
@@ -2185,7 +2185,7 @@ def test_simple_group_sum_recognizes_mappingproxy_without_an_abc_check(
     """The exact immutable proxy type has a direct Mapping capability."""
     from types import MappingProxyType
 
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     class RejectingMeta(type):
         def __instancecheck__(cls, instance: object) -> bool:
@@ -2224,7 +2224,7 @@ def test_callable_simple_group_sum_preserves_dynamic_hash_lookup_after_warmup(
     """Sum-only grouping keeps its public preliminary hash on every source shape."""
     import builtins
 
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     records: list[object]
     if callback_side == "key":
@@ -2284,7 +2284,7 @@ def test_exact_sequence_simple_group_sum_keeps_dynamic_hash_for_exact_int_keys(
     """Exact index selectors keep the preliminary hash for tuple and list rows."""
     import builtins
 
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     make_row = tuple if row_kind == "tuple" else list
     records = [make_row((index % 5, index)) for index in range(33)]
@@ -2365,7 +2365,7 @@ def test_two_callable_simple_group_sum_keeps_dynamic_hash_before_value(
     """The reused loop must still resolve and call the public hash before value selection."""
     import builtins
 
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     key_calls = 0
     value_calls = 0
@@ -2404,7 +2404,7 @@ def test_callable_simple_group_sum_matches_canonical_iterator_protocol(
     callback_side: str,
 ) -> None:
     """Shared execution keeps the canonical two ``iter`` calls and one exhaustion probe."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
 
@@ -2450,7 +2450,7 @@ def test_callable_simple_group_sum_matches_canonical_iterator_protocol(
 
 def test_callable_value_simple_group_sum_second_iter_precedes_callbacks() -> None:
     """A failing canonical second ``iter`` happens before peeking or selecting the first row."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     value_calls = 0
@@ -2534,7 +2534,7 @@ def test_callable_simple_group_sum_observes_hash_replaced_after_warmup(
     """A callback can replace the next explicit hash even after the PIC warmup."""
     import builtins
 
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     callback_calls = 0
     events: list[str] = []
@@ -2595,7 +2595,7 @@ def test_exact_sequence_simple_group_sum_observes_hash_replaced_by_previous_add(
     """A selected value may replace hash, which must affect the following row."""
     import builtins
 
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
 
@@ -2687,7 +2687,7 @@ def test_single_group_key_selector_keeps_live_bindings(engine, record_kind, boun
     from collections import UserDict
     from types import MappingProxyType
 
-    from fpstreams.expressions.selectors import compile_selector
+    from fpstreams.core.expressions.selectors import compile_selector
 
     select = compile_selector("left")
     events = []
@@ -2754,7 +2754,7 @@ def test_single_group_key_selector_keeps_live_errors_and_globals(monkeypatch, en
     """Selector errors and global lookups occur at the row that observes a change."""
     import builtins
 
-    from fpstreams.expressions import selectors
+    from fpstreams.core.expressions import selectors
 
     select = selectors.compile_selector("left")
     events = []
@@ -2808,7 +2808,7 @@ def test_generated_field_selector_keeps_mapping_instancecheck_hooks(monkeypatch,
     from collections import UserDict
     from types import MappingProxyType
 
-    from fpstreams.expressions.selectors import compile_selector
+    from fpstreams.core.expressions.selectors import compile_selector
 
     record_type = MappingProxyType if record_kind == "proxy" else UserDict
     record = record_type({"value": 7})
@@ -2902,7 +2902,7 @@ def test_direct_field_group_sum_rechecks_mapping_after_key_lookup_callbacks(  # 
     mutation_boundary: str,
 ) -> None:
     """Hash and equality callbacks cannot stale the value field's Mapping proof."""
-    from fpstreams.expressions import selectors
+    from fpstreams.core.expressions import selectors
 
     class Root:
         def __init__(self, key: object, value: int, item_value: int) -> None:
@@ -3158,7 +3158,7 @@ def test_composite_count_sum_deopts_after_exact_prefix_without_replaying_state(
     late_kind: str,
 ) -> None:
     """A late row/lifecycle change continues the authoritative loop from compact state."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     events: list[str] = []
     aggregation = fpstreams.agg.sum(2)
@@ -3236,7 +3236,7 @@ def test_composite_count_sum_declines_nonfixed_shapes_and_observes_replaced_hash
         assert isinstance(physical.root, GroupAggregatePhysicalNode)
         assert physical.root.composite_count_sum is None
 
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     canonical_hash = hash
     hashed: list[object] = []
@@ -3339,7 +3339,7 @@ def test_exact_record_multi_aggregate_uses_native_without_python_group_fallback(
     row_kind: str,
 ) -> None:
     """Direct exact records keep ordered count/sum/min/max work inside one native scan."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     maximum = 2**63 - 1
     raw_rows: list[object]
@@ -3530,7 +3530,7 @@ def test_exact_record_multi_active_timer_preserves_python_list_growth(
     import signal
 
     from fpstreams import _native
-    from fpstreams.execution.relational.collector_group import execute_collector_group
+    from fpstreams.engine.execution.relational.collector_group import execute_collector_group
 
     records = [(0, 1)] * 500_000
     previous = signal.getsignal(signal.SIGALRM)
@@ -3720,7 +3720,7 @@ def test_declined_native_group_keeps_the_planned_python_report(
     terminal: str,
 ) -> None:
     """A speculative native decline is not reported as completed Rust work."""
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     monkeypatch.setattr(relational, "_try_native_group_sum", lambda _node: None)
     grouped = (
@@ -3739,8 +3739,8 @@ def test_declined_native_group_keeps_the_planned_python_report(
 
 
 def test_native_join_and_declined_join_report_distinct_successful_routes(monkeypatch) -> None:
-    from fpstreams.execution import relational
-    from fpstreams.runtime.report import _current_recorder
+    from fpstreams.engine.execution import relational
+    from fpstreams.engine.runtime.report import _current_recorder
 
     marker = object()
     left = [{"id": 1, "value": marker}]
@@ -3906,7 +3906,7 @@ def test_fixed_group_final_native_rows_are_returned_directly(monkeypatch) -> Non
 
     monkeypatch.setattr(_native, "group_fixed_i64_rows_v1", native_result, raising=False)
     monkeypatch.setattr(
-        "fpstreams.streams.flow_terminals.execute_physical",
+        "fpstreams.core.streams.flow_terminals.execute_physical",
         unexpected_executor,
     )
 
@@ -4603,7 +4603,7 @@ def test_exact_tuple_group_sum_runs_native_before_the_simple_python_loop(
     monkeypatch.setattr(_native, "group_sum_i64_rows_v1", native_result, raising=False)
     monkeypatch.setattr(_native, "group_sum_i64_pairs", unexpected_old_kernel)
     monkeypatch.setattr(
-        "fpstreams.streams.flow_terminals.execute_physical",
+        "fpstreams.core.streams.flow_terminals.execute_physical",
         unexpected_executor,
     )
     source = container(((1, 2), (1, 3)))
@@ -5060,8 +5060,8 @@ def test_record_group_sum_missing_field_restarts_with_canonical_selection_error(
 def test_one_shot_retained_group_source_cannot_bypass_claim(monkeypatch, shape: str) -> None:
     """A retained native container must not make a one-shot relational source replayable."""
     from fpstreams import _native
-    from fpstreams.planning.source import Source
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.engine.planning.model.source import Source
 
     values: list[object] | tuple[object, ...]
     if shape == "tuple":
@@ -5116,8 +5116,8 @@ def test_record_group_sum_native_none_reopens_and_closes_the_untouched_source(
 ) -> None:
     """Compilation/native success never open a leaf; ABI rejection performs one clean Python run."""
     from fpstreams import _native
-    from fpstreams.planning.source import Source
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.engine.planning.model.source import Source
 
     records = [{"key": 1, "value": 2}, {"key": 1, "value": 3}]
     events: list[str] = []
@@ -5173,8 +5173,8 @@ def test_record_group_sum_real_native_errors_propagate_without_opening_source(
 ) -> None:
     """Only the ABI's explicit None sentinel requests fallback; real failures remain visible."""
     from fpstreams import _native
-    from fpstreams.planning.source import Source
-    from fpstreams.streams.flow import Flow
+    from fpstreams.core.streams.flow import Flow
+    from fpstreams.engine.planning.model.source import Source
 
     opens: list[bool] = []
     records = [{"key": 1, "value": 2}]
@@ -5421,7 +5421,7 @@ def test_eager_exact_record_join_is_visible_to_the_relational_planner() -> None:
 
 def test_join_planner_lowers_direct_row_expression_fields_without_renaming() -> None:
     """A direct Field leaf earns the existing accessor but keeps callable naming."""
-    from fpstreams.expressions.selectors import _direct_field
+    from fpstreams.core.expressions.selectors import _direct_field
 
     joined = fpstreams.rows([{"id": 1, "left": "a"}]).join(
         ({"id": 1, "right": "A"},),
@@ -5470,9 +5470,9 @@ def test_direct_row_field_join_routes_nonshared_same_fields_to_suffix_aware_nati
 ) -> None:
     """Logical id_right naming bypasses the i64 ABI that implicitly shares equal fields."""
     from fpstreams import _native
-    from fpstreams.expressions.selectors import _direct_field
-    from fpstreams.planning.source import Source
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.core.expressions.selectors import _direct_field
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "payload": "left"}]
     right = (
@@ -5565,7 +5565,7 @@ def test_direct_row_field_join_old_wheel_falls_back_to_compiled_callable_abi(
 ) -> None:
     """A direct-v1 None from an older wheel falls back without losing the fast accessor."""
     from fpstreams import _native
-    from fpstreams.expressions.selectors import _direct_field
+    from fpstreams.core.expressions.selectors import _direct_field
 
     expected = [{"fallback": True}]
     calls: list[str] = []
@@ -5746,8 +5746,8 @@ def test_direct_field_mapping_join_i64_decline_uses_direct_exact_type_token(
     from types import MappingProxyType
 
     from fpstreams import _native
-    from fpstreams.expressions.selectors import _direct_field
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.core.expressions.selectors import _direct_field
+    from fpstreams.data.tabular.records import _as_record
 
     class Record(Mapping[str, object]):
         def __init__(self, values: dict[str, object]) -> None:
@@ -5846,8 +5846,8 @@ def test_direct_field_mapping_join_prefers_the_direct_field_abi(
     from types import MappingProxyType
 
     from fpstreams import _native
-    from fpstreams.expressions.selectors import _direct_field
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.core.expressions.selectors import _direct_field
+    from fpstreams.data.tabular.records import _as_record
 
     left = [MappingProxyType({"id": "a", "left": "L"})]
     right = (MappingProxyType({"id": "a", "right": "R"}),)
@@ -6628,7 +6628,7 @@ def test_callable_many_join_versions_are_exported_by_current_native_module() -> 
 def test_callable_join_to_list_runs_the_native_kernel(monkeypatch, validate: str) -> None:
     """The selected callback ABI bypasses canonical iterators and alternative ABIs."""
     from fpstreams import _native
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
 
     left = [{"left_id": 1, "left": "a"}]
     right = ({"right_id": 1, "right": "A"},)
@@ -6722,7 +6722,7 @@ def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, valida
     from types import MappingProxyType
 
     from fpstreams import _native
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
 
     if validate == "m:1":
         left = [MappingProxyType({"left_id": 1, "left": "a"})]
@@ -7544,7 +7544,7 @@ def test_callable_namedtuple_v2_preserves_dynamic_fields_protocol_trace(
     from collections import namedtuple
 
     from fpstreams import _native
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
 
     native = _native.join_hashable_unique_records_v2
     calls: list[tuple[object, ...]] = []
@@ -7708,8 +7708,8 @@ def test_standard_namedtuple_adapter_deopts_when_protocol_priority_changes() -> 
     from collections import namedtuple
     from collections.abc import Callable, Mapping
 
-    from fpstreams.execution.relational import _make_standard_namedtuple_record_adapter
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.execution.relational import _make_standard_namedtuple_record_adapter
 
     Row = namedtuple("ProtocolPriorityRow", "id payload")
     row = Row(1, "value")
@@ -7789,7 +7789,7 @@ def test_callable_namedtuple_join_uses_v2_with_guarded_record_adapter(
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
 
     class Left(NamedTuple):
         id: int
@@ -7880,7 +7880,7 @@ def test_namedtuple_snapshot_factory_receives_closed_guard_capabilities(
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     class Left(NamedTuple):
         id: int
@@ -7952,7 +7952,7 @@ def test_namedtuple_snapshot_emits_no_dynamic_code_or_function_code_audit_events
     import sys
     from typing import NamedTuple
 
-    from fpstreams.execution import relational as _relational  # noqa: F401
+    from fpstreams.engine.execution import relational as _relational  # noqa: F401
 
     class Left(NamedTuple):
         id: int
@@ -8019,7 +8019,7 @@ def test_namedtuple_snapshot_keeps_native_capability_opaque() -> None:
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     class Row(NamedTuple):
         id: int
@@ -8048,7 +8048,7 @@ def test_namedtuple_snapshot_state_exposes_cycles_to_python_gc() -> None:
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
+    from fpstreams.engine.execution import relational
 
     class Row(NamedTuple):
         id: int
@@ -8084,8 +8084,8 @@ def test_namedtuple_adapters_follow_mapping_subclasshook_without_abc_token_chang
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.execution import relational
 
     class Row(NamedTuple):
         id: int
@@ -8136,8 +8136,8 @@ def test_namedtuple_snapshot_rechecks_asdict_closure_after_mapping_subclasshook(
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.execution import relational
 
     original = Mapping.__dict__.get("__subclasshook__")
 
@@ -8200,8 +8200,8 @@ def test_namedtuple_snapshot_mapping_hook_shares_prefetched_converter() -> None:
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.execution import relational
 
     original_hook = Mapping.__dict__.get("__subclasshook__")
     continuations = relational._RECORD_GLOBALS["_RECORD_CONTINUATIONS"]
@@ -8269,8 +8269,8 @@ def test_namedtuple_snapshot_mapping_hook_rebind_uses_prefetched_continuations(
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.execution import relational
 
     original_hook = Mapping.__dict__.get("__subclasshook__")
     original_continuations = relational._RECORD_GLOBALS["_RECORD_CONTINUATIONS"]
@@ -8340,8 +8340,8 @@ def test_namedtuple_snapshot_empty_closure_cell_uses_canonical_name_error() -> N
     from typing import NamedTuple
 
     from fpstreams import _native
-    from fpstreams.execution import relational
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.execution import relational
 
     class Row(NamedTuple):
         id: int
@@ -8639,7 +8639,7 @@ def test_callable_unique_join_nominal_mapping_uses_observed_v2_mro_capability(mo
     from collections.abc import Mapping
 
     from fpstreams import _native
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
 
     class Record(Mapping[str, object]):
         def __init__(self, values: dict[str, object]) -> None:
@@ -8775,7 +8775,7 @@ def test_callable_unique_join_native_decline_invokes_each_selector_only_once(mon
 def test_callable_unique_join_real_kernel_preserves_order_and_snapshots(monkeypatch) -> None:
     """The compiled callback ABI owns the whole join without changing observable ordering."""
     from fpstreams import _native
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "left": "L1"}, {"id": 3, "left": "L3"}]
     right = ({"id": 1, "right": "R1"}, {"id": 2, "right": "R2"})
@@ -9394,7 +9394,7 @@ def test_many_to_many_record_join_prefers_many_kernel_without_opening_sources(
 ) -> None:
     """Default and explicit m:m joins consume duplicate native output before opening sources."""
     from fpstreams import _native
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "left": "L"}]
     right = ({"id": 1, "right": "a"}, {"id": 1, "right": "b"})
@@ -9551,7 +9551,7 @@ def test_exact_record_join_i64_decline_uses_direct_kernel_without_opening_source
 ) -> None:
     """An i64 decline proceeds to suffix-aware direct fields before source fallback."""
     from fpstreams import _native
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "left": "a"}, {"id": 2, "left": "b"}]
     right = ({"id": 1, "right": "A"},)
@@ -9693,7 +9693,7 @@ def test_record_join_native_marker_rejects_non_direct_or_non_auto_plans() -> Non
 def test_record_join_native_path_never_bypasses_one_shot_source_claims(monkeypatch) -> None:
     """Retained native_data on a custom one-shot Source must still use canonical claiming."""
     from fpstreams import _native
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     left_data = [{"id": 1, "left": "a"}]
     one_shot = Source(
@@ -9731,7 +9731,7 @@ def test_record_join_native_path_never_bypasses_one_shot_source_claims(monkeypat
 
 def test_hash_join_index_keeps_singletons_and_promotes_only_duplicates() -> None:
     """A singleton, including an empty record, should not pay for a bucket list."""
-    from fpstreams.tabular.join import _join_record_index
+    from fpstreams.data.tabular.join import _join_record_index
 
     _columns, empty_index, empty_slots = _join_record_index([{}], lambda _row: 0, validate="m:m")
     _columns, duplicate_index, duplicate_slots = _join_record_index(

@@ -16,37 +16,9 @@ import pytest
 
 import fpstreams
 from fpstreams import flow
-from fpstreams.execution.asynchronous.concurrent import (
-    Completion,
-    CompletionQueue,
-    OrderedResultRing,
-)
-from fpstreams.execution.asynchronous.timers import TimerHandle
-from fpstreams.execution.physical import PhysicalExecutionError, execute_physical
-from fpstreams.execution.sorting import (
-    PositionRecord,
-    SortRecord,
-    _collapse_sort_runs,
-    _merge_position_runs,
-    _merge_sort_runs,
-    _sort_merge_fan_in,
-)
-from fpstreams.physical.plan import PhysicalNode
-from fpstreams.planning.compiler import compile_query
-from fpstreams.planning.sync import SortOp
-from fpstreams.runtime import (
-    FileLimitError,
-    QueryLimits,
-    QueryRuntime,
-    ResourceRegistry,
-    SpillFileRegistry,
-)
-from fpstreams.runtime.failpoints import failpoint
-from fpstreams.runtime.metrics import QueryMetrics
-from fpstreams.runtime.tasks import TaskRole, TaskRuntime
-from fpstreams.storage import SpillFormatError, SpillGeneration, SpillStore
-from fpstreams.tabular import spill
-from fpstreams.tabular.spill_io import (
+from fpstreams.data.storage import SpillFormatError, SpillGeneration, SpillStore
+from fpstreams.data.tabular.external import spill
+from fpstreams.data.tabular.external.spill_io import (
     PartitionFile,
     SpillLazyWriter,
     SpillPartitionWriters,
@@ -54,6 +26,34 @@ from fpstreams.tabular.spill_io import (
     read,
     repartition,
 )
+from fpstreams.engine.execution.asynchronous.concurrent import (
+    Completion,
+    CompletionQueue,
+    OrderedResultRing,
+)
+from fpstreams.engine.execution.asynchronous.timers import TimerHandle
+from fpstreams.engine.execution.pipelines.physical import PhysicalExecutionError, execute_physical
+from fpstreams.engine.execution.pipelines.sorting import (
+    PositionRecord,
+    SortRecord,
+    _collapse_sort_runs,
+    _merge_position_runs,
+    _merge_sort_runs,
+    _sort_merge_fan_in,
+)
+from fpstreams.engine.physical.plan import PhysicalNode
+from fpstreams.engine.planning.compilation.compiler import compile_query
+from fpstreams.engine.planning.model.sync import SortOp
+from fpstreams.engine.runtime import (
+    FileLimitError,
+    QueryLimits,
+    QueryRuntime,
+    ResourceRegistry,
+    SpillFileRegistry,
+)
+from fpstreams.engine.runtime.failpoints import failpoint
+from fpstreams.engine.runtime.metrics import QueryMetrics
+from fpstreams.engine.runtime.ownership.tasks import TaskRole, TaskRuntime
 
 # --- Async scheduler primitives ---
 
@@ -185,7 +185,7 @@ async def test_timer_handle_rejects_nan_without_canceling_armed_timer() -> None:
 @pytest.mark.parametrize("cancel_waiter", [False, True], ids=["ordinary", "repeated-cancel"])
 async def test_owned_task_preserves_call_graph(operation_kind, ending, cancel_waiter) -> None:
     """An owned operation remains linked to its waiter until the drain finishes."""
-    from fpstreams.runtime.tasks import _await_owned_task
+    from fpstreams.engine.runtime.ownership.tasks import _await_owned_task
 
     release = asyncio.Event()
     value = object()
@@ -257,7 +257,7 @@ async def test_owned_task_preserves_call_graph(operation_kind, ending, cancel_wa
 @pytest.mark.parametrize("cancel_first", [False, True])
 async def test_owned_task_preserves_call_graph_for_shared_operation(cancel_first) -> None:
     """Concurrent cleanup waiters retain their independent edges while draining."""
-    from fpstreams.runtime.tasks import _await_owned_task
+    from fpstreams.engine.runtime.ownership.tasks import _await_owned_task
 
     release = asyncio.Event()
     value = object()
@@ -408,7 +408,7 @@ def test_task_cancel_rejects_task_from_another_event_loop() -> None:
 async def test_owned_task_preserves_inner_cancellation_details(
     operation_kind, already_done
 ) -> None:
-    from fpstreams.runtime.tasks import _await_owned_task
+    from fpstreams.engine.runtime.ownership.tasks import _await_owned_task
 
     operation = (
         asyncio.get_running_loop().create_future()
@@ -456,7 +456,7 @@ async def test_owned_task_drains_borrowed_executor_after_repeated_cancellation(
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    from fpstreams.runtime.tasks import _await_owned_task
+    from fpstreams.engine.runtime.ownership.tasks import _await_owned_task
 
     loop = asyncio.get_running_loop()
     started = asyncio.Event()
@@ -842,7 +842,7 @@ async def test_concurrent_query_close_waiters_observe_the_same_cleanup_failure()
 
 @pytest.mark.asyncio
 async def test_task_scope_disposes_awaitable_when_submission_fails(monkeypatch) -> None:
-    import fpstreams.runtime.tasks as tasks_module
+    import fpstreams.engine.runtime.ownership.tasks as tasks_module
 
     class TrackedAwaitable:
         def __init__(self) -> None:
@@ -895,7 +895,7 @@ async def test_post_schedule_failure_remains_scope_owned_until_close() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("owner", ["scope", "tasks", "query"])
 async def test_cleanup_task_submission_failure_can_be_retried(owner: str, monkeypatch) -> None:
-    import fpstreams.runtime.tasks as tasks_module
+    import fpstreams.engine.runtime.ownership.tasks as tasks_module
 
     runtime = QueryRuntime(QueryLimits(max_tasks=2))
     scope = runtime.tasks.scope("retry", max_tasks=1)
@@ -1205,8 +1205,8 @@ def test_resource_registry_closes_lifo_and_is_idempotent() -> None:
 @pytest.mark.parametrize("cancelled", [False, True], ids=["cleanup-error", "active-cancellation"])
 async def test_cleanup_continues_when_exception_message_raises(kind: str, cancelled: bool) -> None:
     """Formatting diagnostics preserves error identity and attempts every closer."""
-    from fpstreams.planning.async_utils import close_async_iterators
-    from fpstreams.runtime.iterators import close_iterators
+    from fpstreams.engine.planning.async_utils import close_async_iterators
+    from fpstreams.engine.runtime.ownership.iterators import close_iterators
 
     class BadMessage(Exception):
         def __str__(self) -> str:
@@ -2144,7 +2144,7 @@ def test_spilled_count_preaggregation_does_not_retain_unbounded_primitive_keys()
 
 def test_spilled_count_preaggregation_uses_exact_virtual_partition_limits(tmp_path) -> None:
     """Hot partials retain canonical raw row and framed-byte limits through repartition."""
-    from fpstreams.storage.codec import SpillCodec
+    from fpstreams.data.storage.codec import SpillCodec
 
     records = [{"id": "hot", "payload": "x" * 64} for _position in range(512)]
     codec = SpillCodec()
@@ -2203,7 +2203,7 @@ def test_spilled_count_preaggregation_keeps_repartition_bytes_canonical(tmp_path
     from contextlib import nullcontext
 
     import fpstreams
-    from fpstreams.storage.codec import SpillCodec
+    from fpstreams.data.storage.codec import SpillCodec
 
     size = 600
     records = [{"key": 0, "payload": {str(0): {str(0): position % 3}}} for position in range(size)]
@@ -2245,7 +2245,7 @@ def test_spilled_count_preaggregation_colds_distinct_equal_flat_strings_and_byte
     """Identity-sensitive flat values stay raw before pickle can canonicalize aliases."""
 
     import fpstreams
-    from fpstreams.storage.codec import SpillCodec
+    from fpstreams.data.storage.codec import SpillCodec
 
     builders = (
         (lambda: {"key": str(0), "payload": str(0)}, True),
@@ -2350,7 +2350,7 @@ def test_spill_store_batches_large_runs_without_changing_logical_metrics(
     tmp_path, monkeypatch
 ) -> None:
     """Large runs amortize pickle framing while retaining rows, bytes, and values."""
-    from fpstreams.storage import codec as codec_module
+    from fpstreams.data.storage import codec as codec_module
 
     calls = 0
     pickle_dumps = codec_module.pickle.dumps
@@ -2480,7 +2480,7 @@ def test_ephemeral_spill_skips_fsync_without_weakening_durable_default(
 ) -> None:
     """Query-temporary runs may skip crash durability; ordinary stores still sync."""
     calls: list[int] = []
-    monkeypatch.setattr("fpstreams.storage.spill_store.os.fsync", calls.append)
+    monkeypatch.setattr("fpstreams.data.storage.spill_store.os.fsync", calls.append)
 
     durable_runtime = QueryRuntime()
     durable = SpillStore(durable_runtime, parent=tmp_path, operation="durable")
@@ -2621,7 +2621,7 @@ def test_partition_read_uses_the_shared_failpoint_and_releases_its_lease(tmp_pat
 
 
 def test_store_partition_writer_appends_after_a_bounded_buffer_flush(tmp_path, monkeypatch) -> None:
-    from fpstreams.tabular import spill_io
+    from fpstreams.data.tabular.external import spill_io
 
     monkeypatch.setattr(spill_io, "_PARTITION_BUFFER_BYTES", 1)
     runtime = QueryRuntime()
@@ -2701,7 +2701,7 @@ def test_ordered_spill_merge_early_close_surfaces_reader_cleanup_failures(
     tmp_path, monkeypatch
 ) -> None:
     """Early consumer close reports reader failures after attempting every close."""
-    from fpstreams.runtime import TrackedBinaryFile
+    from fpstreams.engine.runtime import TrackedBinaryFile
 
     runtime = QueryRuntime(QueryLimits(max_open_files=4))
     store = SpillStore(runtime, parent=tmp_path, operation="ordered-close", durable=False)
@@ -2816,8 +2816,8 @@ def test_physical_external_sort_uses_injected_runtime_budget_and_metrics() -> No
 
 
 def test_sorted_cursor_contract() -> None:
-    from fpstreams.execution.sorted_streams import _EOF, _KeyShape, _SortedCursor
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.execution.pipelines.sorted_streams import _EOF, _KeyShape, _SortedCursor
+    from fpstreams.engine.planning.model.source import Source
 
     events = []
 
@@ -2918,8 +2918,8 @@ def test_sorted_cursor_contract() -> None:
 
 
 def test_sorted_cursor_preserves_failures_and_record_identity() -> None:
-    from fpstreams.execution.sorted_streams import _EOF, _SortedCursor
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.execution.pipelines.sorted_streams import _EOF, _SortedCursor
+    from fpstreams.engine.planning.model.source import Source
 
     row = {"key": 1}
     cursor = _SortedCursor(Source.from_iterable([row]), lambda v: v["key"], side="left")
@@ -3209,7 +3209,7 @@ def test_sorted_join_failure_matrix(engine) -> None:
 
 def test_atomic_path_publication_contract(tmp_path, monkeypatch) -> None:
 
-    from fpstreams.io_safety import atomic_output_path
+    from fpstreams.data.io_safety import atomic_output_path
 
     target = tmp_path / "output.txt"
     target.write_text("old")
@@ -3244,7 +3244,7 @@ def test_atomic_path_publication_contract(tmp_path, monkeypatch) -> None:
 
 
 def test_atomic_path_rejects_dangling_symlink(tmp_path) -> None:
-    from fpstreams.io_safety import atomic_output_path
+    from fpstreams.data.io_safety import atomic_output_path
 
     target = tmp_path / "output.txt"
     try:
@@ -3849,7 +3849,7 @@ def test_file_checkpoint_stage_cleanup_keeps_callback_failure(
     tmp_path, monkeypatch, error_type
 ) -> None:
     """Staging cleanup is attempted without replacing the original callback failure."""
-    import fpstreams.storage.checkpoint as checkpoint
+    import fpstreams.data.storage.checkpoint as checkpoint
 
     original = checkpoint.TemporaryDirectory
     primary = error_type("processing failed")
@@ -4006,8 +4006,8 @@ def test_resource_limits_reject_noninteger_counts_before_registration(invalid):
 
 
 async def test_integer_index_limits_enforce_real_task_and_file_admission(tmp_path):
-    from fpstreams.runtime.files import FileLimitError
-    from fpstreams.runtime.query import QueryRuntime
+    from fpstreams.engine.runtime.ownership.files import FileLimitError
+    from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
     class One:
         def __init__(self):
@@ -4043,7 +4043,7 @@ def test_spill_decoder_releases_buffers_and_prior_records_before_next_frame(batc
     import weakref
     from collections import UserDict
 
-    from fpstreams.storage.codec import SpillCodec
+    from fpstreams.data.storage.codec import SpillCodec
 
     class Buffer(bytearray):
         pass

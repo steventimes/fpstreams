@@ -40,7 +40,7 @@ The synchronous Flow and Rows explanation objects share this method.
 `AsyncFlow.explain().to_dict()` keeps its existing signature and does not accept
 the field-dependency flag.
 
-::: fpstreams.planning.explain.PlanExplanation.to_dict
+::: fpstreams.engine.planning.explain.PlanExplanation.to_dict
     options:
       show_root_heading: true
       show_source: false

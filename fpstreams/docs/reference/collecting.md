@@ -253,7 +253,7 @@ execution. `explain_reduction()` reports `combine_declared` separately from
 reducer laws. User combiners can mutate their input states; mutations cannot be
 rolled back if a later callback fails.
 
-For custom reducers, `fpstreams.testing.check_reducer_laws()` samples identity,
+For custom reducers, `fpstreams.core.testing.check_reducer_laws()` samples identity,
 associativity, and partition equivalence. It closes the input before replaying
 examples and initializes independent states for the two associativity trees.
 Identity is sampled on both sides using separate states. Each sampled partition

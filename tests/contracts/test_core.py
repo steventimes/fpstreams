@@ -35,7 +35,7 @@ from fpstreams import (
     pipe,
     retry,
 )
-from fpstreams.planning.sync import FilterOp, MapOp, Operation, TapOp
+from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation, TapOp
 
 # --- Core values and source semantics ---
 
@@ -420,13 +420,13 @@ def test_live_source_size_refresh_preserves_explicit_semantic_facts() -> None:
     """Refreshing cardinality must not reconstruct unrelated source guarantees."""
     from dataclasses import replace
 
-    from fpstreams.planning.semantics import (
+    from fpstreams.engine.planning.model.semantics import (
         Cardinality,
         OrderingGuarantee,
         TerminationEvidence,
         facts_from_capabilities,
     )
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     values = [1, 2, 3]
     configured = facts_from_capabilities(
@@ -679,11 +679,11 @@ def test_coverage_threshold_if_enabled() -> None:
 
 
 def test_domain_packages_export_the_stable_public_api() -> None:
-    from fpstreams.collecting import Aggregator, Collector
-    from fpstreams.expressions import Expr, RowExpr
-    from fpstreams.primitives import Option, Result
-    from fpstreams.streams import AsyncFlow, Flow, Gatherer, Pairs
-    from fpstreams.tabular import Rows
+    from fpstreams.core.collecting import Aggregator, Collector
+    from fpstreams.core.expressions import Expr, RowExpr
+    from fpstreams.core.primitives import Option, Result
+    from fpstreams.core.streams import AsyncFlow, Flow, Gatherer, Pairs
+    from fpstreams.data.tabular import Rows
 
     assert (Flow, AsyncFlow, Pairs, Gatherer) == (
         fpstreams.Flow,
@@ -736,11 +736,11 @@ def test_importing_discoverable_submodules_preserves_root_factories() -> None:
 
 
 def test_legacy_module_imports_remain_compatible() -> None:
-    from fpstreams.aggregate import Aggregator
-    from fpstreams.async_flow import AsyncFlow
-    from fpstreams.collectors import Collector
-    from fpstreams.option import Option
-    from fpstreams.result import Result
+    from fpstreams.api.flow.aggregate import Aggregator
+    from fpstreams.api.flow.async_flow import AsyncFlow
+    from fpstreams.api.flow.collectors import Collector
+    from fpstreams.api.values.option import Option
+    from fpstreams.api.values.result import Result
 
     assert (AsyncFlow, Collector, Aggregator, Option, Result) == (
         fpstreams.AsyncFlow,
@@ -897,10 +897,13 @@ def test_model_check_small_pipeline_state_space() -> None:
 
 
 def test_sync_operation_dispatch_covers_every_planned_operation() -> None:
-    spec = importlib.util.find_spec("fpstreams.execution.sync_ops")
+    spec = importlib.util.find_spec("fpstreams.engine.execution.pipelines.sync_ops")
     assert spec is not None, "the focused synchronous dispatch module must exist"
 
-    from fpstreams.execution.sync_ops import OPERATION_HANDLERS, SUPPORTED_OPERATION_TYPES
+    from fpstreams.engine.execution.pipelines.sync_ops import (
+        OPERATION_HANDLERS,
+        SUPPORTED_OPERATION_TYPES,
+    )
 
     assert len(SUPPORTED_OPERATION_TYPES) == len(set(SUPPORTED_OPERATION_TYPES))
     assert tuple(OPERATION_HANDLERS) == SUPPORTED_OPERATION_TYPES
@@ -908,7 +911,7 @@ def test_sync_operation_dispatch_covers_every_planned_operation() -> None:
 
 
 def test_sync_operation_dispatch_applies_map_operation() -> None:
-    import fpstreams.execution.sync_ops as sync_ops
+    import fpstreams.engine.execution.pipelines.sync_ops as sync_ops
 
     assert hasattr(sync_ops, "apply_operation"), "the dispatcher must be callable directly"
     iterator = sync_ops.apply_operation(iter([1, 2]), MapOp(lambda value: value + 1))
@@ -917,14 +920,14 @@ def test_sync_operation_dispatch_applies_map_operation() -> None:
 
 
 def test_sync_operation_dispatch_rejects_unknown_types() -> None:
-    import fpstreams.execution.sync_ops as sync_ops
+    import fpstreams.engine.execution.pipelines.sync_ops as sync_ops
 
     with pytest.raises(TypeError, match="unsupported synchronous operation: object"):
         sync_ops.apply_operation(iter(()), cast(Operation, object()))
 
 
 def test_sync_stateless_dispatch_preserves_callable_order() -> None:
-    from fpstreams.execution.sync_ops import apply_operation
+    from fpstreams.engine.execution.pipelines.sync_ops import apply_operation
 
     events: list[tuple[str, int]] = []
 
@@ -958,14 +961,14 @@ def test_sync_stateless_dispatch_preserves_callable_order() -> None:
 
 
 def test_async_operation_dispatch_covers_every_planned_operation() -> None:
-    spec = importlib.util.find_spec("fpstreams.execution.asynchronous.operators")
+    spec = importlib.util.find_spec("fpstreams.engine.execution.asynchronous.operators")
     assert spec is not None, "the focused asynchronous dispatch module must exist"
 
-    from fpstreams.execution.asynchronous.operators import (
+    from fpstreams.engine.execution.asynchronous.operators import (
         ASYNC_OPERATION_HANDLERS,
         SUPPORTED_ASYNC_OPERATION_TYPES,
     )
-    from fpstreams.planning.async_ import (
+    from fpstreams.engine.planning.model.async_ import (
         AsyncOperation,
         _BufferTimeout,
         _CombineLatest,
@@ -1002,8 +1005,8 @@ def test_async_operation_dispatch_covers_every_planned_operation() -> None:
 
 @pytest.mark.asyncio
 async def test_async_operation_dispatch_applies_take_operation() -> None:
-    import fpstreams.execution.asynchronous.operators as async_ops
-    from fpstreams.planning.async_ import _Take
+    import fpstreams.engine.execution.asynchronous.operators as async_ops
+    from fpstreams.engine.planning.model.async_ import _Take
 
     async def source():
         for value in (1, 2, 3):
@@ -1019,8 +1022,8 @@ async def test_async_operation_dispatch_applies_take_operation() -> None:
 
 @pytest.mark.asyncio
 async def test_async_operation_dispatch_rejects_unknown_types() -> None:
-    from fpstreams.execution.asynchronous.operators import apply_async_operation
-    from fpstreams.planning.async_ import AsyncOperation
+    from fpstreams.engine.execution.asynchronous.operators import apply_async_operation
+    from fpstreams.engine.planning.model.async_ import AsyncOperation
 
     async def source():
         if False:

@@ -374,7 +374,7 @@ def test_borrowed_executor_settings_are_validated_and_remain_lazy(method, monkey
     from concurrent.futures import Future, ThreadPoolExecutor
     from importlib import import_module
 
-    flow_module = import_module("fpstreams.streams.flow")
+    flow_module = import_module("fpstreams.core.streams.flow")
 
     monkeypatch.setattr(flow_module.os, "cpu_count", lambda: 3)
     with ThreadPoolExecutor(max_workers=2) as pool:
@@ -511,7 +511,7 @@ def test_borrowed_executor_interrupted_result_waits_before_closing_source(
     from concurrent.futures import Future, ThreadPoolExecutor
     from threading import Event, Thread
 
-    from fpstreams.execution import sync_ops
+    from fpstreams.engine.execution.pipelines import sync_ops
 
     started = Event()
     release = Event()
@@ -718,7 +718,7 @@ def test_native_direct_materialization_preserves_empty_while_and_nan_set_results
 def test_legacy_native_extension_falls_back_to_the_existing_iterator_endpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.execution import native as native_execution
+    from fpstreams.engine.execution import native as native_execution
 
     legacy_execute = native_execution._native.execute_i64_range
     calls = 0
@@ -737,7 +737,7 @@ def test_legacy_native_extension_falls_back_to_the_existing_iterator_endpoint(
 def test_direct_materialization_keeps_auto_fallback_and_forced_native_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     incompatible = flow([1, 2.5, 3]).map(fpstreams.item + 1)
     source = incompatible._pipeline.source
@@ -830,7 +830,7 @@ def test_native_terminal_failure_runs_stateful_python_protocol_once(
 def test_direct_materialization_excludes_hybrid_python_and_relational_plans(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     calls = 0
 
@@ -853,7 +853,7 @@ def test_exact_container_python_map_filter_materializes_without_forwarding_execu
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A selected Python map/filter plan can drain its canonical C iterator directly."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     calls: list[int] = []
 
@@ -965,7 +965,7 @@ def test_deep_scalar_expressions_compile_without_python_recursion() -> None:
 
 
 def test_structurally_equal_scalar_expressions_share_compiled_evaluators() -> None:
-    from fpstreams.expressions.scalar import _compile_float_evaluator, _compile_int_evaluator
+    from fpstreams.core.expressions.scalar import _compile_float_evaluator, _compile_int_evaluator
 
     _compile_int_evaluator.cache_clear()
     _compile_float_evaluator.cache_clear()
@@ -982,7 +982,7 @@ def test_structurally_equal_scalar_expressions_share_compiled_evaluators() -> No
 
 
 def test_python_executor_unwraps_compiled_expression_once(monkeypatch) -> None:
-    from fpstreams.expressions.scalar import Expr
+    from fpstreams.core.expressions.scalar import Expr
 
     expression = fpstreams.item * 3 + 1
     predicate = fpstreams.item % 2 == 0
@@ -1004,7 +1004,7 @@ def test_python_executor_unwraps_compiled_expression_once(monkeypatch) -> None:
 def test_python_scalar_materialization_respects_fusion_boundary(
     monkeypatch: pytest.MonkeyPatch, size, expected_calls
 ) -> None:
-    from fpstreams.expressions.program import ExprProgram
+    from fpstreams.core.expressions.program import ExprProgram
 
     evaluator_calls = _track_evaluator_calls(monkeypatch, ExprProgram, "evaluator")
     result = (
@@ -1025,7 +1025,7 @@ def test_auto_selected_python_scalar_materialization_bypasses_stage_callbacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Auto plans kept in Python must reuse the closed scalar loop."""
-    from fpstreams.expressions.program import ExprProgram
+    from fpstreams.core.expressions.program import ExprProgram
 
     evaluator_calls = _track_evaluator_calls(monkeypatch, ExprProgram, "evaluator")
     query = fpstreams.flow(range(4_096)).filter(fpstreams.fitem >= 2.0).map(fpstreams.fitem * 0.5)
@@ -1043,7 +1043,7 @@ def test_exact_container_python_scalar_sum_bypasses_stage_callbacks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Scalar sum must fuse stages while retaining the built-in reducer semantics."""
-    from fpstreams.expressions.scalar import Expr
+    from fpstreams.core.expressions.scalar import Expr
 
     evaluator_calls = _track_evaluator_calls(monkeypatch, Expr, "_python_evaluator")
     result = (
@@ -1060,7 +1060,7 @@ def test_exact_container_python_scalar_sum_bypasses_stage_callbacks(
 
 @pytest.mark.parametrize("coerce", [False, True])
 def test_float_expression_rejects_custom_metaclass_before_conversion(coerce: bool) -> None:
-    from fpstreams.expressions.scalar import FExpr
+    from fpstreams.core.expressions.scalar import FExpr
 
     calls: list[str] = []
 
@@ -1087,7 +1087,7 @@ def test_float_expression_rejects_custom_metaclass_before_conversion(coerce: boo
 
 
 def test_scalar_python_fusion_declines_noncanonical_float_constant_without_rounding() -> None:
-    from fpstreams.expressions.scalar import FExpr
+    from fpstreams.core.expressions.scalar import FExpr
 
     exact_integer = 2**53 + 1
     expression = FExpr("const", value=exact_integer)  # type: ignore[arg-type]
@@ -1102,7 +1102,7 @@ def test_scalar_python_fusion_declines_noncanonical_float_constant_without_round
 def test_large_float_scalar_python_fusion_preserves_closed_expression_semantics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.expressions.program import ExprProgram
+    from fpstreams.core.expressions.program import ExprProgram
 
     evaluator_calls = _track_evaluator_calls(monkeypatch, ExprProgram, "evaluator")
     transformed = abs(-(fpstreams.fitem / 2.0) + 1.5)
@@ -1189,7 +1189,7 @@ def test_scalar_python_fused_empty_sum_returns_the_original_start() -> None:
 
 
 def test_active_failpoint_bypasses_scalar_python_fusion() -> None:
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     query = fpstreams.flow(range(4_096)).map(fpstreams.item + 1).with_engine("python")
     with (
@@ -1204,7 +1204,7 @@ def test_active_failpoint_bypasses_scalar_python_fusion() -> None:
 def test_hybrid_native_prefix_analysis_does_not_recompile_each_candidate(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.planning import native
+    from fpstreams.engine.planning.backends import native
 
     pipeline = fpstreams.flow(range(100))
     for _ in range(30):
@@ -1232,7 +1232,7 @@ def test_extension_capability_cache_is_reused_but_tracks_module_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fpstreams import _native as _installed_native
-    from fpstreams.planning import native
+    from fpstreams.engine.planning.backends import native
 
     assert _installed_native is not None
 
@@ -1381,7 +1381,7 @@ def test_compensated_mean_values_preserve_numeric_and_nonfinite_contracts() -> N
     from decimal import Decimal
     from fractions import Fraction
 
-    from fpstreams.collecting.statistics import compensated_mean
+    from fpstreams.core.collecting.statistics import compensated_mean
 
     class FloatOnly:
         def __float__(self) -> float:
@@ -1509,7 +1509,7 @@ def test_identity_sequences_use_direct_indexed_terminals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Exact retained sequences should answer indexed terminals without a linear executor."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     def reject_open(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("identity indexed terminal opened a linear executor")
@@ -1578,7 +1578,7 @@ def test_identity_nth_preserves_exact_flow_method_monkeypatches(
 
 def test_identity_indexed_terminals_preserve_active_failpoints() -> None:
     """Instrumentation must restore the canonical source-open boundary."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     with (
         failpoint("source.open.after", RuntimeError("canonical indexed terminal")),
@@ -1811,8 +1811,8 @@ def test_numpy_affine_comparison_pair_sum_preserves_float_edges_and_fallbacks(
 ) -> None:
     """The direct f64-buffer sum loop keeps public comparison and terminal contracts."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import native
-    from fpstreams.planning.native import select_terminal_engine
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.planning.backends.native import select_terminal_engine
 
     cancellation = np.array(
         [1e16, 1.0, -1e16, math.nan, math.inf, -math.inf],
@@ -2035,7 +2035,7 @@ def test_identity_range_metadata_terminals_do_not_enter_the_linear_rust_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Scalar and one-field aggregate terminals share one non-scanning range path."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     linear_calls = 0
@@ -2091,8 +2091,8 @@ def test_range_metadata_terminal_leaves_transformed_and_instrumented_plans_canon
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Operations and failpoints retain their established pull and execution boundaries."""
-    from fpstreams.execution import native
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     extension = native._native
     linear_calls = 0
@@ -2119,7 +2119,7 @@ def test_minmax_uses_the_masked_native_extrema_snapshot_and_truthful_explain(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A numeric range requests only minimum and maximum from the existing aggregate ABI."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     masks: list[int] = []
@@ -2151,8 +2151,8 @@ def test_minmax_container_identity_guard_opens_the_python_source_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The representative guard avoids native protocols and opens one canonical fallback."""
-    from fpstreams.execution import native
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.planning.model.source import Source
 
     calls = {"endpoint": 0, "index": 0, "add": 0, "open": 0}
 
@@ -2193,8 +2193,8 @@ def test_minmax_range_native_decline_opens_the_untouched_source_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A rejected range snapshot leaves its reusable source untouched for Python fallback."""
-    from fpstreams.execution import native
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.planning.model.source import Source
 
     calls = {"endpoint": 0, "open": 0}
     values = fpstreams.flow(range(1, 16)).map(fpstreams.item + 1)
@@ -2237,7 +2237,7 @@ def test_auto_minmax_preserves_exact_container_representatives(
 
 def test_native_minmax_declines_when_failpoints_are_active() -> None:
     """Instrumentation keeps the canonical callback boundary visible before native execution."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     values = fpstreams.flow(range(16)).map(fpstreams.item + 1)
 
@@ -2267,7 +2267,7 @@ def test_native_minmax_preserves_nan_and_first_signed_zero() -> None:
 
 def test_forced_native_minmax_handles_range_empty_and_strict_conversion() -> None:
     """Forced native succeeds for numeric ranges and keeps empty and type errors distinct."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     assert fpstreams.flow(range(1, 6)).with_engine("native").minmax() == (1, 5)
     with pytest.raises(fpstreams.EmptyFlowError, match=r"minmax\(\)"):
@@ -2294,8 +2294,8 @@ def test_forced_native_minmax_handles_range_empty_and_strict_conversion() -> Non
 @pytest.mark.parametrize("dtype,kind", [("int64", "i64"), ("float64", "f64")])
 def test_native_buffer_detection_preserves_custom_descriptor_types(dtype: str, kind: str) -> None:
     """Class equality cannot hide a numeric column or skip its live shape validation."""
-    from fpstreams.planning.native import _numpy_buffer_kind
-    from fpstreams.tabular.numpy import NumpyColumnSource
+    from fpstreams.data.tabular.adapters.numpy import NumpyColumnSource
+    from fpstreams.engine.planning.backends.native import _numpy_buffer_kind
 
     np = pytest.importorskip("numpy")
 
@@ -2318,10 +2318,10 @@ def test_native_buffer_detection_preserves_custom_descriptor_types(dtype: str, k
 @pytest.mark.parametrize("terminal", ["first", "any", "all"])
 def test_identity_container_planning_keeps_numpy_short_circuit_precedence(terminal: str) -> None:
     """A descriptor reporting a list class still needs the buffer streaming decision."""
-    from fpstreams.planning import native
-    from fpstreams.planning.logical import Pipeline
-    from fpstreams.planning.source import Source, SourceCapabilities
-    from fpstreams.tabular.numpy import NumpyColumnSource
+    from fpstreams.data.tabular.adapters.numpy import NumpyColumnSource
+    from fpstreams.engine.planning.backends import native
+    from fpstreams.engine.planning.model.logical import Pipeline
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     np = pytest.importorskip("numpy")
 
@@ -2366,7 +2366,7 @@ def test_large_identity_i64_container_sum_uses_the_native_terminal(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A large exact sequence reaches the allocation-free Rust sum terminal once."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls = 0
@@ -2408,7 +2408,7 @@ def test_auto_identity_i64_container_sum_replays_after_a_late_exact_type_decline
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A speculative exact scan leaves the whole reusable sequence for Python fallback."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     native_calls = 0
@@ -2449,7 +2449,7 @@ def test_auto_identity_i64_container_sum_rejects_incompatible_boundary_items_bef
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """O(1) boundary guards avoid a guaranteed whole-container native decline."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
 
@@ -2484,7 +2484,7 @@ def test_large_identity_i64_container_sum_with_start_stays_in_python(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A nonzero start retains built-in addition order and never enters the zero-start ABI."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
 
@@ -2502,7 +2502,7 @@ def test_auto_identity_i64_container_sum_preserves_active_source_failpoints(
     container: type[list[int]] | type[tuple[int, ...]],
 ) -> None:
     """Instrumentation keeps the canonical source-open boundary ahead of summation."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     failure = RuntimeError("instrumented identity sum")
     with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
@@ -2547,7 +2547,7 @@ def test_terminal_explain_matches_forced_native_and_range_execution() -> None:
 
 @pytest.mark.parametrize("named", [False, True], ids=["count", "named-count"])
 def test_exact_size_count_does_not_open_an_identity_source(named: bool) -> None:
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     def fail_if_opened() -> Iterator[int]:
         raise AssertionError("exact-size source was opened")
@@ -2586,7 +2586,7 @@ def test_identity_exact_size_count_skips_physical_compilation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Safe built-in cardinality metadata is a terminal result, not a backend query."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     def fail_if_compiled(_query: object) -> object:
         raise AssertionError("identity exact-size count must not compile a physical plan")
@@ -2600,7 +2600,7 @@ def test_forced_native_identity_count_still_validates_its_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The metadata shortcut must not silently weaken an explicit native request."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     compile_query = flow_terminals.compile_query
     calls = 0
@@ -2629,7 +2629,7 @@ def test_forced_native_identity_count_still_validates_its_backend(
 
 def test_forced_native_count_never_bypasses_a_retained_one_shot_claim() -> None:
     """Raw native_data cannot turn a custom one-shot Source into a replayable count."""
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     retained = list(range(32))
     source = Source(
@@ -2683,7 +2683,7 @@ def test_identity_count_reads_the_current_size_of_mutable_builtin_sources(
 @pytest.mark.parametrize("engine", ["auto", "python"])
 def test_identity_exact_count_preserves_active_source_failpoints(engine: str) -> None:
     """Instrumentation observes canonical opening even when cardinality metadata is exact."""
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     for source in ([1, 2, 3], range(32)):
         failure = RuntimeError("instrumented count source")
@@ -2713,7 +2713,7 @@ def test_cardinality_changing_plan_does_not_use_source_exact_size() -> None:
         opened += 1
         yield from range(7)
 
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     source = Source(values, SourceCapabilities(reiterable=True, exact_size=7))
     pipeline = fpstreams.Flow(source).filter(lambda value: value % 2 == 0)
@@ -2754,8 +2754,8 @@ def test_direct_homogeneous_numeric_sequences_infer_the_native_kind() -> None:
 
 
 def test_native_adapter_covers_float_range_and_integer_list_terminals(monkeypatch) -> None:
-    from fpstreams.execution import native
-    from fpstreams.planning.native import NativeProgram
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.planning.backends.native import NativeProgram
 
     float_range = NativeProgram(
         range(1, 4),
@@ -2918,8 +2918,8 @@ def test_f64_bulk_and_probe_allow_ints_only_after_a_leading_map() -> None:
 
 def test_native_planning_never_prescans_numeric_containers() -> None:
     """Rust's exact gate, not Python planning, owns whole-container validation."""
-    from fpstreams.planning import native
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.backends import native
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     class IterationCountingList(list[float]):
         iterations = 0
@@ -2956,7 +2956,7 @@ def test_old_native_wheel_never_receives_a_numeric_container(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The positive exact-extraction marker keeps coercive old ABIs on Python."""
-    from fpstreams.planning import native
+    from fpstreams.engine.planning.backends import native
 
     real_extension = fpstreams._native
 
@@ -3066,7 +3066,7 @@ def test_numeric_iterator_mean_abi_matches_python_types_errors_and_lifetime() ->
     from fractions import Fraction
 
     from fpstreams import _native
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     def chunk(source: object) -> tuple[int, int, float, float, object | None]:
         return _native.mean_exact_iterator_chunk_v1(
@@ -3109,7 +3109,7 @@ def test_one_shot_flow_mean_uses_one_consuming_native_loop_and_closes_on_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Automatic iterator means never pre-scan or replay and retain source error ownership."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls = 0
@@ -3168,8 +3168,8 @@ def test_numeric_iterator_mean_rechecks_live_continuation_between_chunks(
     mutation: str,
 ) -> None:
     """Changing the Python continuation stops Rust before its next pull."""
-    from fpstreams.execution import native
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
+    from fpstreams.engine.execution import native
 
     extension = native._native
     helper_name = "_continue_compensated_mean"
@@ -3211,7 +3211,7 @@ def test_auto_mean_opens_the_live_source_before_native_reduction(
     source: list[int] | range,
 ) -> None:
     """Automatic mean and mean-only aggregation obey a replaced source opener."""
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     monkeypatch.setattr(Source, "open", lambda _self: iter((10, 20)))
 
@@ -3228,7 +3228,7 @@ def test_auto_mean_observes_the_live_retained_factory_iter_binding(
     """Retained metadata cannot outrank the iterator actually returned by Source.open."""
     import builtins
 
-    from fpstreams.planning import source as source_module
+    from fpstreams.engine.planning.model import source as source_module
 
     values = list(range(32))
     original_iter = builtins.iter
@@ -3250,7 +3250,7 @@ def test_auto_mean_executes_the_live_source_open_failpoint(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Mean shortcuts never skip the failpoint owned by canonical Source.open."""
-    from fpstreams.runtime import failpoints
+    from fpstreams.engine.runtime import failpoints
 
     original_hit = failpoints.hit
 
@@ -3272,7 +3272,7 @@ def test_auto_numpy_mean_opens_the_live_source_before_columnar_reduction(
 ) -> None:
     """A NumPy buffer remains fast only after the authoritative source opener runs."""
     np = pytest.importorskip("numpy")
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     query = fpstreams.flow.from_numpy(np.arange(32, dtype=np.int64))
     monkeypatch.setattr(Source, "open", lambda _self: iter((10, 20)))
@@ -3285,7 +3285,7 @@ def test_auto_arrow_mean_opens_the_live_source_before_columnar_reduction(
 ) -> None:
     """An Arrow buffer remains fast only after the authoritative row source opens."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.model.source import Source
 
     table = pa.table({"value": pa.array(range(32), type=pa.int64())})
     query = fpstreams.flow.from_arrow(table).map(fpstreams.col("value"))
@@ -3299,7 +3299,7 @@ def test_auto_arrow_mean_observes_the_live_row_conversion_binding(
 ) -> None:
     """Retained Arrow storage cannot bypass the row factory's live converter."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     table = pa.table({"value": pa.array(range(64), type=pa.int64())})
     query = fpstreams.flow.from_arrow(table).map(fpstreams.col("value"))
@@ -3318,7 +3318,7 @@ def test_mean_guards_do_not_emit_function_code_audit_events() -> None:
     script = """
 import sys
 import fpstreams
-from fpstreams.collecting import statistics
+from fpstreams.core.collecting import statistics
 
 def reject_code_lookup(event, arguments):
     if (
@@ -3383,8 +3383,8 @@ def test_exact_numeric_mean_decline_is_atomic_before_signal_mutation(
     import signal
     from fractions import Fraction
 
-    from fpstreams.collecting.statistics import compensated_mean
-    from fpstreams.execution import native
+    from fpstreams.core.collecting.statistics import compensated_mean
+    from fpstreams.engine.execution import native
 
     original_size = 600_000
     original: list[object] = list(range(original_size))
@@ -3554,7 +3554,7 @@ def test_numpy_f64_identity_terminals_prefer_borrowed_v2_endpoints(
 ) -> None:
     """Identity float terminals use v2 while legacy v1 symbols remain compatible fallbacks."""
     np = pytest.importorskip("numpy")
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls: list[str] = []
@@ -3748,7 +3748,7 @@ def test_flow_mean_dispatches_to_the_exact_mean_only_kernel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The public terminal avoids both variance work and identity-container copying."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls: list[str] = []
@@ -3781,8 +3781,8 @@ def test_flow_mean_exact_container_item_validation_preserves_results_and_errors(
     first: object,
 ) -> None:
     """The mixed-number mean endpoint, not the shared i64 planner, owns item validation."""
-    from fpstreams.collecting.statistics import compensated_mean
-    from fpstreams.execution import native
+    from fpstreams.core.collecting.statistics import compensated_mean
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls = 0
@@ -3811,7 +3811,7 @@ def test_flow_mean_exact_container_decline_replays_python_once(
     container: type[list[object]] | type[tuple[object, ...]],
 ) -> None:
     """A user numeric subclass is declined without conversion before canonical replay."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     endpoint_calls = 0
@@ -3845,8 +3845,8 @@ def test_flow_mean_exact_container_overflow_is_not_replayed_in_python(
     container: type[list[object]] | type[tuple[object, ...]],
 ) -> None:
     """A proven exact-int conversion overflow is already the canonical public failure."""
-    from fpstreams.execution import native
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls = 0
@@ -3872,7 +3872,7 @@ def test_flow_mean_supports_extensions_without_mean_only_symbols(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """New Python code remains compatible with wheels exposing statistics kernels only."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls: list[str] = []
@@ -3897,7 +3897,7 @@ def test_named_aggregate_prefers_scalar_and_masked_kernels_over_the_full_snapsho
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Requested fields alone determine native work; the legacy full kernel stays optional."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
 
@@ -3960,7 +3960,7 @@ def test_mean_only_named_aggregate_reuses_the_mean_kernel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Repeated whole-value means share the same mean-only execution as Flow.mean()."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     original = flow_terminals.try_native_mean
     calls = 0
@@ -3989,7 +3989,7 @@ def test_mean_plus_count_named_aggregate_keeps_the_shared_statistics_kernel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A count plus mean cannot be projected from the scalar mean result alone."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     def reject_mean(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("multi-field statistics must retain the count")
@@ -4005,7 +4005,7 @@ def test_named_aggregate_compiles_its_collector_program_once(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The native attempt and Python fallback share one compiled collector program."""
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     calls = 0
     compile_program = flow_terminals.compile_aggregations
@@ -4028,7 +4028,7 @@ def test_float_single_sum_preserves_the_sequential_aggregate_contract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A total-only f64 aggregate must match its left-to-right Python collector."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
 
@@ -4046,7 +4046,7 @@ def test_float_aggregate_total_requires_the_sequential_native_capability(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A new Python planner must not send sequential totals to an older compensated ABI."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
 
@@ -4092,7 +4092,7 @@ def test_float_aggregate_total_requires_the_sequential_native_capability(
 def test_aggregate_failure_falls_back_without_a_second_native_attempt(
     monkeypatch, attempt, forbidden, aggregations, expected
 ) -> None:
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     monkeypatch.setattr(flow_terminals, attempt, lambda *_args, **_kwargs: (False, None))
 
@@ -4109,7 +4109,7 @@ def test_legacy_native_extension_falls_back_to_the_full_aggregate_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Wheels predating aggregate masks retain the established single-pass result."""
-    from fpstreams.execution import native
+    from fpstreams.engine.execution import native
 
     extension = native._native
     calls = 0
@@ -4232,8 +4232,8 @@ def test_forced_native_probe_preserves_stage_state_and_falls_back_after_budget()
 
 def test_native_probe_restarts_the_bulk_kernel_only_after_an_undecided_budget(monkeypatch) -> None:
     """An incomplete bounded probe must preserve the legacy full-scan result."""
-    from fpstreams.execution import native
-    from fpstreams.planning.native import NativeProgram
+    from fpstreams.engine.execution import native
+    from fpstreams.engine.planning.backends.native import NativeProgram
 
     calls = {"probe": 0, "bulk": 0}
     probe = native._native.terminal_i64_probe
@@ -4267,7 +4267,7 @@ def test_native_probe_preserves_forced_errors_and_auto_python_fallback() -> None
 def test_auto_terminal_avoids_a_legacy_extension_without_container_probes(
     monkeypatch, kind
 ) -> None:
-    from fpstreams.planning import native
+    from fpstreams.engine.planning.backends import native
 
     real_extension = fpstreams._native
 
@@ -4291,7 +4291,7 @@ def test_auto_terminal_avoids_a_legacy_extension_without_container_probes(
 
 def test_container_short_circuit_metadata_explains_the_conditional_bulk_copy() -> None:
     """Planning metadata describes the deferred bulk copy without changing its schema."""
-    from fpstreams.planning import native
+    from fpstreams.engine.planning.backends import native
 
     decision = native.select_terminal_engine(
         fpstreams.flow(list(range(300))).map(fpstreams.item + 1).with_engine("native")._pipeline,
@@ -4622,8 +4622,8 @@ def test_direct_i64_map_list_unexpected_failures_propagate(
 
 def test_auto_i64_materialization_preserves_externally_owned_integer_identity() -> None:
     """Identity-exposing i64 graphs stay Python while an allocating map remains native."""
-    from fpstreams.expressions.scalar import Expr
-    from fpstreams.planning.native import select_materializing_engine
+    from fpstreams.core.expressions.scalar import Expr
+    from fpstreams.engine.planning.backends.native import select_materializing_engine
 
     values = [int(str(10_000 + index)) for index in range(16)]
     identity = fpstreams.flow(values).map(fpstreams.item)
@@ -4662,8 +4662,8 @@ def test_direct_i64_map_list_revalidates_retained_source_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from fpstreams import _native
-    from fpstreams.execution import try_native_materialize
-    from fpstreams.planning.native import select_materializing_engine
+    from fpstreams.engine.execution import try_native_materialize
+    from fpstreams.engine.planning.backends.native import select_materializing_engine
 
     values = list(range(16))
     pipeline = fpstreams.flow(values).map(fpstreams.item + 1)._pipeline
@@ -4690,7 +4690,7 @@ def test_old_wheel_without_direct_i64_map_list_symbol_keeps_the_generic_adapter(
 ) -> None:
     """A missing optional symbol does not disable the established safe allocating map path."""
     from fpstreams import _native
-    from fpstreams.execution import native as native_execution
+    from fpstreams.engine.execution import native as native_execution
 
     extension = _native
     generic = extension.materialize_i64
@@ -4723,7 +4723,7 @@ def test_noncallable_direct_i64_map_list_symbol_keeps_old_wheel_behavior(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Free-threaded/compatibility builds may expose the optional capability as None."""
-    from fpstreams.execution import native as native_execution
+    from fpstreams.engine.execution import native as native_execution
 
     generic = native_execution._native.materialize_i64
     calls = 0
@@ -4817,7 +4817,7 @@ def test_direct_i64_filter_list_respects_the_measured_crossover(
 def test_missing_direct_i64_filter_symbol_keeps_python_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.execution import native as native_execution
+    from fpstreams.engine.execution import native as native_execution
 
     values = [int(str(10_000 + index)) for index in range(512)]
     monkeypatch.setattr(
@@ -4840,7 +4840,7 @@ def test_direct_i64_filter_preserves_retained_source_iter_hooks(
     """A retained list still opens through the live iterator binding before filtering."""
     import builtins
 
-    from fpstreams.planning import source as source_module
+    from fpstreams.engine.planning.model import source as source_module
 
     values = list(range(8))
     query = fpstreams.flow(values).filter(fpstreams.item % 2 == 0)

@@ -315,7 +315,7 @@ def test_sqlite_sink_preserves_primary_error_and_attempts_every_cleanup(  # noqa
             events.append("connection.close")
             raise LookupError("connection close failed")
 
-    from fpstreams.tabular.io import database as sqlite_sink
+    from fpstreams.data.tabular.io import database as sqlite_sink
 
     source = Source()
     cursor = Cursor()

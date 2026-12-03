@@ -53,8 +53,8 @@ def test_common_rows_joins_stream_the_left_side() -> None:
 
 
 def test_join_keeps_a_right_flow_root_and_its_one_shot_native_source() -> None:
-    from fpstreams.planning.logical import JoinNode, SourceNode
-    from fpstreams.planning.source import Source, SourceCapabilities
+    from fpstreams.engine.planning.model.logical import JoinNode, SourceNode
+    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
     right_records = [{"id": 1, "right": "A"}]
     native_source = Source(
@@ -229,7 +229,7 @@ def test_mapping_proxy_records_keep_dict_conversion_protocol_and_owned_join_outp
     """The exact proxy fast path remains equivalent to dict(proxy), including callbacks."""
     from types import MappingProxyType
 
-    from fpstreams.tabular.records import _as_record
+    from fpstreams.data.tabular.records import _as_record
 
     events: list[tuple[str, object]] = []
 
@@ -283,7 +283,7 @@ def test_join_mapping_classification_cache_keeps_abc_guard_boundaries(  # noqa: 
     """Only an ordinary non-virtual Mapping class may skip repeated ABC classification."""
     from abc import ABCMeta
 
-    from fpstreams.tabular import join as join_module
+    from fpstreams.data.tabular import join as join_module
 
     class DirectMapping(Mapping[str, object]):
         def __init__(self, identifier: int) -> None:
@@ -361,7 +361,7 @@ def test_plain_field_join_reuses_proven_nominal_mapping_classification(
     validate: str,
 ) -> None:
     """A proven nominal Mapping should not repeat the selector's Mapping ABC check."""
-    from fpstreams.expressions import selectors
+    from fpstreams.core.expressions import selectors
 
     class DirectMapping(Mapping[str, object]):
         def __init__(self, **values: object) -> None:
@@ -431,7 +431,7 @@ def test_join_target_cache_handles_repeated_changes_in_layout_width(
     validate: str, engine: str, monkeypatch
 ) -> None:
     """Switching between cached narrow and wide shapes retains the canonical outputs."""
-    from fpstreams.tabular.join import _JoinTargetCache
+    from fpstreams.data.tabular.join import _JoinTargetCache
 
     names = tuple(f"field_{index}" for index in range(31))
     widths = (2, 8, 3, 8, 32, 4, 32, 2, 9, 5, 9)
@@ -467,7 +467,7 @@ def test_join_target_cache_keeps_dictionary_subclass_iteration(
     width: int, reset_cache: bool
 ) -> None:
     """A custom names iterator can reset the cache before the snapshot is inspected."""
-    from fpstreams.tabular.join import _JoinTargetCache
+    from fpstreams.data.tabular.join import _JoinTargetCache
 
     cache = _JoinTargetCache()
     names = {f"left_{index}": index for index in range(width)}
@@ -504,7 +504,7 @@ def test_join_target_cache_keeps_a_replaced_field_snapshot_constructor(
     validate: str, engine: str, monkeypatch
 ) -> None:
     """A source can replace the tuple constructor after a wide layout has warmed the cache."""
-    import fpstreams.tabular.join as joins
+    import fpstreams.data.tabular.join as joins
 
     names = tuple(f"field_{index}" for index in range(7))
     calls = []
@@ -556,7 +556,7 @@ def test_join_target_plan_reuses_one_generated_key_for_duplicate_matches() -> No
 
 def test_join_target_cache_does_not_rehash_protocol_sensitive_field_names() -> None:
     """Unsafe field shapes fall back through the exact-dict canonical path."""
-    from fpstreams.tabular.join import _JoinTargetCache
+    from fpstreams.data.tabular.join import _JoinTargetCache
 
     hash_calls: list[str] = []
 
@@ -599,7 +599,7 @@ def test_join_target_cache_does_not_rehash_protocol_sensitive_field_names() -> N
 def test_wide_join_layout_cache_matches_uncached_output_and_protocol(
     monkeypatch: pytest.MonkeyPatch, width: int, layout: str, validate: str, how: str
 ) -> None:
-    from fpstreams.tabular.join import _JoinTargetCache
+    from fpstreams.data.tabular.join import _JoinTargetCache
 
     events = []
 
@@ -719,7 +719,7 @@ def test_wide_join_layout_change_reports_suffix_collision_after_first_output(val
 
 def test_hash_join_bucket_promotion_does_not_repeat_key_protocols() -> None:
     """Promoting a repeated right key must not perform another index assignment."""
-    from fpstreams.tabular.join import _join_record_index
+    from fpstreams.data.tabular.join import _join_record_index
 
     events: list[str] = []
 
@@ -809,7 +809,7 @@ def test_hash_join_bucket_promotion_does_not_repeat_key_protocols() -> None:
 
 def test_hash_join_slots_promote_dense_keys_without_reindexing() -> None:
     """Dense keys should promote their stable slots without rewriting hash entries."""
-    from fpstreams.tabular.join import _join_record_index
+    from fpstreams.data.tabular.join import _join_record_index
 
     rows = [{"key": index % 8, "value": index} for index in range(80)]
 
@@ -1273,8 +1273,8 @@ def test_unique_right_join_keeps_key_failure_primary_when_source_close_fails(
 @pytest.mark.parametrize("how", ["inner", "left", "semi", "anti"])
 def test_sorted_join_many_to_one_contract(how) -> None:
     from fpstreams import flow
-    from fpstreams.execution.sorted_streams import join_sorted_rows
-    from fpstreams.tabular.join import _compile_join_selector, _shared_join_names
+    from fpstreams.data.tabular.join import _compile_join_selector, _shared_join_names
+    from fpstreams.engine.execution.pipelines.sorted_streams import join_sorted_rows
 
     left = [
         {"id": 0, "value": "l0"},
@@ -1329,7 +1329,7 @@ def test_sorted_join_many_to_one_contract(how) -> None:
 
 
 def test_sorted_join_snapshots_before_key_callbacks() -> None:
-    from fpstreams.execution.sorted_streams import join_sorted_rows
+    from fpstreams.engine.execution.pipelines.sorted_streams import join_sorted_rows
 
     left = [{"id": 1, "value": "left original"}]
     right = [{"id": 1, "value": "right original"}]
@@ -1357,8 +1357,8 @@ def test_sorted_join_snapshots_before_key_callbacks() -> None:
 
 
 def test_sorted_join_paired_open_failure_and_alias() -> None:
-    from fpstreams.execution.sorted_streams import join_sorted_rows
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.execution.pipelines.sorted_streams import join_sorted_rows
+    from fpstreams.engine.planning.model.source import Source
 
     events = []
 

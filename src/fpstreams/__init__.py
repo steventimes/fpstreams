@@ -1,6 +1,6 @@
 """Expose the fpstreams v2 flow, expression, collection, and value-type APIs."""
 
-from fpstreams.collecting import (
+from fpstreams.core.collecting import (
     Aggregator,
     Collector,
     Collectors,
@@ -15,22 +15,10 @@ from fpstreams.collecting import (
     agg,
     explain_reduction,
 )
-from fpstreams.errors import (
-    BufferLimitError,
-    DuplicateKeyError,
-    EmptyFlowError,
-    FlowConsumedError,
-    FlowError,
-    NativeUnsupportedError,
-    SelectionError,
-)
-from fpstreams.expressions import Expr, FExpr, RowExpr, coalesce, col, fitem, item, lit, when
-from fpstreams.functional import curry, pipe, retry
-from fpstreams.primitives import Err, Ok, Option, Result
-from fpstreams.runtime.executor import BoundedExecutor
-from fpstreams.runtime.report import ExecutionEvent, ExecutionReport, ExecutionResult
-from fpstreams.storage.checkpoint import FileCheckpoint
-from fpstreams.streams import (
+from fpstreams.core.expressions import Expr, FExpr, RowExpr, coalesce, col, fitem, item, lit, when
+from fpstreams.core.functional import curry, pipe, retry
+from fpstreams.core.primitives import Err, Ok, Option, Result
+from fpstreams.core.streams import (
     AsyncFlow,
     AsyncStream,
     Downstream,
@@ -41,8 +29,20 @@ from fpstreams.streams import (
     flow,
     pairs,
 )
-from fpstreams.tabular import Rows, SpillLimits
-from fpstreams.tabular.factory import rows as rows
+from fpstreams.data.storage.checkpoint import FileCheckpoint
+from fpstreams.data.tabular import Rows, SpillLimits
+from fpstreams.data.tabular.factory import rows as rows
+from fpstreams.engine.runtime.ownership.executor import BoundedExecutor
+from fpstreams.engine.runtime.report import ExecutionEvent, ExecutionReport, ExecutionResult
+from fpstreams.errors import (
+    BufferLimitError,
+    DuplicateKeyError,
+    EmptyFlowError,
+    FlowConsumedError,
+    FlowError,
+    NativeUnsupportedError,
+    SelectionError,
+)
 
 __version__ = "2.6.0"
 Stream = Flow

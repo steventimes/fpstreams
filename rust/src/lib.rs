@@ -1,20 +1,35 @@
 //! PyO3 registration for GIL-detached native stage executors and fused terminal kernels.
 
 mod common;
+#[path = "numeric/float/mod.rs"]
 mod float;
+#[path = "numeric/integer/mod.rs"]
 mod integer;
+#[path = "numeric/numeric_mean.rs"]
 mod numeric_mean;
+#[path = "numeric/numpy_export.rs"]
 mod numpy_export;
+#[path = "numeric/numpy_group/mod.rs"]
 mod numpy_group;
+#[path = "relations/pair/mod.rs"]
 mod pair;
+#[path = "records/pivot.rs"]
 mod pivot;
+#[path = "records/records.rs"]
 mod records;
+#[path = "relations/relational/mod.rs"]
 mod relational;
+#[path = "relations/relational_fixed/mod.rs"]
 mod relational_fixed;
+#[path = "numeric/scalars/scalar_sort.rs"]
 mod scalar_sort;
+#[path = "numeric/scalars/scalar_unique.rs"]
 mod scalar_unique;
+#[path = "records/select.rs"]
 mod select;
+#[path = "records/unnest.rs"]
 mod unnest;
+#[path = "records/unpivot.rs"]
 mod unpivot;
 
 use crate::common::{

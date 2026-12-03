@@ -10,14 +10,11 @@ import pytest
 
 import fpstreams
 from fpstreams import flow
-from fpstreams.execution.sorting import SortRecord, sort_records
-from fpstreams.physical.plan import (
-    SortPhysicalNode,
-    SortStrategy,
-)
-from fpstreams.planning.compiler import compile_query
-from fpstreams.planning.source import Source
-from fpstreams.runtime.failpoints import failpoint
+from fpstreams.engine.execution.pipelines.sorting import SortRecord, sort_records
+from fpstreams.engine.physical.plan import SortPhysicalNode, SortStrategy
+from fpstreams.engine.planning.compilation.compiler import compile_query
+from fpstreams.engine.planning.model.source import Source
+from fpstreams.engine.runtime.failpoints import failpoint
 
 
 class _LessThanOnlySortKey:
@@ -181,7 +178,7 @@ def test_external_identity_sort_spills_each_value_without_a_duplicate_cached_key
     tmp_path, monkeypatch
 ) -> None:
     """Identity runs use the value itself instead of serializing key/value duplicates."""
-    from fpstreams.storage.codec import SpillCodec
+    from fpstreams.data.storage.codec import SpillCodec
 
     stored_types: set[type[object]] = set()
     write_records = SpillCodec.write_records
@@ -266,7 +263,7 @@ def test_external_sort_value_only_fallback_preserves_multi_run_stability_and_cle
 
 
 def test_external_sort_value_serialization_error_keeps_the_codec_as_its_cause(tmp_path) -> None:
-    from fpstreams.storage import SpillSerializationError
+    from fpstreams.data.storage import SpillSerializationError
 
     values = [(2, lambda: None), (1, lambda: None)]
 
@@ -312,7 +309,7 @@ def test_external_sort_reader_cleanup_is_not_allowed_to_mask_comparison(
     tmp_path, monkeypatch
 ) -> None:
     """Every reader closes, while its failures become notes on the comparison error."""
-    from fpstreams.runtime import TrackedBinaryFile
+    from fpstreams.engine.runtime import TrackedBinaryFile
 
     global _sort_merge_error
 
@@ -364,7 +361,7 @@ def test_external_sort_does_not_relabel_a_user_type_error(tmp_path) -> None:
 
 def test_external_sort_does_not_relabel_a_user_spill_error_from_the_source(tmp_path) -> None:
     """The exported codec error remains user-owned when a source deliberately raises it."""
-    from fpstreams.storage import SpillSerializationError
+    from fpstreams.data.storage import SpillSerializationError
 
     primary = SpillSerializationError("raised by source")
 
@@ -381,7 +378,7 @@ def test_external_sort_does_not_relabel_a_user_spill_error_from_the_source(tmp_p
 
 def test_external_sort_does_not_relabel_a_user_spill_error_from_the_key(tmp_path) -> None:
     """Only errors created by serialization itself may enter codec recovery."""
-    from fpstreams.storage import SpillSerializationError
+    from fpstreams.data.storage import SpillSerializationError
 
     primary = SpillSerializationError("raised by key")
 
@@ -398,7 +395,7 @@ def test_external_sort_does_not_relabel_a_user_spill_error_from_the_key(tmp_path
 
 def test_external_sort_does_not_relabel_a_user_spill_error_from_comparison(tmp_path) -> None:
     """Comparison failures keep their identity even inside a spill-run construction."""
-    from fpstreams.storage import SpillSerializationError
+    from fpstreams.data.storage import SpillSerializationError
 
     primary = SpillSerializationError("raised by comparison")
 
@@ -452,7 +449,7 @@ def test_external_selector_sort_explains_cached_strategy(tmp_path) -> None:
 def test_repeated_external_sort_explain_uses_physical_node_order(tmp_path) -> None:
     """Equal operation names must not send every physical engine to the first stage."""
 
-    from fpstreams.planning.explain import explain_physical
+    from fpstreams.engine.planning.explain import explain_physical
 
     query = (
         flow([3, 1, 2])
@@ -595,8 +592,8 @@ def test_retained_arrow_direct_sort_accepts_fixed_size_binary_without_row_fallba
 ) -> None:
     """Fixed-width byte keys have the same lexicographic order and need no row path."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.planning.arrow.source import ArrowBatchSource
-    from fpstreams.planning.source import Source
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+    from fpstreams.engine.planning.model.source import Source
 
     open_rows = Source.open
 
@@ -623,7 +620,7 @@ def test_retained_arrow_sort_list_avoids_physical_row_forwarding(
 ) -> None:
     """The list terminal should extend converted batches instead of yielding every row."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.streams import flow_terminals
+    from fpstreams.core.streams import flow_terminals
 
     def reject_physical_rows(_plan):
         raise AssertionError("direct Arrow sort list entered the row-forwarding executor")
@@ -642,7 +639,7 @@ def test_ordinary_list_does_not_load_the_arrow_sort_terminal(
 ) -> None:
     """A non-sort list must reject the specialization before importing its Arrow executor."""
 
-    monkeypatch.setitem(sys.modules, "fpstreams.execution.arrow", None)
+    monkeypatch.setitem(sys.modules, "fpstreams.engine.execution.arrow", None)
 
     assert fpstreams.flow([2, 1]).to_list() == [2, 1]
 
@@ -727,7 +724,7 @@ def test_retained_arrow_direct_sort_rejects_forced_callback_pipeline_and_failpoi
 ) -> None:
     """Only an uninstrumented auto plan with one exact direct selector may skip row keys."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.runtime.failpoints import failpoint
+    from fpstreams.engine.runtime.failpoints import failpoint
 
     table = pa.table({"key": [2, 1], "position": [0, 1]})
     forced = fpstreams.rows.from_arrow(table).with_engine("python").sort_by("key")._flow
@@ -786,7 +783,7 @@ def test_retained_arrow_direct_sort_keeps_reverse_protocol_after_row_boxing(
 ) -> None:
     """A protocol-bearing reverse option must retain canonical evaluation order."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.tabular import arrow as arrow_adapter
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     events: list[str] = []
     canonical_batch_to_rows = arrow_adapter.batch_to_rows

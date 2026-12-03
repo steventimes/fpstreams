@@ -94,7 +94,7 @@ def test_partitioned_join_preserves_composite_keys_suffixes_and_sparse_columns()
 def test_partitioned_join_validates_cardinality_and_cleans_up(
     validate: str, duplicate_side: str, tmp_path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from fpstreams.tabular import spill
+    from fpstreams.data.tabular.external import spill
 
     unique = [{"id": 1}]
     duplicate = [{"id": 1}, {"id": 1}]
@@ -296,7 +296,7 @@ def test_spilled_group_rejects_distinct_colliding_keys_without_unbounded_load(tm
 def test_spill_write_failure_closes_source_and_removes_temporary_files(
     tmp_path, monkeypatch
 ) -> None:
-    from fpstreams.tabular import spill_io
+    from fpstreams.data.tabular.external import spill_io
 
     closed = False
 

@@ -74,7 +74,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.collecting.aggregation.Aggregator"
+      "target": "fpstreams.core.collecting.aggregation.Aggregator"
     },
     "AsyncFlow": {
       "callables": {
@@ -320,6 +320,38 @@
             }
           ],
           "return": "AsyncFlow[tuple[T, ...]]"
+        },
+        "bottom": {
+          "parameters": [
+            {
+              "annotation": null,
+              "default": {
+                "required": true,
+                "value": null
+              },
+              "kind": "POSITIONAL_OR_KEYWORD",
+              "name": "self"
+            },
+            {
+              "annotation": "int",
+              "default": {
+                "required": true,
+                "value": null
+              },
+              "kind": "POSITIONAL_OR_KEYWORD",
+              "name": "count"
+            },
+            {
+              "annotation": "Selector | None",
+              "default": {
+                "required": false,
+                "value": null
+              },
+              "kind": "KEYWORD_ONLY",
+              "name": "key"
+            }
+          ],
+          "return": "list[T]"
         },
         "buffer_timeout": {
           "parameters": [
@@ -2753,6 +2785,38 @@
           ],
           "return": "tuple[T, ...]"
         },
+        "top": {
+          "parameters": [
+            {
+              "annotation": null,
+              "default": {
+                "required": true,
+                "value": null
+              },
+              "kind": "POSITIONAL_OR_KEYWORD",
+              "name": "self"
+            },
+            {
+              "annotation": "int",
+              "default": {
+                "required": true,
+                "value": null
+              },
+              "kind": "POSITIONAL_OR_KEYWORD",
+              "name": "count"
+            },
+            {
+              "annotation": "Selector | None",
+              "default": {
+                "required": false,
+                "value": null
+              },
+              "kind": "KEYWORD_ONLY",
+              "name": "key"
+            }
+          ],
+          "return": "list[T]"
+        },
         "unfold": {
           "parameters": [
             {
@@ -3018,70 +3082,6 @@
             }
           ],
           "return": "AsyncFlow[tuple[int, T]]"
-        },
-        "top": {
-          "parameters": [
-            {
-              "annotation": null,
-              "default": {
-                "required": true,
-                "value": null
-              },
-              "kind": "POSITIONAL_OR_KEYWORD",
-              "name": "self"
-            },
-            {
-              "annotation": "int",
-              "default": {
-                "required": true,
-                "value": null
-              },
-              "kind": "POSITIONAL_OR_KEYWORD",
-              "name": "count"
-            },
-            {
-              "annotation": "Selector | None",
-              "default": {
-                "required": false,
-                "value": null
-              },
-              "kind": "KEYWORD_ONLY",
-              "name": "key"
-            }
-          ],
-          "return": "list[T]"
-        },
-        "bottom": {
-          "parameters": [
-            {
-              "annotation": null,
-              "default": {
-                "required": true,
-                "value": null
-              },
-              "kind": "POSITIONAL_OR_KEYWORD",
-              "name": "self"
-            },
-            {
-              "annotation": "int",
-              "default": {
-                "required": true,
-                "value": null
-              },
-              "kind": "POSITIONAL_OR_KEYWORD",
-              "name": "count"
-            },
-            {
-              "annotation": "Selector | None",
-              "default": {
-                "required": false,
-                "value": null
-              },
-              "kind": "KEYWORD_ONLY",
-              "name": "key"
-            }
-          ],
-          "return": "list[T]"
         }
       },
       "kind": "class",
@@ -3100,7 +3100,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.streams.async_flow.AsyncFlow"
+      "target": "fpstreams.core.streams.async_flow.AsyncFlow"
     },
     "BoundedExecutor": {
       "callables": {
@@ -3206,7 +3206,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.runtime.executor.BoundedExecutor"
+      "target": "fpstreams.engine.runtime.ownership.executor.BoundedExecutor"
     },
     "BufferLimitError": {
       "callables": {},
@@ -3284,7 +3284,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.collecting.collector.Collector"
+      "target": "fpstreams.core.collecting.collector.Collector"
     },
     "Collectors": {
       "callables": {
@@ -3758,7 +3758,7 @@
         "parameters": [],
         "return": null
       },
-      "target": "fpstreams.collecting.collector.Collectors"
+      "target": "fpstreams.core.collecting.collector.Collectors"
     },
     "Downstream": {
       "callables": {
@@ -3825,7 +3825,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.planning.gather.Downstream"
+      "target": "fpstreams.engine.planning.model.gather.Downstream"
     },
     "DuplicateKeyError": {
       "callables": {},
@@ -3859,7 +3859,7 @@
         ],
         "return": null
       },
-      "target": "fpstreams.collecting.reducer.EmptyInputPolicy"
+      "target": "fpstreams.core.collecting.reducer.EmptyInputPolicy"
     },
     "Err": {
       "callables": {
@@ -4162,7 +4162,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.primitives.result.Err"
+      "target": "fpstreams.core.primitives.result.Err"
     },
     "ExecutionEvent": {
       "callables": {
@@ -4224,7 +4224,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.runtime.report.ExecutionEvent"
+      "target": "fpstreams.engine.runtime.report.ExecutionEvent"
     },
     "ExecutionReport": {
       "callables": {
@@ -4349,7 +4349,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.runtime.report.ExecutionReport"
+      "target": "fpstreams.engine.runtime.report.ExecutionReport"
     },
     "ExecutionResult": {
       "callables": {},
@@ -4378,7 +4378,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.runtime.report.ExecutionResult"
+      "target": "fpstreams.engine.runtime.report.ExecutionResult"
     },
     "Expr": {
       "callables": {
@@ -4463,7 +4463,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.expressions.scalar.Expr"
+      "target": "fpstreams.core.expressions.scalar.Expr"
     },
     "FExpr": {
       "callables": {
@@ -4548,7 +4548,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.expressions.scalar.FExpr"
+      "target": "fpstreams.core.expressions.scalar.FExpr"
     },
     "FileCheckpoint": {
       "callables": {
@@ -4610,7 +4610,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.storage.checkpoint.FileCheckpoint"
+      "target": "fpstreams.data.storage.checkpoint.FileCheckpoint"
     },
     "Flow": {
       "callables": {
@@ -5982,7 +5982,7 @@
               "name": "named"
             }
           ],
-          "return": "fpstreams.tabular.GroupedRows[T]"
+          "return": "fpstreams.data.tabular.GroupedRows[T]"
         },
         "group_runs": {
           "parameters": [
@@ -8387,7 +8387,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.streams.flow.Flow"
+      "target": "fpstreams.core.streams.flow.Flow"
     },
     "FlowConsumedError": {
       "callables": {},
@@ -8554,7 +8554,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.planning.gather.Gatherer"
+      "target": "fpstreams.engine.planning.model.gather.Gatherer"
     },
     "LawProvenance": {
       "callables": {},
@@ -8574,7 +8574,7 @@
         ],
         "return": null
       },
-      "target": "fpstreams.collecting.reducer.LawProvenance"
+      "target": "fpstreams.core.collecting.reducer.LawProvenance"
     },
     "NativeUnsupportedError": {
       "callables": {},
@@ -8886,7 +8886,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.primitives.result.Ok"
+      "target": "fpstreams.core.primitives.result.Ok"
     },
     "Option": {
       "callables": {
@@ -9142,7 +9142,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.primitives.option.Option"
+      "target": "fpstreams.core.primitives.option.Option"
     },
     "Pairs": {
       "callables": {
@@ -9670,7 +9670,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.streams.pairs.Pairs"
+      "target": "fpstreams.core.streams.pairs.Pairs"
     },
     "Reducer": {
       "callables": {
@@ -9774,7 +9774,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.collecting.reducer.Reducer"
+      "target": "fpstreams.core.collecting.reducer.Reducer"
     },
     "ReducerAggregator": {
       "callables": {},
@@ -9854,14 +9854,14 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.collecting.reducer.ReducerAggregator"
+      "target": "fpstreams.core.collecting.reducer.ReducerAggregator"
     },
     "ReducerLawError": {
       "callables": {},
       "kind": "class",
       "properties": [],
       "signature": null,
-      "target": "fpstreams.collecting.reducer.ReducerLawError"
+      "target": "fpstreams.core.collecting.reducer.ReducerLawError"
     },
     "ReducerLaws": {
       "callables": {
@@ -9950,7 +9950,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.collecting.reducer.ReducerLaws"
+      "target": "fpstreams.core.collecting.reducer.ReducerLaws"
     },
     "ReductionExplanation": {
       "callables": {
@@ -10003,7 +10003,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.collecting.reducer.ReductionExplanation"
+      "target": "fpstreams.core.collecting.reducer.ReductionExplanation"
     },
     "Result": {
       "callables": {
@@ -10298,7 +10298,7 @@
         "parameters": [],
         "return": null
       },
-      "target": "fpstreams.primitives.result.Result"
+      "target": "fpstreams.core.primitives.result.Result"
     },
     "RowExpr": {
       "callables": {
@@ -10550,7 +10550,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.expressions.row.RowExpr"
+      "target": "fpstreams.core.expressions.row.RowExpr"
     },
     "Rows": {
       "callables": {
@@ -13017,7 +13017,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.tabular.rows.Rows"
+      "target": "fpstreams.data.tabular.rows.Rows"
     },
     "SelectionError": {
       "callables": {},
@@ -13080,7 +13080,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.tabular.spill_limits.SpillLimits"
+      "target": "fpstreams.data.tabular.external.spill_limits.SpillLimits"
     },
     "SummaryStatistics": {
       "callables": {
@@ -13153,7 +13153,7 @@
         ],
         "return": "None"
       },
-      "target": "fpstreams.collecting.collector.SummaryStatistics"
+      "target": "fpstreams.core.collecting.collector.SummaryStatistics"
     },
     "__version__": {
       "callables": {},
@@ -13302,7 +13302,7 @@
         ],
         "return": "AsyncFlow[T]"
       },
-      "target": "fpstreams.streams.async_flow._AsyncFlowFactory"
+      "target": "fpstreams.core.streams.async_flow._AsyncFlowFactory"
     },
     "agg": {
       "callables": {
@@ -13597,7 +13597,7 @@
       "kind": "object",
       "properties": [],
       "signature": null,
-      "target": "fpstreams.collecting.aggregation._AggFactory"
+      "target": "fpstreams.core.collecting.aggregation._AggFactory"
     },
     "coalesce": {
       "callables": {},
@@ -13617,7 +13617,7 @@
         ],
         "return": "RowExpr"
       },
-      "target": "fpstreams.expressions.row.coalesce"
+      "target": "fpstreams.core.expressions.row.coalesce"
     },
     "col": {
       "callables": {},
@@ -13637,7 +13637,7 @@
         ],
         "return": "RowExpr"
       },
-      "target": "fpstreams.expressions.row.col"
+      "target": "fpstreams.core.expressions.row.col"
     },
     "curry": {
       "callables": {},
@@ -13657,7 +13657,7 @@
         ],
         "return": "Callable[..., Any]"
       },
-      "target": "fpstreams.functional.curry"
+      "target": "fpstreams.core.functional.curry"
     },
     "explain_reduction": {
       "callables": {},
@@ -13677,7 +13677,7 @@
         ],
         "return": "ReductionExplanation"
       },
-      "target": "fpstreams.collecting.reducer.explain_reduction"
+      "target": "fpstreams.core.collecting.reducer.explain_reduction"
     },
     "fitem": {
       "callables": {
@@ -13716,7 +13716,7 @@
         ],
         "return": "float | bool"
       },
-      "target": "fpstreams.expressions.scalar.FExpr"
+      "target": "fpstreams.core.expressions.scalar.FExpr"
     },
     "flow": {
       "callables": {
@@ -14144,7 +14144,7 @@
         ],
         "return": "Flow[Any]"
       },
-      "target": "fpstreams.streams.flow._FlowFactory"
+      "target": "fpstreams.core.streams.flow._FlowFactory"
     },
     "item": {
       "callables": {
@@ -14183,7 +14183,7 @@
         ],
         "return": "int | bool"
       },
-      "target": "fpstreams.expressions.scalar.Expr"
+      "target": "fpstreams.core.expressions.scalar.Expr"
     },
     "lit": {
       "callables": {},
@@ -14203,7 +14203,7 @@
         ],
         "return": "RowExpr"
       },
-      "target": "fpstreams.expressions.row.lit"
+      "target": "fpstreams.core.expressions.row.lit"
     },
     "pairs": {
       "callables": {},
@@ -14223,7 +14223,7 @@
         ],
         "return": "Pairs[K, V]"
       },
-      "target": "fpstreams.streams.pairs.pairs"
+      "target": "fpstreams.core.streams.pairs.pairs"
     },
     "pipe": {
       "callables": {},
@@ -14252,7 +14252,7 @@
         ],
         "return": "Any"
       },
-      "target": "fpstreams.functional.pipe"
+      "target": "fpstreams.core.functional.pipe"
     },
     "retry": {
       "callables": {},
@@ -14308,7 +14308,7 @@
         ],
         "return": "Callable[[Callable[P, Awaitable[T]]], Callable[P, Awaitable[T]]]"
       },
-      "target": "fpstreams.functional.retry"
+      "target": "fpstreams.core.functional.retry"
     },
     "rows": {
       "callables": {
@@ -14794,7 +14794,7 @@
         ],
         "return": "Rows[Any]"
       },
-      "target": "fpstreams.tabular.factory._RowsFactory"
+      "target": "fpstreams.data.tabular.factory._RowsFactory"
     },
     "when": {
       "callables": {},
@@ -14832,7 +14832,7 @@
         ],
         "return": "RowExpr"
       },
-      "target": "fpstreams.expressions.row.when"
+      "target": "fpstreams.core.expressions.row.when"
     }
   },
   "root_exports": [

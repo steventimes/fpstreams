@@ -72,29 +72,29 @@ jobs:
           full = full or changed("pyproject.toml", "uv.lock", "rust/**", "scripts/**",
                                  ".github/workflows/**")
           interpreters = full or changed(
-              "src/fpstreams/__init__.py", "src/fpstreams/async_flow.py",
-              "src/fpstreams/streams/async_flow.py", "src/fpstreams/streams/async_terminals.py",
-              "src/fpstreams/execution/asynchronous/**",
-              "src/fpstreams/runtime/**", "src/fpstreams/storage/**",
-              "src/fpstreams/io_safety.py", "src/fpstreams/tabular/io/**",
-              "src/fpstreams/tabular/_sources.py", "src/fpstreams/tabular/factory.py",
-              "src/fpstreams/execution/native.py", "src/fpstreams/expressions/*codegen*",
+              "src/fpstreams/__init__.py", "src/fpstreams/api/flow/async_flow.py",
+              "src/fpstreams/core/streams/async_flow.py", "src/fpstreams/core/streams/async_terminals.py",
+              "src/fpstreams/engine/execution/asynchronous/**",
+              "src/fpstreams/engine/runtime/**", "src/fpstreams/data/storage/**",
+              "src/fpstreams/data/io_safety.py", "src/fpstreams/data/tabular/io/**",
+              "src/fpstreams/data/tabular/_sources.py", "src/fpstreams/data/tabular/factory.py",
+              "src/fpstreams/engine/execution/native.py", "src/fpstreams/core/expressions/*codegen*",
               "tests/execution/test_runtime.py", "tests/contracts/test_core.py",
               "tests/contracts/test_release.py")
           platform = full or changed(
-              "src/fpstreams/runtime/**", "src/fpstreams/storage/**",
-              "src/fpstreams/io_safety.py", "src/fpstreams/tabular/io/**",
-              "src/fpstreams/tabular/_sources.py", "src/fpstreams/tabular/factory.py",
-              "src/fpstreams/tabular/spill*", "src/fpstreams/execution/asynchronous/**",
-              "src/fpstreams/execution/native.py", "tests/execution/test_runtime.py",
+              "src/fpstreams/engine/runtime/**", "src/fpstreams/data/storage/**",
+              "src/fpstreams/data/io_safety.py", "src/fpstreams/data/tabular/io/**",
+              "src/fpstreams/data/tabular/_sources.py", "src/fpstreams/data/tabular/factory.py",
+              "src/fpstreams/data/tabular/external/spill*", "src/fpstreams/engine/execution/asynchronous/**",
+              "src/fpstreams/engine/execution/native.py", "tests/execution/test_runtime.py",
               "tests/streams/test_async.py", "tests/tabular/test_sql.py",
               "tests/tabular/test_rows*.py")
           adapters = full or changed(
-              "src/fpstreams/streams/flow.py", "src/fpstreams/streams/flow_terminals.py",
-              "src/fpstreams/streams/_terminals/**",
-              "src/fpstreams/tabular/**", "src/fpstreams/collecting/**",
-              "src/fpstreams/planning/**", "src/fpstreams/execution/arrow/**",
-              "src/fpstreams/execution/numpy*", "src/fpstreams/execution/relational/**",
+              "src/fpstreams/core/streams/flow.py", "src/fpstreams/core/streams/flow_terminals.py",
+              "src/fpstreams/core/streams/_terminals/**",
+              "src/fpstreams/data/tabular/**", "src/fpstreams/core/collecting/**",
+              "src/fpstreams/engine/planning/**", "src/fpstreams/engine/execution/arrow/**",
+              "src/fpstreams/engine/execution/arrays/numpy*", "src/fpstreams/engine/execution/relational/**",
               "tests/tabular/**", "tests/streams/test_collecting.py")
           versions = ["3.11", "3.13", "3.14", "3.15"] if interpreters else ["3.11"]
           with open(os.environ["GITHUB_OUTPUT"], "a") as output:
@@ -222,10 +222,10 @@ jobs:
           uv run pytest -W error --cov=src/fpstreams --cov-branch --cov-report=term-missing \
             --durations=10 --durations-min=1.0
           uv run coverage report --fail-under=85
-          uv run coverage report --include='src/fpstreams/planning/*.py,src/fpstreams/planning/arrow/*.py,src/fpstreams/planning/pairs/*.py,src/fpstreams/planning/relational/*.py,src/fpstreams/planning/semantics/*.py' --fail-under=90
-          uv run coverage report --include='src/fpstreams/execution/native.py' --fail-under=90
-          uv run coverage report --include='src/fpstreams/tabular/spill*.py' --fail-under=90
-          uv run coverage report --include='src/fpstreams/execution/asynchronous/*.py' --fail-under=85
+          uv run coverage report --include='src/fpstreams/engine/planning/*.py,src/fpstreams/engine/planning/backends/arrow/*.py,src/fpstreams/engine/planning/backends/pairs/*.py,src/fpstreams/engine/planning/backends/relational/*.py,src/fpstreams/engine/planning/model/semantics/*.py' --fail-under=90
+          uv run coverage report --include='src/fpstreams/engine/execution/native.py' --fail-under=90
+          uv run coverage report --include='src/fpstreams/data/tabular/external/spill*.py' --fail-under=90
+          uv run coverage report --include='src/fpstreams/engine/execution/asynchronous/*.py' --fail-under=85
       - name: Python quality
         run: |
           uv run ruff check src tests scripts
