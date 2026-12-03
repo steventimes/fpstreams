@@ -1304,6 +1304,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
     ) -> AsyncFlow[tuple[T, U]]:
         """Buffer another source once and emit a left-major Cartesian product.
 
+        If the right source is empty, stop after the first left item and close
+        both sources. An empty left source does not start the right source.
+
         Args:
             other: Sync or async source buffered after the first left item arrives.
             max_right: Optional maximum number of right-side items that may be buffered.

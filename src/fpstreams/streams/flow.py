@@ -1043,6 +1043,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
     def cross(self, other: Iterable[U], *, max_right: int | None = None) -> Flow[tuple[T, U]]:
         """Buffer another iterable once and emit a left-major Cartesian product.
 
+        If the right source is empty, stop after the first left item and close
+        both sources. An empty left source does not start the right source.
+
         Args:
             other: Synchronous iterable buffered as the right side after the first left item.
             max_right: Optional maximum number of right-side items that may be buffered.

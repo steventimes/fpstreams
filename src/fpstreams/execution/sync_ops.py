@@ -454,6 +454,8 @@ def _cross(iterator: Iterator[Any], operation: CrossOp) -> Iterator[tuple[Any, A
                     owned_right = right_iterator
                     right_iterator = None
                     close_iterators((owned_right,), active_error=right_error)
+                if not right_values:
+                    return
             for right in right_values:
                 yield left, right
     except BaseException as error:

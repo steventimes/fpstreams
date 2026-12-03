@@ -6354,3 +6354,98 @@ def test_concat_registration_failure_closes_opened_cursor(monkeypatch):
         flow([]).concat(Source()).to_list()
     assert captured.value is failure
     assert closed == [True]
+
+
+def _empty_cross_sources(failure_mode: str):
+    events: list[str] = []
+    failure = ValueError("right failed")
+    right_close_failure = OSError("right close failed")
+    left_close_failure = OSError("left close failed")
+
+    def left() -> Iterator[int]:
+        try:
+            events.append("left:first")
+            yield 1
+            raise AssertionError("cross pulled the left tail after an empty right")
+        finally:
+            events.append("left:closed")
+            if failure_mode == "both-close":
+                raise left_close_failure
+
+    class Right:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            events.append("right:eof")
+            if failure_mode in {"right", "right-and-close"}:
+                raise failure
+            raise StopIteration
+
+        def close(self):
+            events.append("right:closed")
+            if failure_mode in {"right-close", "both-close", "right-and-close"}:
+                raise right_close_failure
+
+    async def async_left() -> AsyncIterator[int]:
+        # A real async generator must finish normally before its aclose boundary.
+        try:
+            events.append("left:first")
+            yield 1
+            raise AssertionError("cross pulled the left tail after an empty right")
+        finally:
+            events.append("left:closed")
+            if failure_mode == "both-close":
+                raise left_close_failure
+
+    class AsyncRight:
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            events.append("right:eof")
+            if failure_mode in {"right", "right-and-close"}:
+                raise failure
+            raise StopAsyncIteration
+
+        async def aclose(self):
+            events.append("right:closed")
+            if failure_mode in {"right-close", "both-close", "right-and-close"}:
+                raise right_close_failure
+
+    return events, failure, right_close_failure, left, Right, async_left, AsyncRight
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    "failure_mode", ["none", "right", "right-close", "both-close", "right-and-close"]
+)
+async def test_cross_empty_right_stops_after_first_left_and_closes(
+    asynchronous: bool, failure_mode: str
+) -> None:
+    events, failure, right_close_failure, left, Right, async_left, AsyncRight = (
+        _empty_cross_sources(failure_mode)
+    )
+    expected = failure if failure_mode in {"right", "right-and-close"} else right_close_failure
+    if asynchronous:
+        pipeline = fpstreams.aflow(async_left()).cross(AsyncRight(), max_right=0)
+        if failure_mode == "none":
+            assert await pipeline.to_list() == []
+        else:
+            with pytest.raises(type(expected)) as caught:
+                await pipeline.to_list()
+            assert caught.value is expected
+    else:
+        pipeline = fpstreams.flow(left()).cross(Right(), max_right=0)
+        if failure_mode == "none":
+            assert pipeline.to_list() == []
+        else:
+            with pytest.raises(type(expected)) as caught:
+                pipeline.to_list()
+            assert caught.value is expected
+    assert events == ["left:first", "right:eof", "right:closed", "left:closed"]
+    if failure_mode == "both-close":
+        assert any("left close failed" in note for note in expected.__notes__)
+    if failure_mode == "right-and-close":
+        assert any("right close failed" in note for note in expected.__notes__)

@@ -498,6 +498,8 @@ async def _cross(source: AsyncIterator[Any], operation: _Cross) -> AsyncIterator
                                 f"cross() exceeded max_right={operation.max_right}"
                             )
                         right_values.append(right)
+                if not right_values:
+                    return
             for right in right_values:
                 yield left, right
 

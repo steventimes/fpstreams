@@ -819,12 +819,6 @@ class FlowTerminalsMixin(Generic[T]):
         """Describe one terminal request without consuming the stream."""
         raise NotImplementedError
 
-    def _physical_query(self, name: str, *arguments: Any, **options: Any) -> PhysicalPlan:
-        """Compile one terminal request once into its physical compatibility plan."""
-        physical = compile_query(self._query(name, *arguments, **options))
-        _record_sync_plan(physical)
-        return physical
-
     def _terminal_context(
         self, name: str, *arguments: Any, **options: Any
     ) -> tuple[PhysicalPlan, Pipeline | None]:
