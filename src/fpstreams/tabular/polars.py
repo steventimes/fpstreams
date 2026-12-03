@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import operator
 from collections.abc import Callable, Iterator
 from importlib import import_module
 from typing import Any, cast
 
 from ..planning.arrow.source import ArrowBatchSource
 from ..planning.source import Source
+from ._sizes import positive_size
 from .arrow import _close, _deferred_arrow_source, _schema_names
 
 
@@ -22,17 +22,6 @@ def polars_module() -> Any:
                 "Polars support requires the 'polars' extra: pip install fpstreams[polars]"
             ) from None
         raise
-
-
-def _positive_size(value: int) -> int:
-    """Validate a positive integer-like Polars batch size."""
-    try:
-        size = operator.index(value)
-    except TypeError:
-        raise TypeError("batch_size must be an integer") from None
-    if size <= 0:
-        raise ValueError("batch_size must be positive")
-    return size
 
 
 def polars_from_arrow(pl: Any, table: Any) -> Any:
@@ -51,7 +40,7 @@ def polars_row_factory(
 ) -> Callable[[], Iterator[dict[str, Any]]]:
     """Build a row opener for an eager or lazily collected Polars frame."""
     pl = polars_module()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
 
     if isinstance(frame, pl.DataFrame):
 
@@ -89,7 +78,7 @@ def polars_source(
 ) -> Source[dict[str, Any]]:
     """Retain lazy Arrow batches beside the established Polars dictionary-row opener."""
     pl = polars_module()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
     rows = polars_row_factory(
         frame,
         batch_size=size,

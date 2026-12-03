@@ -13,15 +13,10 @@ from ...physical.async_plan import (
     AsyncSwitchMapNode,
 )
 from ...planning.async_ import _to_async_iterator
-from ...planning.async_utils import _MISSING, _resolve, close_async_iterators
+from ...planning.async_utils import _MISSING, _pull, _resolve, close_async_iterators
 from ...runtime.query import QueryRuntime
 from ...runtime.resources import run_async_cleanup
 from ...runtime.tasks import TaskRole, TaskScope
-
-
-async def _pull(iterator: AsyncIterator[Any]) -> Any:
-    """Represent one owned upstream request as a schedulable coroutine."""
-    return await anext(iterator)
 
 
 async def execute_merge(

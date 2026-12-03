@@ -64,6 +64,13 @@ class _IteratorIdentities:
         self._values.clear()
 
 
+def prepend_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
+    """Yield the retained boundary once and release it before advancing the source."""
+    yield first
+    del first
+    yield from source
+
+
 def close_iterator(iterator: Iterator[Any]) -> None:
     """Call an iterator's optional synchronous close hook."""
     close = getattr(iterator, "close", None)

@@ -29,6 +29,7 @@ class _Unspecified:
 
 _Bound = _DefaultTypeVar("_Bound", default=_Unspecified)
 _Inferred = _DefaultTypeVar("_Inferred", default=Any)
+_AppendState = TypeVar("_AppendState", list[Any], deque[Any])
 T = TypeVar("T")
 K = TypeVar("K")
 R = TypeVar("R")
@@ -92,8 +93,8 @@ def run_collectors(values: Iterable[Any], items: CollectorItems) -> dict[str, An
     return run_collector_program(values, compile_collectors(items))
 
 
-def _append(values: list[Any], value: Any) -> list[Any]:
-    """Append one value to list state and return that same mutable list."""
+def _append(values: _AppendState, value: Any) -> _AppendState:
+    """Append one value and return the same mutable accumulator."""
     values.append(value)
     return values
 
@@ -119,12 +120,6 @@ def _update(left: set[Any], right: set[Any]) -> set[Any]:
     """Union a right partial set into a left partial set and return the mutated left set."""
     left.update(right)
     return left
-
-
-def _deque_add(values: deque[Any], value: Any) -> deque[Any]:
-    """Append to bounded deque state, automatically discarding its oldest value when full."""
-    values.append(value)
-    return values
 
 
 def _selector(selector: Selector | None) -> Callable[[Any], Any]:
@@ -1165,7 +1160,7 @@ class Collectors(Generic[_Bound]):
             raise ValueError("tail count must be non-negative")
         return Collector(
             lambda: deque(maxlen=limit),
-            lambda values, value: _deque_add(values, value),
+            _append,
             list,
         )
 

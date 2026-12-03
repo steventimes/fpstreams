@@ -10,10 +10,10 @@ from typing import Any, cast
 
 from ..planning.arrow.source import ArrowBatchSource
 from ..planning.source import Source
+from ._sizes import positive_size
 from .arrow import (
     _arrow_modules,
     _deferred_arrow_source,
-    _positive_size,
     _schema_names,
     arrow_row_source,
 )
@@ -43,7 +43,7 @@ def _dataframe_table_factory(
 ) -> tuple[Callable[[], Any], int]:
     """Build one lazy, validated dataframe-to-Arrow table opener."""
     pa, _dataset, _parquet = _arrow_modules()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
     if not callable(getattr(frame, "__dataframe__", None)):
         raise TypeError("from_dataframe() expects an object implementing __dataframe__()")
 

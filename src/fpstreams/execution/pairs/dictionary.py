@@ -25,6 +25,7 @@ from ...planning.logical import Pipeline
 from ...planning.pairs import PAIR_KEY_SELECTOR, PairFilterDescriptor, PairMapDescriptor
 from ...planning.source import _CANONICAL_RETAINED_SEQUENCE, _CANONICAL_SOURCE_OPEN, Source
 from ...planning.sync import FilterOp, MapOp, Operation, UniqueOp
+from ...runtime.iterators import prepend_boundary
 from ...runtime.query import QueryRuntime
 from .. import sync_ops as _sync_ops
 
@@ -220,13 +221,6 @@ def _seeded_pair_unique(
         yield item
 
 
-def _prepend_pair_unique_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Yield the native boundary once, then resume the still-open retained iterator."""
-    yield first
-    del first
-    yield from source
-
-
 def _consume_unique_suffix_into_dict(
     output: dict[Any, Any],
     iterator: Iterator[Any],
@@ -390,7 +384,7 @@ def try_consume_pair_unique_to_dict(
             first_incompatible, completed = native
             if completed:
                 return True, output
-            remaining = _prepend_pair_unique_boundary(first_incompatible, source_iterator)
+            remaining = prepend_boundary(first_incompatible, source_iterator)
             try:
                 return True, _consume_unique_suffix_into_dict(output, remaining, consumer.policy)
             finally:
@@ -686,13 +680,6 @@ def _validated_pair_float_map_result_is_bool(
     return result_is_bool[0]
 
 
-def _prepend_pair_value_filter_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Yield one untouched native boundary, then the still-open source suffix."""
-    yield first
-    del first
-    yield from source
-
-
 def _consume_pair_value_filter_suffix(
     output: dict[Any, Any],
     iterator: Iterator[Any],
@@ -929,7 +916,7 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
             first_incompatible, completed = native
             if completed:
                 return True, output
-            remaining = _prepend_pair_value_filter_boundary(first_incompatible, source_iterator)
+            remaining = prepend_boundary(first_incompatible, source_iterator)
             try:
                 return True, _consume_pair_value_filter_suffix(
                     output,
@@ -1162,13 +1149,6 @@ def prepare_pair_value_map_to_dict(
     )
 
 
-def _prepend_pair_value_map_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Yield one untouched native boundary, then the still-open exact-sequence suffix."""
-    yield first
-    del first
-    yield from source
-
-
 def _consume_pair_value_map_suffix(
     output: dict[Any, Any],
     iterator: Iterator[Any],
@@ -1319,7 +1299,7 @@ def try_consume_pair_value_map_to_dict_opened(
     first_incompatible, completed = native
     if completed:
         return True, output
-    remaining = _prepend_pair_value_map_boundary(first_incompatible, iterator)
+    remaining = prepend_boundary(first_incompatible, iterator)
     try:
         return True, _consume_pair_value_map_suffix(
             output,

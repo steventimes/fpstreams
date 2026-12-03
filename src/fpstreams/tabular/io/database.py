@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import operator
 import os
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -11,21 +10,11 @@ from typing import Any, TypeAlias
 
 from ...errors import DuplicateKeyError
 from ...runtime.resources import _add_cleanup_failure
+from .._sizes import positive_size
 
 ConnectionFactory: TypeAlias = Callable[[], Any]
 DBParameters: TypeAlias = Mapping[str, Any] | Sequence[Any] | None
 ParameterMapper: TypeAlias = Callable[[Any], Any]
-
-
-def _batch_size(value: int) -> int:
-    """Validate a positive integer-like DB-API batch size."""
-    try:
-        size = operator.index(value)
-    except TypeError:
-        raise TypeError("batch_size must be an integer") from None
-    if size <= 0:
-        raise ValueError("batch_size must be positive")
-    return size
 
 
 def _close(resource: Any) -> None:
@@ -119,7 +108,7 @@ def db_row_factory(
 
     if not callable(connect):
         raise TypeError("connect must be a zero-argument callable")
-    size = _batch_size(batch_size)
+    size = positive_size(batch_size)
 
     def records() -> Iterator[dict[str, Any]]:
         """Open a fresh connection, fetch query rows in bounded batches, and close resources."""
@@ -198,7 +187,7 @@ def write_db_rows(
         raise TypeError("connect must be a zero-argument callable")
     if parameters is not None and not callable(parameters):
         raise TypeError("parameters must be callable")
-    size = _batch_size(batch_size)
+    size = positive_size(batch_size)
     select: ParameterMapper = (lambda row: row) if parameters is None else parameters
     connection: Any = None
     cursor: Any = None
@@ -297,7 +286,7 @@ def _sqlite_configuration(
         raise ValueError(f"conflict must be one of {sorted(_CONFLICT_MODES)!r}")
     if not callable(as_record):
         raise TypeError("as_record must be callable")
-    size = _batch_size(batch_size)
+    size = positive_size(batch_size)
     if not isinstance(table, str):
         raise TypeError("SQLite table name must be a string")
     if not table or "\x00" in table:

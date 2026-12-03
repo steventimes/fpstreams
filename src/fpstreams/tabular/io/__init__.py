@@ -14,10 +14,10 @@ from ...expressions.selectors import Selector, compile_selector
 from ...io_safety import _closing_output_writer, output_path, spreadsheet_safe_cell
 from ...runtime.iterators import closing_iterators
 from ...streams.flow import Flow, flow
+from .._sizes import positive_size
 from ..arrow import (
     _arrow_modules,
     _close,
-    _positive_size,
     arrow_batch_factory,
     table_from_rows,
     write_parquet_rows,
@@ -356,7 +356,7 @@ class RowsIOMixin(Generic[T]):
         Returns:
             A Flow that closes its upstream iterator when exhausted, failed, or short-circuited.
         """
-        size = _positive_size(batch_size)
+        size = positive_size(batch_size)
         fallback = arrow_batch_factory(
             self,
             batch_size=size,
@@ -395,7 +395,7 @@ class RowsIOMixin(Generic[T]):
         Returns:
             A Table containing every row; direct Arrow sources may reuse native batches.
         """
-        size = _positive_size(batch_size)
+        size = positive_size(batch_size)
         from ..rows import Rows
 
         direct_flow = type(self) is Rows and type(self._flow) is Flow

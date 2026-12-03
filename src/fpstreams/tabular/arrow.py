@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import operator
 import os
 import tempfile
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -19,6 +18,7 @@ from ..planning.arrow.source import batch_to_rows as batch_to_rows
 from ..planning.semantics import facts_from_capabilities
 from ..planning.source import Source, SourceCapabilities, _function_code
 from ..runtime.resources import _add_cleanup_failure
+from ._sizes import positive_size
 
 RecordConverter: TypeAlias = Callable[[Any], Mapping[str, Any]]
 _MAX_PARQUET_PRUNING_PROBE_ROW_GROUPS = 512
@@ -40,17 +40,6 @@ def _arrow_modules() -> tuple[Any, Any, Any]:
             ) from None
         raise
     return pa, dataset, parquet
-
-
-def _positive_size(value: int, *, name: str = "batch_size") -> int:
-    """Coerce an integer-like size and require it to be greater than zero."""
-    try:
-        size = operator.index(value)
-    except TypeError:
-        raise TypeError(f"{name} must be an integer") from None
-    if size <= 0:
-        raise ValueError(f"{name} must be positive")
-    return size
 
 
 def _close(resource: Any) -> None:
@@ -187,7 +176,7 @@ def arrow_batch_factory(
 ) -> Callable[[], Iterator[Any]]:
     """Build a reusable opener that converts source rows into bounded Arrow batches."""
     pa, _dataset, _parquet = _arrow_modules()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
     if schema is not None:
         _schema_names(schema)
 
@@ -212,7 +201,7 @@ def arrow_row_source(
 ) -> tuple[Callable[[], Iterator[dict[str, Any]]], bool]:
     """Adapt an Arrow table, batch, or reader to a row opener and replayability flag."""
     pa, _dataset, _parquet = _arrow_modules()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
 
     def batch_rows(batch: Any) -> Iterator[dict[str, Any]]:
         """Slice a RecordBatch into bounded pieces and yield Python record dictionaries."""
@@ -259,7 +248,7 @@ def arrow_row_source(
 def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, Any]]:
     """Build a row Source retaining its Arrow batch opener for planning."""
     pa, _dataset, _parquet = _arrow_modules()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
     if not isinstance(source, (pa.Table, pa.RecordBatch, pa.RecordBatchReader)):
         if not callable(getattr(source, "__arrow_c_stream__", None)):
             raise TypeError(
@@ -390,7 +379,7 @@ def columns_source(
 ) -> Source[dict[str, Any]]:
     """Build a retained Arrow source directly from an explicit mapping of columns."""
     pa, _dataset, _parquet = _arrow_modules()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
     if not isinstance(columns, Mapping):
         raise TypeError("from_columns() expects a mapping")
     _column_names(columns, operation="from_columns")
@@ -428,7 +417,7 @@ def csv_source(
     """Build a reusable typed CSV stream backed by PyArrow's incremental reader."""
     _pa, _dataset, _parquet = _arrow_modules()
     csv_module = cast(Any, import_module("pyarrow.csv"))
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
 
     def open_reader(options: Any) -> tuple[Any, Any]:
         """Open one owned stream/reader pair and validate its output field names."""
@@ -740,7 +729,7 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
 ]:
     """Build Parquet batch and metadata-count openers with a row bound."""
     _pa, dataset_module, _parquet = _arrow_modules()
-    size = _positive_size(batch_size)
+    size = positive_size(batch_size)
     projected = None if columns is None else list(_column_names(columns, operation="Parquet scan"))
     dataset_factory = getattr(dataset_module, "dataset", None)
     dataset_factory_code = (

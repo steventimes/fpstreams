@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, SupportsIndex, cast
 
 from ..planning.sync import SortOp
+from ..runtime.iterators import close_iterator
 from ..runtime.query import QueryRuntime
 from ..storage import SpillGeneration, SpillRun, SpillStore
 from ..storage.codec import _CodecSerializationError
@@ -141,13 +142,6 @@ class _PositionHeapEntry:
         return self.run_index < other.run_index
 
 
-def _close_iterator(iterator: Iterator[Any]) -> None:
-    """Close an owned run iterator when it exposes a close method."""
-    close = getattr(iterator, "close", None)
-    if callable(close):
-        close()
-
-
 def _close_iterators(
     iterators: Iterable[Iterator[Any]], active_error: BaseException | None
 ) -> None:
@@ -157,7 +151,7 @@ def _close_iterators(
     errors: list[BaseException] = []
     for iterator in iterators:
         try:
-            _close_iterator(iterator)
+            close_iterator(iterator)
         except BaseException as error:
             errors.append(error)
     # GeneratorExit is an internal close signal and its notes are not observable

@@ -294,6 +294,19 @@ class Gatherer(Generic[T, S, R]):
             """Initialize independent left and right states for the composed gatherer."""
             return _CompositeState(self.initializer(), other.initializer())
 
+        def push_right_for(
+            state: _CompositeState,
+            downstream: Downstream[RR],
+        ) -> Callable[[R], bool]:
+            def push_right(value: R) -> bool:
+                if not state.right_proceed or downstream.is_rejecting():
+                    state.right_proceed = False
+                    return False
+                state.right_proceed = other._integrate(state.right, value, downstream)
+                return state.right_proceed
+
+            return push_right
+
         def integrate(
             state: _CompositeState,
             item: T,
@@ -304,32 +317,17 @@ class Gatherer(Generic[T, S, R]):
             if not state.left_proceed or not state.right_proceed or downstream.is_rejecting():
                 return False
 
-            def push_right(value: R) -> bool:
-                """Push a left emission through the right integrator and update its proceed flag."""
-                if not state.right_proceed or downstream.is_rejecting():
-                    state.right_proceed = False
-                    return False
-                state.right_proceed = other._integrate(state.right, value, downstream)
-                return state.right_proceed
-
-            bridge = Downstream(push_right, rejecting=not state.right_proceed)
+            bridge = Downstream(
+                push_right_for(state, downstream), rejecting=not state.right_proceed
+            )
             state.left_proceed = self._integrate(state.left, item, bridge)
             return state.left_proceed and state.right_proceed and not downstream.is_rejecting()
 
         def finish(state: _CompositeState, downstream: Downstream[RR]) -> None:
             """Finish left through the bridge, then finish right into the final downstream."""
 
-            def push_right(value: R) -> bool:
-                """Feed left-finisher output through the right integrator while it still
-                accepts input."""
-                if not state.right_proceed or downstream.is_rejecting():
-                    state.right_proceed = False
-                    return False
-                state.right_proceed = other._integrate(state.right, value, downstream)
-                return state.right_proceed
-
             bridge = Downstream(
-                push_right,
+                push_right_for(state, downstream),
                 rejecting=not state.right_proceed or downstream.is_rejecting(),
             )
             self._finish(state.left, bridge)

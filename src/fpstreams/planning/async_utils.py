@@ -12,6 +12,11 @@ from ..errors import _cleanup_error_summary
 _MISSING = object()
 
 
+async def _pull(iterator: AsyncIterator[Any]) -> Any:
+    """Represent one owned upstream request as a schedulable coroutine."""
+    return await anext(iterator)
+
+
 def _add_cleanup_error(target: BaseException, error: BaseException) -> None:
     """Attach one cleanup failure and any diagnostics already nested beneath it."""
     nested_notes = tuple(getattr(error, "__notes__", ()))

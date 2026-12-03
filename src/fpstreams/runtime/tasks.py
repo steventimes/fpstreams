@@ -68,6 +68,26 @@ def _start_cleanup_task(coroutine: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         raise
 
 
+async def _close_from_owner(owner: TaskRuntime | TaskScope) -> None:
+    """Publish one completion to all waiters while the parent shields cleanup."""
+    if owner._close_task is not None:
+        await _await_cleanup_task(owner._close_task)
+        return
+    if owner._closed:
+        return
+    completion = asyncio.get_running_loop().create_future()
+    owner._close_task = completion
+    owner._closed = True
+    try:
+        await owner._aclose_impl()
+    except BaseException as error:
+        completion.set_exception(error)
+        completion.exception()
+        raise
+    else:
+        completion.set_result(None)
+
+
 class TaskRole(StrEnum):
     """Describe why a query owns a task for diagnostics and later scheduling policies."""
 
@@ -200,7 +220,7 @@ class TaskRuntime:
     async def _aclose_impl(self) -> None:
         """Run the one-way task cleanup body under a cancellation-safe owner."""
         for scope in reversed(self._scopes):
-            await scope._aclose_from_owner()
+            await _close_from_owner(scope)
         self._scopes.clear()
         tasks = tuple(self._live)
         for task in tasks:
@@ -209,25 +229,6 @@ class TaskRuntime:
             await asyncio.gather(*tasks, return_exceptions=True)
         for task in tasks:
             self._retire_live(task)
-
-    async def _aclose_from_owner(self) -> None:
-        """Run inline when a parent cleanup task already shields cancellation."""
-        if self._close_task is not None:
-            await _await_cleanup_task(self._close_task)
-            return
-        if self._closed:
-            return
-        completion = asyncio.get_running_loop().create_future()
-        self._close_task = completion
-        self._closed = True
-        try:
-            await self._aclose_impl()
-        except BaseException as error:
-            completion.set_exception(error)
-            completion.exception()
-            raise
-        else:
-            completion.set_result(None)
 
 
 class TaskScope:
@@ -352,22 +353,3 @@ class TaskScope:
                 if task.done():
                     self._runtime._retire_live(task)
                     self._tasks.discard(task)
-
-    async def _aclose_from_owner(self) -> None:
-        """Run inline when the task runtime already owns cancellation shielding."""
-        if self._close_task is not None:
-            await _await_cleanup_task(self._close_task)
-            return
-        if self._closed:
-            return
-        completion = asyncio.get_running_loop().create_future()
-        self._close_task = completion
-        self._closed = True
-        try:
-            await self._aclose_impl()
-        except BaseException as error:
-            completion.set_exception(error)
-            completion.exception()
-            raise
-        else:
-            completion.set_result(None)

@@ -27,7 +27,7 @@ from ..planning.logical import (
 from ..planning.native import TerminalName
 from ..planning.source import Source, _function_code
 from ..planning.sync import Engine
-from ..runtime.iterators import close_iterators
+from ..runtime.iterators import close_iterators, prepend_boundary
 from ..runtime.report import (
     ExecutionResult,
     _record_direct_strategy,
@@ -906,14 +906,7 @@ _CANONICAL_APPEND_MATERIALIZED_UNNEST = _append_materialized_unnest
 _CANONICAL_APPEND_MATERIALIZED_UNNEST_CODE = _append_materialized_unnest.__code__
 
 
-def _prepend_unnest_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Resume Python unnest at one native boundary without pulling the tail."""
-    yield first
-    del first
-    yield from source
-
-
-_CANONICAL_PREPEND_UNNEST_BOUNDARY = _prepend_unnest_boundary
+_CANONICAL_PREPEND_UNNEST_BOUNDARY = prepend_boundary
 
 
 def _try_native_unnest_materialize(
@@ -1193,13 +1186,7 @@ class _UnpivotExpansion:
 _CANONICAL_UNPIVOT_EXTEND_MATERIALIZED = _UnpivotExpansion.extend_materialized
 
 
-def _prepend_row_expansion_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Resume at one native boundary with canonical previous-row lifetime."""
-    yield first
-    del first
-    yield from source
-
-
+_prepend_row_expansion_boundary = prepend_boundary
 _CANONICAL_PREPEND_ROW_EXPANSION_BOUNDARY = _prepend_row_expansion_boundary
 
 

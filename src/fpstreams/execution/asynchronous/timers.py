@@ -16,7 +16,7 @@ from ...planning.async_ import (
     _Throttle,
     _Timeout,
 )
-from ...planning.async_utils import _MISSING, close_async_iterators
+from ...planning.async_utils import _MISSING, _pull, close_async_iterators
 from ...runtime.query import QueryRuntime
 from ...runtime.resources import run_async_cleanup
 from ...runtime.tasks import TaskRole, TaskScope
@@ -71,11 +71,6 @@ class TimerHandle:
     async def aclose(self) -> None:
         """Idempotently release the one owned timer task."""
         await self.cancel()
-
-
-async def _pull(iterator: AsyncIterator[Any]) -> Any:
-    """Represent one upstream request as a query-owned task."""
-    return await anext(iterator)
 
 
 async def _execute_timeout(

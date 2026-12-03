@@ -19,6 +19,7 @@ from ...planning.source import (
     Source,
 )
 from ...planning.sync import UniqueOp
+from ...runtime.iterators import prepend_boundary
 from ...runtime.query import QueryRuntime
 
 _BUILTIN_INT: type[int] = int
@@ -235,13 +236,6 @@ def _select_unique_endpoint(
     if sample in _UNIQUE_LOW_CARDINALITY_SAMPLES and cached is not None:
         return cached, "unique_i64_exact_prefix_cached_v1"
     return baseline, "unique_i64_exact_prefix_v1"
-
-
-def _prepend_unique_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Yield the native incompatibility boundary once, then the still-open source."""
-    yield first
-    del first
-    yield from source
 
 
 def _seeded_unique_suffix(
@@ -554,7 +548,7 @@ def try_direct_unique_list(
                 "rust_python_hybrid",
                 "a Rust-deduplicated integer prefix continued through Python",
             )
-            remaining = _prepend_unique_boundary(first_incompatible, source_iterator)
+            remaining = prepend_boundary(first_incompatible, source_iterator)
             try:
                 _append_unique_suffix(output, remaining)
             finally:

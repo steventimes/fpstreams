@@ -17,6 +17,7 @@ from ...planning.pairs.i64_expression import (
 )
 from ...planning.source import _CANONICAL_RETAINED_SEQUENCE, _CANONICAL_SOURCE_OPEN, Source
 from ...planning.sync import FilterOp, Operation
+from ...runtime.iterators import prepend_boundary
 from ...runtime.query import QueryRuntime
 from . import dictionary as _pair_dict
 
@@ -119,13 +120,6 @@ def consume_pair_row_filter_to_dict(
 ) -> dict[Any, Any]:
     """Fuse a final one-argument pair RowExpr with dictionary collection."""
     return _consume_into_dict({}, iterator, descriptor.callback, policy)
-
-
-def _prepend_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Yield one untouched native boundary followed by the live source suffix."""
-    yield first
-    del first
-    yield from source
 
 
 def _retained_pair_sequence(source: Source[Any]) -> list[Any] | tuple[Any, ...] | None:
@@ -297,7 +291,7 @@ def try_consume_pair_row_filter_to_dict(
             first_incompatible, completed = native
             if completed:
                 return True, output
-            remaining = _prepend_boundary(first_incompatible, source_iterator)
+            remaining = prepend_boundary(first_incompatible, source_iterator)
             try:
                 return True, _consume_into_dict(
                     output,

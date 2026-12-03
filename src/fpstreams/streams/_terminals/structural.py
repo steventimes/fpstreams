@@ -35,7 +35,7 @@ from ...planning.sync import (
     UniqueOp,
     WindowOp,
 )
-from ...runtime.iterators import closing_iterators
+from ...runtime.iterators import closing_iterators, prepend_boundary
 from ...runtime.query import QueryRuntime
 from . import unique as _flow_unique_list
 
@@ -254,14 +254,7 @@ def _try_direct_i64_expr_filter_list(
     return True, cast(list[Any], output)
 
 
-def _prepend_rows_filter_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
-    """Yield a guarded first row without retaining it across the following pull."""
-    yield first
-    del first
-    yield from source
-
-
-_CANONICAL_PREPEND_ROWS_FILTER_BOUNDARY = _prepend_rows_filter_boundary
+_CANONICAL_PREPEND_ROWS_FILTER_BOUNDARY = prepend_boundary
 
 
 def _try_direct_python_filter_list(

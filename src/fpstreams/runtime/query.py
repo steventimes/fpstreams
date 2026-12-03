@@ -12,7 +12,7 @@ from .metrics import QueryMetrics
 from .report import _current_recorder
 from .resources import ResourceRegistry, _add_cleanup_failure
 from .spill import SpillFileRegistry
-from .tasks import TaskRuntime, _await_cleanup_task, _start_cleanup_task
+from .tasks import TaskRuntime, _await_cleanup_task, _close_from_owner, _start_cleanup_task
 
 
 class QueryRuntime:
@@ -92,7 +92,7 @@ class QueryRuntime:
     async def _aclose_impl(self) -> None:
         """Run every asynchronous cleanup phase under one cancellation-safe owner."""
         self.files.close()
-        await self.tasks._aclose_from_owner()
+        await _close_from_owner(self.tasks)
         await self.resources.aclose()
 
     def _record_report_metrics(self) -> None:

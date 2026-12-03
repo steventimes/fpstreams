@@ -18,6 +18,7 @@ from .collector import (
     CollectorItems,
     finish_collectors,
     initialize_collectors,
+    run_collectors,
     step_collectors,
 )
 from .reducer import COUNT_LAWS, ReducerAggregator
@@ -771,9 +772,7 @@ def finish_aggregations(states: Mapping[str, Any], items: AggregationItems) -> d
 
 def run_aggregations(values: Iterable[Any], items: AggregationItems) -> dict[str, Any]:
     """Run the canonical compiled aggregation program in one traversal."""
-    from .program import compile_collectors, run_collector_program
-
-    return run_collector_program(values, compile_collectors(items))
+    return run_collectors(values, items)
 
 
 def native_aggregation_items(items: AggregationItems) -> bool:
