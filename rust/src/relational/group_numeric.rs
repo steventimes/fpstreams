@@ -2,6 +2,27 @@
 
 use super::*;
 
+#[cfg(test)]
+thread_local! {
+    static I64_HASH_PROBE_COUNT: Cell<Option<usize>> = const { Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn begin_i64_hash_probe_count() {
+    I64_HASH_PROBE_COUNT.with(|count| {
+        assert!(count.replace(Some(0)).is_none());
+    });
+}
+
+#[cfg(test)]
+pub(crate) fn end_i64_hash_probe_count() -> usize {
+    I64_HASH_PROBE_COUNT.with(|count| {
+        count
+            .replace(None)
+            .expect("hash probe counting must be started before it is ended")
+    })
+}
+
 /// Per-table randomized, non-cryptographic hashing specialized for proven i64 keys.
 ///
 /// The per-table random seed makes precomputed collision patterns less reusable across
@@ -40,6 +61,12 @@ impl SeededI64Hasher {
 
     #[inline]
     fn hash_integer(&mut self, value: u64) {
+        #[cfg(test)]
+        I64_HASH_PROBE_COUNT.with(|count| {
+            if let Some(current) = count.get() {
+                count.set(Some(current + 1));
+            }
+        });
         let product = u128::from(value ^ self.seed_a) * u128::from(self.seed_b | 1);
         self.state = product as u64 ^ (product >> 64) as u64;
     }
@@ -148,7 +175,7 @@ fn group_sum_dense(
 }
 
 /// Translate a Python-style positive or negative tuple index without invoking Python code.
-fn normalize_index(index: isize, width: usize) -> Option<usize> {
+pub(crate) fn normalize_index(index: isize, width: usize) -> Option<usize> {
     let width = isize::try_from(width).ok()?;
     let normalized = if index < 0 {
         width.checked_add(index)?
@@ -706,7 +733,7 @@ impl ObjectKeyGroupState {
 }
 
 /// Fetch a borrowed exact-dict value, preserving genuine Python errors.
-pub(super) fn dict_item(
+pub(crate) fn dict_item(
     py: Python<'_>,
     row: *mut ffi::PyObject,
     field: *mut ffi::PyObject,
@@ -726,7 +753,7 @@ pub(super) fn dict_item(
 }
 
 /// Convert one exact Python int to i64 without allocating an intermediate Bound object.
-pub(super) fn exact_i64(py: Python<'_>, value: *mut ffi::PyObject) -> PyResult<Option<i64>> {
+pub(crate) fn exact_i64(py: Python<'_>, value: *mut ffi::PyObject) -> PyResult<Option<i64>> {
     // SAFETY: value is a live borrowed Python object. The exact check excludes bool and every
     // int subclass before conversion can invoke any subclass behavior.
     if unsafe { ffi::PyLong_CheckExact(value) } == 0 {

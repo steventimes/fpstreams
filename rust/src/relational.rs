@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicPtr, Ordering};
 
 mod adapters;
 mod global_numeric;
-mod group_numeric;
+pub(crate) mod group_numeric;
 mod group_pair_expr;
 mod join_callable;
 mod join_exact;
@@ -33,8 +33,11 @@ mod join_i64;
 pub(crate) use adapters::exact_python_function_code;
 pub(crate) use adapters::standard_namedtuple_record_adapter_v1;
 pub(crate) use global_numeric::global_sum_i64_dict_rows_v1;
+pub(crate) use group_numeric::dict_item;
+pub(crate) use group_numeric::exact_i64;
 #[cfg(test)]
 pub(crate) use group_numeric::group_sum_pairs;
+pub(crate) use group_numeric::normalize_index;
 pub(crate) use group_numeric::{
     SeededI64BuildHasher, group_sum_i64_dict_rows, group_sum_i64_dict_rows_v1,
     group_sum_i64_exact_pairs_v1, group_sum_i64_exact_pairs_v2, group_sum_i64_pairs,
@@ -54,13 +57,13 @@ pub(crate) use join_i64::{
 // Dense slots are selected only when their allocation stays proportional to the
 // already-extracted pair buffer. The absolute cap prevents a large transient allocation
 // even for a very large input with a wide key range.
-const MAX_DENSE_GROUP_SLOTS: usize = 1 << 20;
-const MAX_DENSE_SLOTS_PER_ROW: usize = 2;
-const MAX_INITIAL_RECORD_DENSE_SLOTS: usize = 1 << 14;
-const MAX_RECORD_DENSE_GROWTH_FACTOR: usize = 4;
+pub(crate) const MAX_DENSE_GROUP_SLOTS: usize = 1 << 20;
+pub(crate) const MAX_DENSE_SLOTS_PER_ROW: usize = 2;
+pub(crate) const MAX_INITIAL_RECORD_DENSE_SLOTS: usize = 1 << 14;
+pub(crate) const MAX_RECORD_DENSE_GROWTH_FACTOR: usize = 4;
 const MAX_INITIAL_RECORD_JOIN_VALUES: usize = 1 << 20;
-const OBJECT_KEY_CACHE_SLOTS: usize = 128;
-const GROUP_SUM_FINAL_ROWS_THRESHOLD: usize = 1 << 12;
+pub(crate) const OBJECT_KEY_CACHE_SLOTS: usize = 128;
+pub(crate) const GROUP_SUM_FINAL_ROWS_THRESHOLD: usize = 1 << 12;
 pub(crate) const RECORD_GROUP_SUM_MAX_FIELDS: usize = 24;
 pub(crate) const RECORD_JOIN_V1_MAX_FIELDS: usize = 64;
 const CALLABLE_RIGHT_SCHEMA_CACHE_MIN_ROWS: usize = 20_000;

@@ -1,152 +1,26 @@
-//! Fixed-schema exact native grouping kernels isolated from legacy single-sum codegen.
+//! Fixed-schema exact native grouping kernels sharing the integer-key grouping machinery.
 
-use crate::relational::{RECORD_GROUP_SUM_MAX_FIELDS, set_widened_i64_item};
+use crate::relational::{
+    GROUP_SUM_FINAL_ROWS_THRESHOLD, MAX_DENSE_GROUP_SLOTS, MAX_DENSE_SLOTS_PER_ROW,
+    MAX_INITIAL_RECORD_DENSE_SLOTS, MAX_RECORD_DENSE_GROWTH_FACTOR, OBJECT_KEY_CACHE_SLOTS,
+    RECORD_GROUP_SUM_MAX_FIELDS, SeededI64BuildHasher, dict_item, exact_i64, normalize_index,
+    set_widened_i64_item,
+};
 use pyo3::exceptions::PyMemoryError;
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{PyDict, PyDictMethods, PyList, PyModule, PyString, PyTuple, PyTupleMethods};
-use std::collections::hash_map::{Entry, RandomState};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, TryReserveError};
-use std::hash::{BuildHasher, Hasher};
 
 #[cfg(test)]
-use std::cell::Cell;
-
-const MAX_DENSE_GROUP_SLOTS: usize = 1 << 20;
-const MAX_DENSE_SLOTS_PER_ROW: usize = 2;
-const MAX_INITIAL_RECORD_DENSE_SLOTS: usize = 1 << 14;
-const MAX_RECORD_DENSE_GROWTH_FACTOR: usize = 4;
-const OBJECT_KEY_CACHE_SLOTS: usize = 128;
-const GROUP_SUM_FINAL_ROWS_THRESHOLD: usize = 1 << 12;
-
-#[cfg(test)]
-thread_local! {
-    static I64_HASH_PROBE_COUNT: Cell<Option<usize>> = const { Cell::new(None) };
-}
-
-#[cfg(test)]
-fn begin_i64_hash_probe_count() {
-    I64_HASH_PROBE_COUNT.with(|count| {
-        assert!(count.replace(Some(0)).is_none());
-    });
-}
-
-#[cfg(test)]
-fn end_i64_hash_probe_count() -> usize {
-    I64_HASH_PROBE_COUNT.with(|count| {
-        count
-            .replace(None)
-            .expect("hash probe counting must be started before it is ended")
-    })
-}
-
-/// Per-table randomized, non-cryptographic hashing specialized for proven i64 keys.
-///
-/// The per-table random seed makes precomputed collision patterns less reusable across
-/// tables; this intentionally does not claim SipHash's adaptive denial-of-service resistance.
-#[derive(Clone)]
-struct SeededI64BuildHasher {
-    seed_a: u64,
-    seed_b: u64,
-}
-
-impl SeededI64BuildHasher {
-    fn random() -> Self {
-        let entropy = RandomState::new();
-        Self {
-            seed_a: entropy.hash_one(0x6a09_e667_f3bc_c909_u64),
-            seed_b: entropy.hash_one(0xbb67_ae85_84ca_a73b_u64),
-        }
-    }
-}
-
-struct SeededI64Hasher {
-    seed_a: u64,
-    seed_b: u64,
-    state: u64,
-}
-
-impl SeededI64Hasher {
-    #[inline]
-    fn avalanche(mut value: u64) -> u64 {
-        value ^= value >> 30;
-        value = value.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        value ^= value >> 27;
-        value = value.wrapping_mul(0x94d0_49bb_1331_11eb);
-        value ^ (value >> 31)
-    }
-
-    #[inline]
-    fn hash_integer(&mut self, value: u64) {
-        #[cfg(test)]
-        I64_HASH_PROBE_COUNT.with(|count| {
-            if let Some(current) = count.get() {
-                count.set(Some(current + 1));
-            }
-        });
-        let product = u128::from(value ^ self.seed_a) * u128::from(self.seed_b | 1);
-        self.state = product as u64 ^ (product >> 64) as u64;
-    }
-}
-
-impl Hasher for SeededI64Hasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.state
-    }
-
-    fn write(&mut self, bytes: &[u8]) {
-        let mut value =
-            self.state ^ (bytes.len() as u64).wrapping_mul(self.seed_b | 1) ^ self.seed_a;
-        for &byte in bytes {
-            value ^= u64::from(byte);
-            value = value.wrapping_mul(0x100_0000_01b3);
-        }
-        self.state = Self::avalanche(value ^ self.seed_b);
-    }
-
-    #[inline]
-    fn write_i64(&mut self, value: i64) {
-        self.hash_integer(value as u64);
-    }
-
-    #[inline]
-    fn write_u64(&mut self, value: u64) {
-        self.hash_integer(value);
-    }
-}
-
-impl BuildHasher for SeededI64BuildHasher {
-    type Hasher = SeededI64Hasher;
-
-    #[inline]
-    fn build_hasher(&self) -> Self::Hasher {
-        SeededI64Hasher {
-            seed_a: self.seed_a,
-            seed_b: self.seed_b,
-            state: 0,
-        }
-    }
-}
+use crate::relational::group_numeric::{begin_i64_hash_probe_count, end_i64_hash_probe_count};
 
 type FastI64PositionMap = HashMap<i64, usize, SeededI64BuildHasher>;
 
 /// First Python key object and its widened integer sum, in encounter order.
 type ObjectKeyGroups = Vec<(Py<PyAny>, i128)>;
-
-/// Translate a Python-style positive or negative tuple index without invoking Python code.
-fn normalize_index(index: isize, width: usize) -> Option<usize> {
-    let width = isize::try_from(width).ok()?;
-    let normalized = if index < 0 {
-        width.checked_add(index)?
-    } else {
-        index
-    };
-    (0..width)
-        .contains(&normalized)
-        .then_some(normalized as usize)
-}
 
 /// Convert a fallible Rust container reservation into Python's allocation error.
 fn group_allocation_error(_error: TryReserveError) -> PyErr {
@@ -287,49 +161,6 @@ impl ObjectKeyGroupState {
             position,
         };
     }
-}
-
-/// Fetch a borrowed exact-dict value, preserving genuine Python errors.
-fn dict_item(
-    py: Python<'_>,
-    row: *mut ffi::PyObject,
-    field: *mut ffi::PyObject,
-) -> PyResult<Option<*mut ffi::PyObject>> {
-    // SAFETY: both pointers are live Python objects and the caller holds the row's critical
-    // section. PyDict_GetItemWithError returns a borrowed pointer or sets a Python exception.
-    let item = unsafe { ffi::PyDict_GetItemWithError(row, field) };
-    if !item.is_null() {
-        return Ok(Some(item));
-    }
-    // SAFETY: querying the attached thread's error indicator has no ownership effect.
-    if unsafe { ffi::PyErr_Occurred() }.is_null() {
-        Ok(None)
-    } else {
-        Err(PyErr::fetch(py))
-    }
-}
-
-/// Convert one exact Python int to i64 without allocating an intermediate Bound object.
-fn exact_i64(py: Python<'_>, value: *mut ffi::PyObject) -> PyResult<Option<i64>> {
-    // SAFETY: value is a live borrowed Python object. The exact check excludes bool and every
-    // int subclass before conversion can invoke any subclass behavior.
-    if unsafe { ffi::PyLong_CheckExact(value) } == 0 {
-        return Ok(None);
-    }
-    let mut overflow = 0;
-    // SAFETY: PyLong_AsLongLongAndOverflow accepts the exact PyLong proven above.
-    let extracted = unsafe { ffi::PyLong_AsLongLongAndOverflow(value, &mut overflow) };
-    // The overflow channel deliberately does not set an exception. Exact PyLongs cannot invoke
-    // __index__, so the only remaining error sentinel worth disambiguating is a returned -1.
-    if overflow != 0 {
-        return Ok(None);
-    }
-    // SAFETY: reading the current exception indicator is valid while attached to Python. C-API
-    // conversion errors return -1, while every other value proves that no error was raised.
-    if extracted == -1 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
-        return Err(PyErr::fetch(py));
-    }
-    Ok(Some(extracted))
 }
 
 /// Take stable strong references while an exact list is locked.
