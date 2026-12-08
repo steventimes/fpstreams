@@ -39,44 +39,44 @@ use prebuilt wheels. The base library and other checks remain available without 
 
 ## Internal execution code
 
-`tabular/rows.py` retains public validation and live materialization hooks.
-`planning/logical.py` assembles validated binary join plans for both join modes.
+`data/tabular/rows.py` retains public validation and live materialization hooks.
+`engine/planning/model/logical.py` assembles validated binary join plans for both join modes.
 
-`planning/compiler.py` owns unary-stage compilation and source-free plan caches.
-`planning/relational/__init__.py` builds relation trees using that same stage compiler;
-`planning/relational/specs.py` recognizes backend candidates without opening inputs.
+`engine/planning/compilation/compiler.py` owns unary-stage compilation and source-free plan caches.
+`engine/planning/backends/relational/__init__.py` builds relation trees using that same stage compiler;
+`engine/planning/backends/relational/specs.py` recognizes backend candidates without opening inputs.
 
-`execution/relational/` keeps dispatch and live source/selector proofs at its
+`engine/execution/relational/` keeps dispatch and live source/selector proofs at its
 package entry point. `native_group.py` owns optional native grouping ABIs, and
 `collector_group.py` owns first-seen Collector state and cleanup. Its hash lookup
 must observe replacements made by key and Collector callbacks.
 
-`streams/flow_terminals.py` keeps public methods and canonical identity guards.
-Its helpers in `streams/_terminals/` accept the live terminal owner through
+`core/streams/flow_terminals.py` keeps public methods and canonical identity guards.
+Its helpers in `core/streams/_terminals/` accept the live terminal owner through
 explicit protocols. `reductions.py` groups numeric and frequency reductions;
 `structural.py` and `unique.py` retain their separate optimization guards.
 Keep a binding live when callbacks can replace it;
 copying that binding into a helper module can silently bypass the replacement.
 Regression coverage belongs in the existing contract, engine, and flow tests.
 
-`execution/arrow/__init__.py` owns batch dispatch, safety proofs, and the live bindings
+`engine/execution/arrow/__init__.py` owns batch dispatch, safety proofs, and the live bindings
 used by optimized paths. `numeric.py` implements exact column reductions
 and borrowed-buffer means; `sort.py` implements retained-column sorting.
 Their hooks read the owner module at each boundary. Keep source claims,
 conversion callbacks, fallback, and buffer release in the same order when
 moving execution code.
 
-`execution/asynchronous/` owns the async physical executor: its package entry
+`engine/execution/asynchronous/` owns the async physical executor: its package entry
 point composes nodes, `operators.py` contains serial iterators and dispatch,
 `concurrent.py` owns map/prefetch queues, and `merge.py` and `timers.py` manage
-nested sources and timed work. `execution/pairs/` groups key/value execution.
+nested sources and timed work. `engine/execution/pairs/` groups key/value execution.
 
-`planning/arrow/` keeps prefix planning at its package entry point and source
-adaptation in `source.py`. `planning/pairs/` owns pair-stage recognition and
+`engine/planning/backends/arrow/` keeps prefix planning at its package entry point and source
+adaptation in `source.py`. `engine/planning/backends/pairs/` owns pair-stage recognition and
 its guarded integer-expression implementation in `i64_expression.py`.
 
-`planning/semantics/` keeps stable fact types at its package entry point and
-rules with their analyzer in `analysis.py`. `tabular/io/` groups output methods,
+`engine/planning/model/semantics/` keeps stable fact types at its package entry point and
+rules with their analyzer in `analysis.py`. `data/tabular/io/` groups output methods,
 text sources, and database sources/sinks. Internal module paths may change;
 use the documented `fpstreams` imports for application code.
 
