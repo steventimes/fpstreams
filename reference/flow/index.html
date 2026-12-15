@@ -4874,7 +4874,11 @@ software treats them as text. Mapping keys used for lookup remain unchanged.</p>
             <td>
               <div class="doc-md-description">
                 <p>Publish after the writer and source close successfully.
-Writing or source-cleanup failures preserve the old target.</p>
+Writing or source-cleanup failures preserve the old target.
+Exporting onto an identifiable source file always publishes
+atomically, even with <code>atomic=False</code>; unidentifiable sources
+(opener callbacks, custom iterables) need explicit
+<code>atomic=True</code> for in-place use.</p>
               </div>
             </td>
             <td>
@@ -5014,7 +5018,11 @@ Writing or source-cleanup failures preserve the old target.</p>
             <td>
               <div class="doc-md-description">
                 <p>Publish after the writer and source close successfully.
-Writing or source-cleanup failures preserve the old target.</p>
+Writing or source-cleanup failures preserve the old target.
+Exporting onto an identifiable source file always publishes
+atomically, even with <code>atomic=False</code>; unidentifiable sources
+(opener callbacks, custom iterables) need explicit
+<code>atomic=True</code> for in-place use.</p>
               </div>
             </td>
             <td>
@@ -5156,7 +5164,11 @@ This terminal consumes the source once without collecting the output in memory.<
             <td>
               <div class="doc-md-description">
                 <p>Publish after the writer and source close successfully.
-Writing or source-cleanup failures preserve the old target.</p>
+Writing or source-cleanup failures preserve the old target.
+Exporting onto an identifiable source file always publishes
+atomically, even with <code>atomic=False</code>; unidentifiable sources
+(opener callbacks, custom iterables) need explicit
+<code>atomic=True</code> for in-place use.</p>
               </div>
             </td>
             <td>

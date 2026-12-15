@@ -3850,7 +3850,13 @@ record field lookup.</p>
             <td>
               <div class="doc-md-description">
                 <p>Publish after the writer and source close successfully.
-Writing or source-cleanup failures preserve the old target.</p>
+Writing or source-cleanup failures preserve the old target.
+Exporting onto an identifiable source file (for example
+<code>from_csv(path).to_csv(path)</code>) always publishes atomically,
+even with <code>atomic=False</code>, so the source is read in full
+before replacement; sources retained only as handles without
+a path name, opener callbacks, or custom iterables cannot be
+recognized and need explicit <code>atomic=True</code> for in-place use.</p>
               </div>
             </td>
             <td>
@@ -3990,7 +3996,13 @@ Writing or source-cleanup failures preserve the old target.</p>
             <td>
               <div class="doc-md-description">
                 <p>Publish after the writer and source close successfully.
-Writing or source-cleanup failures preserve the old target.</p>
+Writing or source-cleanup failures preserve the old target.
+Exporting onto an identifiable source file (for example
+<code>from_csv(path).to_csv(path)</code>) always publishes atomically,
+even with <code>atomic=False</code>, so the source is read in full
+before replacement; sources retained only as handles without
+a path name, opener callbacks, or custom iterables cannot be
+recognized and need explicit <code>atomic=True</code> for in-place use.</p>
               </div>
             </td>
             <td>
