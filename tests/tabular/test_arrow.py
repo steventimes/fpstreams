@@ -9072,3 +9072,23 @@ def test_transformed_arrow_columns_honor_replaced_rows_iterator(
     monkeypatch.setattr(Rows, "__iter__", replacement)
     assert query.to_columns() == {"x": [99]}
     assert closed == [True]
+
+
+@pytest.mark.parametrize("batch_size", [1, 3])
+def test_arrow_and_parquet_batches_snapshot_reused_row_mappings(
+    tmp_path: Path, batch_size: int
+) -> None:
+    def reused_rows() -> Iterator[dict[str, int]]:
+        row = {"id": 0}
+        for value in range(3):
+            row["id"] = value
+            yield row
+
+    expected = [{"id": 0}, {"id": 1}, {"id": 2}]
+    assert fpstreams.rows(reused_rows()).to_arrow(batch_size=batch_size).to_pylist() == expected
+    batches = fpstreams.rows(reused_rows()).arrow_batches(batch_size=batch_size).to_list()
+    assert [row for batch in batches for row in batch.to_pylist()] == expected
+
+    target = tmp_path / "records.parquet"
+    assert fpstreams.rows(reused_rows()).to_parquet(target, batch_size=batch_size) == 3
+    assert pq.read_table(target).to_pylist() == expected

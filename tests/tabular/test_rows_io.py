@@ -1535,3 +1535,94 @@ def test_utf8_sig_jsonl_counts_one_stream_bom(tmp_path, source_kind):
         finally:
             if handle is not None:
                 handle.close()
+
+
+def test_in_place_csv_export_reads_full_source_before_replacing_it(tmp_path: Path) -> None:
+    target = tmp_path / "records.csv"
+    target.write_text("id,name\n1,Ada\n2,Lin\n3,Sam\n", encoding="utf-8")
+
+    # A path alias still names the source file; the transform must see all rows.
+    fpstreams.rows.from_csv(target).where(lambda row: row["id"] != "2").to_csv(
+        tmp_path / "." / "records.csv"
+    )
+
+    assert fpstreams.rows.from_csv(target).to_list() == [
+        {"id": "1", "name": "Ada"},
+        {"id": "3", "name": "Sam"},
+    ]
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_in_place_jsonl_export_reads_full_source_before_replacing_it(tmp_path: Path) -> None:
+    target = tmp_path / "records.jsonl"
+    target.write_text('{"id": 1}\n{"id": 2}\n{"id": 3}\n', encoding="utf-8")
+
+    fpstreams.rows.from_jsonl(target).where(lambda row: row["id"] != 2).to_jsonl(target)
+
+    assert fpstreams.rows.from_jsonl(target).to_list() == [{"id": 1}, {"id": 3}]
+    assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.parametrize("sink", ["to_csv", "to_jsonl"])
+def test_in_place_export_failure_preserves_the_source_file(tmp_path: Path, sink: str) -> None:
+    target = tmp_path / "records"
+    if sink == "to_csv":
+        target.write_text("id\n1\n2\n3\n", encoding="utf-8")
+        source = fpstreams.rows.from_csv(target)
+        failing_id = "2"
+    else:
+        target.write_text('{"id": 1}\n{"id": 2}\n{"id": 3}\n', encoding="utf-8")
+        source = fpstreams.rows.from_jsonl(target)
+        failing_id = 2
+    original = target.read_bytes()
+    failure = RuntimeError("transform failed")
+
+    def keep(row):
+        if row["id"] == failing_id:
+            raise failure
+        return True
+
+    with pytest.raises(RuntimeError) as caught:
+        getattr(source.where(keep), sink)(target)
+
+    assert caught.value is failure
+    assert target.read_bytes() == original
+    assert list(tmp_path.iterdir()) == [target]
+
+
+def test_in_place_export_recognizes_join_inputs_and_missing_sources(tmp_path: Path) -> None:
+    target = tmp_path / "records.csv"
+    target.write_text("id\n1\n2\n", encoding="utf-8")
+
+    fpstreams.rows.from_csv(target).join([{"id": "1", "tag": "x"}], on="id").to_csv(target)
+
+    assert fpstreams.rows.from_csv(target).to_list() == [{"id": "1", "tag": "x"}]
+
+    missing = tmp_path / "missing.csv"
+    with pytest.raises(FileNotFoundError):
+        fpstreams.rows.from_csv(missing).to_csv(missing)
+    assert not missing.exists()
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["records.csv"]
+
+
+def test_in_place_export_rejects_symlink_destination_and_handles_hard_links(
+    tmp_path: Path,
+) -> None:
+    import os
+
+    target = tmp_path / "records.csv"
+    target.write_text("id\n1\n2\n", encoding="utf-8")
+    original = target.read_bytes()
+    link = tmp_path / "link.csv"
+    link.symlink_to(target)
+
+    with pytest.raises(ValueError, match="symlink"):
+        fpstreams.rows.from_csv(target).to_csv(link)
+    assert target.read_bytes() == original
+    assert link.is_symlink()
+
+    hard = tmp_path / "hard.csv"
+    os.link(target, hard)
+    fpstreams.rows.from_csv(target).where(lambda row: row["id"] == "1").to_csv(hard)
+    assert target.read_bytes() == original
+    assert fpstreams.rows.from_csv(hard).to_list() == [{"id": "1"}]

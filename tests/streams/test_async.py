@@ -3935,6 +3935,58 @@ async def test_switch_map_closes_superseded_inner_and_finishes_latest() -> None:
 
 
 @pytest.mark.asyncio
+async def test_switch_map_closes_cancelled_mapper_result_before_query_ends() -> None:
+    """A mapper suppressing cancellation has its returned inner closed at switch time."""
+    mapper_started = asyncio.Event()
+    release_source = asyncio.Event()
+
+    class SupersededInner:
+        def __init__(self) -> None:
+            self.close_calls = 0
+
+        def __aiter__(self) -> SupersededInner:
+            return self
+
+        async def __anext__(self) -> int:
+            raise StopAsyncIteration
+
+        async def aclose(self) -> None:
+            self.close_calls += 1
+
+    superseded = SupersededInner()
+
+    async def mapper(value: int):
+        if value == 1:
+            mapper_started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                return superseded
+        return [value * 10]
+
+    async def source():
+        yield 1
+        await mapper_started.wait()
+        yield 2
+        await release_source.wait()
+        yield 3
+
+    iterator = fpstreams.aflow(source()).switch_map(mapper).__aiter__()
+    try:
+        assert await anext(iterator) == 20
+        # The query is still open (the source is parked), yet the replaced
+        # inner must already be closed exactly once.
+        assert superseded.close_calls == 1
+        release_source.set()
+        assert await anext(iterator) == 30
+        assert superseded.close_calls == 1
+    finally:
+        release_source.set()
+        await iterator.aclose()
+    assert superseded.close_calls == 1
+
+
+@pytest.mark.asyncio
 async def test_switch_map_prefers_new_outer_value_and_accepts_awaitable_mapper() -> None:
     async def mapper(value: int):
         await asyncio.sleep(0)

@@ -9,7 +9,7 @@ import os
 from collections.abc import Callable, Iterator
 from typing import Any, BinaryIO, TextIO, TypeAlias, cast
 
-from fpstreams.core.streams.flow import Flow, flow
+from fpstreams.core.streams.flow import Flow
 from fpstreams.data.io_safety import validate_max_record_bytes
 from fpstreams.data.tabular.records import _require_unique_names
 from fpstreams.engine.planning.model.semantics import facts_from_capabilities
@@ -56,7 +56,7 @@ def _csv_reader(
 class CSVRowSource:
     """Retain one project-owned CSV adapter beside its canonical lazy opener."""
 
-    __slots__ = ("encoding", "format_parameters", "kind", "source")
+    __slots__ = ("_source_path", "encoding", "format_parameters", "kind", "source")
 
     def __init__(
         self,
@@ -75,6 +75,24 @@ class CSVRowSource:
             if callable(source)
             else "handle"
         )
+        if self.kind == "path":
+            self._source_path: str | os.PathLike[str] | None = cast(
+                "str | os.PathLike[str]", source
+            )
+        elif self.kind == "handle":
+            # Anchor a handle's name now: it was resolved against the working
+            # directory when the caller opened it, not at export time.
+            name = getattr(source, "name", None)
+            self._source_path = (
+                os.path.abspath(name) if isinstance(name, (str, os.PathLike)) else None
+            )
+        else:
+            self._source_path = None
+
+    @property
+    def source_path(self) -> str | os.PathLike[str] | None:
+        """Return the retained file path, or a handle's path name when it has one."""
+        return self._source_path
 
     def open_records(self) -> Iterator[dict[str, Any]]:
         """Open one lazy iterator with the adapter's established ownership rules."""
@@ -406,6 +424,89 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
         yield value
 
 
+class JSONLRowSource:
+    """Retain one project-owned JSON Lines adapter beside its canonical lazy opener."""
+
+    __slots__ = ("_source_path", "encoding", "kind", "record_limit", "source")
+
+    def __init__(
+        self,
+        source: JSONLInput,
+        *,
+        encoding: str,
+        record_limit: int | None,
+    ) -> None:
+        self.source = source
+        self.encoding = encoding
+        self.record_limit = record_limit
+        self.kind = (
+            "path"
+            if isinstance(source, (str, os.PathLike))
+            else "opener"
+            if callable(source)
+            else "handle"
+        )
+        if self.kind == "path":
+            self._source_path: str | os.PathLike[str] | None = cast(
+                "str | os.PathLike[str]", source
+            )
+        elif self.kind == "handle":
+            # Anchor a handle's name now: it was resolved against the working
+            # directory when the caller opened it, not at export time.
+            name = getattr(source, "name", None)
+            self._source_path = (
+                os.path.abspath(name) if isinstance(name, (str, os.PathLike)) else None
+            )
+        else:
+            self._source_path = None
+
+    @property
+    def source_path(self) -> str | os.PathLike[str] | None:
+        """Return the retained file path, or a handle's path name when it has one."""
+        return self._source_path
+
+    def open_records(self) -> Iterator[dict[str, Any]]:
+        """Open one lazy iterator with the adapter's established ownership rules."""
+        source = self.source
+        if self.kind == "path":
+            path = cast("str | os.PathLike[str]", source)
+            if self.record_limit is None:
+                text_handle = open(  # noqa: SIM115 - cleanup must preserve parser failures
+                    path, encoding=self.encoding, newline="\n"
+                )
+                with closing_iterators((text_handle,)):
+                    yield from _jsonl_records(
+                        text_handle,
+                        encoding=self.encoding,
+                        record_limit=self.record_limit,
+                    )
+                return
+            binary_handle = open(  # noqa: SIM115 - cleanup must preserve parser failures
+                path, "rb"
+            )
+            with closing_iterators((binary_handle,)):
+                yield from _jsonl_records(
+                    binary_handle,
+                    encoding=self.encoding,
+                    record_limit=self.record_limit,
+                )
+            return
+        if self.kind == "opener":
+            opened_handle = cast("JSONLOpener", source)()
+            with closing_iterators((opened_handle,)):
+                yield from _jsonl_records(
+                    opened_handle,
+                    encoding=self.encoding,
+                    record_limit=self.record_limit,
+                )
+            return
+        yield from _jsonl_records(
+            cast("JSONLHandle", source),
+            encoding=self.encoding,
+            record_limit=self.record_limit,
+        )
+
+
 def jsonl_flow(
     source: JSONLInput,
     *,
@@ -413,51 +514,22 @@ def jsonl_flow(
     max_record_bytes: int | None,
 ) -> Flow[dict[str, Any]]:
     """Build a path-, handle-, or opener-backed JSON Lines flow."""
-    record_limit = validate_max_record_bytes(max_record_bytes)
-    if isinstance(source, (str, os.PathLike)):
-
-        def path_records() -> Iterator[dict[str, Any]]:
-            if record_limit is None:
-                text_handle = open(  # noqa: SIM115 - cleanup must preserve parser failures
-                    source, encoding=encoding, newline="\n"
-                )
-                with closing_iterators((text_handle,)):
-                    yield from _jsonl_records(
-                        text_handle,
-                        encoding=encoding,
-                        record_limit=record_limit,
-                    )
-                return
-            binary_handle = open(  # noqa: SIM115 - cleanup must preserve parser failures
-                source, "rb"
-            )
-            with closing_iterators((binary_handle,)):
-                yield from _jsonl_records(
-                    binary_handle,
-                    encoding=encoding,
-                    record_limit=record_limit,
-                )
-
-        return flow.defer(path_records)
-
-    if callable(source):
-        opener = source
-
-        def reopened_records() -> Iterator[dict[str, Any]]:
-            handle = opener()
-            with closing_iterators((handle,)):
-                yield from _jsonl_records(
-                    handle,
-                    encoding=encoding,
-                    record_limit=record_limit,
-                )
-
-        return flow.defer(reopened_records)
-
-    return flow(
-        _jsonl_records(
-            source,
-            encoding=encoding,
-            record_limit=record_limit,
+    descriptor = JSONLRowSource(
+        source,
+        encoding=encoding,
+        record_limit=validate_max_record_bytes(max_record_bytes),
+    )
+    reiterable = descriptor.kind != "handle"
+    return Flow(
+        Source(
+            descriptor.open_records,
+            SourceCapabilities(reiterable=reiterable, exact_size=None, ordered=True),
+            native_data=descriptor,
+            facts=facts_from_capabilities(
+                reiterable=reiterable,
+                exact_size=None,
+                ordered=True,
+                reopenable=reiterable,
+            ),
         )
     )

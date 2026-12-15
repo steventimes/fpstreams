@@ -315,8 +315,11 @@ extra-field policies; `Flow.to_csv(...)` accepts arbitrary value shapes.
 Record conversion failures propagate, including `StopIteration` from a record’s
 `_asdict()` method. They do not mean that the source is empty. SQLite validates
 the first record before replacing an existing table, so a conversion failure
-leaves that table intact. CSV and JSONL write directly by default; use the
-`atomic=True` option below when a failed export must preserve the old file.
+leaves that table intact. CSV and JSONL write directly by default, except
+that an export onto an identifiable source file publishes atomically as
+described below; use the
+`atomic=True` option when a failed export must preserve the old file in
+other cases.
 
 ## Spreadsheet safety
 
@@ -387,6 +390,17 @@ close successfully. A serialization or cleanup error preserves the old target.
 Relative destinations are anchored to the working directory before the source
 opens, so a callback changing directories cannot redirect publication.
 Their default remains `atomic=False`, with the existing direct-write behavior.
+One exception protects in-place conversion: when the destination is the same
+file as an identifiable pipeline source -- for example
+`rows.from_csv(path).to_csv(path)` or `rows.from_jsonl(path).to_jsonl(path)`,
+including through transforms, joins, grouping, path aliases, and hard links --
+the export publishes atomically even with `atomic=False`. The source is read
+in full before replacement, so success keeps every result row and failure
+preserves the original file. Sources retained only as handles without a path
+name, opener callbacks, custom iterables, or sources nested inside user
+callbacks cannot be recognized this way; pass `atomic=True` explicitly for
+in-place use with those. Atomic publication still rejects a destination
+symlink and does not preserve the old file's mode or ownership.
 
 For example, export a report without replacing the last successful result if
 conversion fails halfway through:

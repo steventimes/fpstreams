@@ -32,7 +32,16 @@ def _nonnegative_integer(name: str, value: int) -> int:
 
 @dataclass(frozen=True, slots=True)
 class SpillLimits:
-    """Bound partition rows and bytes, join fan-out, output rows, and repartition depth."""
+    """Bound partition rows and bytes, join fan-out, output rows, and repartition depth.
+
+    ``max_matches_per_key`` bounds the total matched output rows produced
+    for one join key across all left rows sharing that key (for example, two
+    left rows matching two right rows under one key produce four matches).
+    It does not bound a single left row's fan-out, and semi/anti joins --
+    which emit at most one row per left row -- are governed by
+    ``max_output_rows`` instead. Unmatched rows emitted by left/right/full
+    joins count toward ``max_output_rows`` only.
+    """
 
     max_partition_rows: int = 100_000
     max_partition_bytes: int = 64 * 1024 * 1024
@@ -97,7 +106,7 @@ class SpillBudget:
         self.outputs = 0
 
     def check_matches(self, count: int) -> None:
-        """Reject a join key whose match fan-out exceeds the configured maximum."""
+        """Reject a key whose total matched output rows exceed the configured maximum."""
         if count > self._limits.max_matches_per_key:
             raise_spill_limit(
                 self._operation,

@@ -48,12 +48,18 @@ partition size, matches per key, output rows, and repartition depth.
 | --- | ---: | --- |
 | `max_partition_rows` | 100,000 | Maximum rows retained in one partition |
 | `max_partition_bytes` | 64 MiB | Maximum estimated bytes in one partition |
-| `max_matches_per_key` | 100,000 | Maximum join fan-out for one key |
+| `max_matches_per_key` | 100,000 | Maximum total matched output rows for one join key, across all left rows sharing it |
 | `max_output_rows` | 1,000,000 | Maximum total records emitted by the bounded operation |
 | `max_repartition_depth` | 3 | Maximum recursive repartition attempts |
 
 Limits must be positive integers except repartition depth, which may be zero.
 Exceeding a limit raises `BufferLimitError` and triggers query cleanup.
+`max_matches_per_key` counts every matched output row for a key: two left
+rows matching two right rows under one key produce four matches, so a limit
+of 2 rejects that join even though each left row matches only twice. It is
+not a per-left-row limit. Semi and anti joins emit at most one row per left
+row and are bounded by `max_output_rows` instead, as are unmatched rows from
+left, right, and full joins.
 
 ## Shared executor budget (2.4.0) {#shared-executor-budget-unreleased}
 

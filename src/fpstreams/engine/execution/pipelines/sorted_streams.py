@@ -242,8 +242,18 @@ def merge_sorted_values(
             del value
 
 
-def _read_right_group(cursor: _SortedCursor, *, unique: bool, limit: int) -> tuple[Any, list[Any]]:
-    """Read one adjacent right group, including its boundary lookahead."""
+def _read_right_group(
+    cursor: _SortedCursor, *, unique: bool, limit: int, retain: bool = True
+) -> tuple[Any, list[Any]]:
+    """Read one adjacent right group, including its boundary lookahead.
+
+    With ``retain=False`` only the group's key and row count are kept: each
+    row is still snapshotted and checked by the cursor (ordering, key shape,
+    record validity) and counted against the uniqueness and group-size
+    limits, but no record is retained, so a large semi/anti or already
+    passed group never resides in memory as a whole. The returned list is
+    empty in that case; callers use the key alone as match state.
+    """
     head = cursor.peek()
     assert not isinstance(head, _End)
     key = head[0]
@@ -251,16 +261,19 @@ def _read_right_group(cursor: _SortedCursor, *, unique: bool, limit: int) -> tup
     from fpstreams.errors import BufferLimitError
 
     records: list[Any] = []
+    count = 0
     while True:
         head = cursor.peek()
         if isinstance(head, _End) or head[0] != key:
             break
-        if unique and records:
+        if unique and count:
             raise ValueError("sorted join requires unique right keys")
-        if len(records) >= limit:
+        if count >= limit:
             raise BufferLimitError("sorted join right group exceeds max_right_group_rows")
         cursor.pop()
-        records.append(head[1])
+        count += 1
+        if retain:
+            records.append(head[1])
         del head
     return key, records
 
@@ -332,15 +345,25 @@ def join_sorted_rows(
                 group_key = _UNSET
             right_head = right_cursor.peek()
             while not isinstance(right_head, _End) and right_head[0] < key:
-                _discarded_key, discarded = _read_right_group(
-                    right_cursor, unique=validate in {"m:1", "1:1"}, limit=max_right_group_rows
+                # Already passed keys can never match a later left row, so
+                # count and validate their groups without retaining them.
+                _read_right_group(
+                    right_cursor,
+                    unique=validate in {"m:1", "1:1"},
+                    limit=max_right_group_rows,
+                    retain=False,
                 )
-                discarded.clear()
-                del discarded, _discarded_key, right_head
+                del right_head
                 right_head = right_cursor.peek()
             if group_key is _UNSET and not isinstance(right_head, _End) and right_head[0] == key:
+                # Semi/anti output needs only whether this key matched, which
+                # ``group_key`` records; inner/left reuse the retained group
+                # for every left row sharing the key.
                 group_key, right_group = _read_right_group(
-                    right_cursor, unique=validate in {"m:1", "1:1"}, limit=max_right_group_rows
+                    right_cursor,
+                    unique=validate in {"m:1", "1:1"},
+                    limit=max_right_group_rows,
+                    retain=how in {"inner", "left"},
                 )
             del right_head
             matched = group_key is not _UNSET and group_key == key

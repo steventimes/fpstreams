@@ -189,7 +189,13 @@ def arrow_batch_factory(
         current_schema = schema
         iterator = iter(source)
         with _closing(iterator):
-            while records := [as_record(row) for row in islice(iterator, size)]:
+            # Snapshot each record as it enters the batch: an upstream that
+            # reuses and mutates one mapping would otherwise make every
+            # retained row in the batch read as its final value.
+            while records := cast(
+                "list[Mapping[str, Any]]",
+                [dict(as_record(row)) for row in islice(iterator, size)],
+            ):
                 batch = _batch_from_records(pa, records, current_schema)
                 if current_schema is None:
                     current_schema = batch.schema
@@ -482,6 +488,7 @@ def csv_source(
             and convert_options is None
             and memory_pool is None
         ),
+        source_path=path,
     )
     return _deferred_arrow_source(records, descriptor)
 
@@ -996,6 +1003,9 @@ def parquet_source(
         request_opener=requested_batches,
         count_opener=count_rows,
         projection_safe=_guarded_local_parquet_metadata_count(source, filesystem, partitioning),
+        source_path=(
+            source if isinstance(source, (str, os.PathLike)) and filesystem is None else None
+        ),
     )
     return _deferred_arrow_source(records, descriptor)
 

@@ -3,6 +3,26 @@
 This file records user-visible and compatibility-relevant changes in fpstreams,
 including changed defaults.
 
+## Unreleased
+
+- Exporting CSV/JSON/JSONL onto an identifiable pipeline source file (for
+  example `rows.from_csv(path).to_csv(path)`) now publishes atomically even
+  with `atomic=False`, so in-place conversion reads the full source and a
+  failure preserves it. Unidentifiable sources still need explicit
+  `atomic=True` for in-place use.
+- Arrow/Parquet batches and DB-API parameter batches snapshot each mutable
+  row as it enters the batch, so an upstream reusing one mapping or list no
+  longer writes its final value for every row.
+- `SpillLimits.max_matches_per_key` now bounds the total matched output rows
+  for one join key across all left rows sharing it, matching its name and
+  documentation; previously each left row was checked separately. This can
+  reject partitioned joins that previously passed.
+- `switch_map` closes an inner returned by a mapper that suppresses
+  cancellation immediately at switch time instead of at query end.
+- Sorted semi/anti joins and already-passed right groups retain only match
+  state and counts, not the whole right group; ordering, uniqueness, and
+  group-size checks are unchanged.
+
 ## 2.6.0
 
 - Collect supported transformed Arrow pipelines into column lists without boxing

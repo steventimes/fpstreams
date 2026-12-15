@@ -160,6 +160,22 @@ def sqlite_row_factory(
     return db_row_factory(connect, query, parameters, batch_size=batch_size)
 
 
+def _snapshot_parameters(parameters: Any) -> Any:
+    """Copy a mutable parameter container so later mutation cannot rewrite its row.
+
+    Named-parameter mappings and positional lists are the mutable containers
+    DB-API drivers accept; tuples and scalar bindings are already immutable
+    at this level and pass through unchanged.
+    """
+    if isinstance(parameters, Mapping):
+        return dict(parameters)
+    if isinstance(parameters, list):
+        return list(parameters)
+    if isinstance(parameters, bytearray):
+        return bytearray(parameters)
+    return parameters
+
+
 def write_db_rows(
     source: Iterable[Any],
     connect: ConnectionFactory,
@@ -202,7 +218,7 @@ def write_db_rows(
         batch: list[Any] = []
         count = 0
         for row in iterator:
-            batch.append(select(row))
+            batch.append(_snapshot_parameters(select(row)))
             count += 1
             if len(batch) == size:
                 cursor.executemany(statement, batch)

@@ -11,7 +11,12 @@ from typing import Any, Generic, Literal, TypeAlias, TypeVar, cast
 from fpstreams.core.collecting.collector import _collect_columns
 from fpstreams.core.expressions.selectors import Selector, compile_selector
 from fpstreams.core.streams.flow import Flow, flow
-from fpstreams.data.io_safety import _closing_output_writer, output_path, spreadsheet_safe_cell
+from fpstreams.data.io_safety import (
+    _closing_output_writer,
+    _resolve_output_atomic,
+    output_path,
+    spreadsheet_safe_cell,
+)
 from fpstreams.data.tabular._sizes import positive_size
 from fpstreams.data.tabular.adapters.arrow import (
     _arrow_modules,
@@ -575,6 +580,12 @@ class RowsIOMixin(Generic[T]):
                 record field lookup.
             atomic: Publish after the writer and source close successfully.
                 Writing or source-cleanup failures preserve the old target.
+                Exporting onto an identifiable source file (for example
+                ``from_csv(path).to_csv(path)``) always publishes atomically,
+                even with ``atomic=False``, so the source is read in full
+                before replacement; sources retained only as handles without
+                a path name, opener callbacks, or custom iterables cannot be
+                recognized and need explicit ``atomic=True`` for in-place use.
             if_exists: With atomic=True, replace the target or fail if it already exists.
         """
         if extrasaction not in {"raise", "ignore"}:
@@ -585,6 +596,12 @@ class RowsIOMixin(Generic[T]):
         if names is not None:
             _require_unique_names(names, operation="to_csv")
 
+        atomic = _resolve_output_atomic(
+            path,
+            atomic=atomic,
+            if_exists=if_exists,
+            logical_root=getattr(self._flow, "_logical_plan", None),
+        )
         with output_path(path, atomic=atomic, if_exists=if_exists) as destination:
             iterator = iter(self)
             with (
@@ -654,8 +671,20 @@ class RowsIOMixin(Generic[T]):
             default: Optional serializer called for objects the JSON encoder cannot handle.
             atomic: Publish after the writer and source close successfully.
                 Writing or source-cleanup failures preserve the old target.
+                Exporting onto an identifiable source file (for example
+                ``from_csv(path).to_csv(path)``) always publishes atomically,
+                even with ``atomic=False``, so the source is read in full
+                before replacement; sources retained only as handles without
+                a path name, opener callbacks, or custom iterables cannot be
+                recognized and need explicit ``atomic=True`` for in-place use.
             if_exists: With atomic=True, replace the target or fail if it already exists.
         """
+        atomic = _resolve_output_atomic(
+            path,
+            atomic=atomic,
+            if_exists=if_exists,
+            logical_root=getattr(self._flow, "_logical_plan", None),
+        )
         with output_path(path, atomic=atomic, if_exists=if_exists) as destination:
             iterator = iter(self)
             with (

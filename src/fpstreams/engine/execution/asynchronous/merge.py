@@ -294,9 +294,23 @@ async def execute_merge_map(
 async def _discard_mapping(
     scope: TaskScope, task: asyncio.Task[AsyncIterator[Any]]
 ) -> AsyncIterator[Any] | None:
-    """Cancel or drain a superseded mapper and recover a successfully opened inner."""
+    """Cancel or drain a superseded mapper and recover a successfully opened inner.
+
+    A mapper may catch the cancellation and still return an iterator. That
+    inner is already registered with the query runtime, so recover it here
+    for immediate release instead of stranding it until the whole query
+    ends. A mapper that ends cancelled or failed opened nothing to release;
+    its failure is superseded and intentionally not re-raised.
+    """
     if not task.done():
         await scope.cancel(task)
+        if not task.done() or task.cancelled():
+            return None
+        failure = task.exception()
+        if failure is None:
+            return task.result()
+        if not isinstance(failure, Exception):
+            raise failure
         return None
     try:
         return await scope.take_result(task)

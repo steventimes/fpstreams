@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias, cast
@@ -37,6 +38,9 @@ class ArrowBatchSource:
     byte_size_opener: Callable[[], int | None] | None = None
     # Set only when opening batches cannot invoke caller-defined Python callbacks.
     projection_safe: bool = False
+    # Local file retained by path-backed scans, so a text export onto the
+    # same file can publish atomically instead of truncating its source.
+    source_path: str | os.PathLike[str] | None = None
 
     def open_batches(
         self,

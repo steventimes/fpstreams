@@ -813,18 +813,29 @@ def _left_targets(config: _JoinLeafConfig, left: dict[str, Any]) -> JoinTargets:
 def _write_left_matches(
     left_position: int,
     left: dict[str, Any],
+    key: Any,
     matches: list[int] | tuple[()],
     right_rows: list[JoinRow],
     matched_right: bytearray,
+    matched_counts: dict[Any, int],
     *,
     config: _JoinLeafConfig,
     output: _SpillLazyWriter,
     budget: SpillBudget,
 ) -> bool:
-    """Emit every right match for one left row and mark matched right positions."""
+    """Emit every right match for one left row and mark matched right positions.
+
+    ``max_matches_per_key`` bounds the total matched output rows for the
+    whole key, accumulated across every left row sharing it, not the fan-out
+    of a single left row. Hash partitioning (including repartitioning) keeps
+    one key in one leaf, and ``matched_counts`` only holds keys present in
+    this leaf's right index, so the accounting stays partition-bounded.
+    """
     if not matches:
         return False
-    budget.check_matches(len(matches))
+    total = matched_counts.get(key, 0) + len(matches)
+    budget.check_matches(total)
+    matched_counts[key] = total
     targets = _left_targets(config, left)
     for ordinal, local_position in enumerate(matches):
         budget.add_output()
@@ -873,14 +884,17 @@ def _write_regular_left_rows(
     """Drive a regular join from left rows and return flags for matched right rows."""
     index = _index_right_rows(right_rows)
     matched_right = bytearray(len(right_rows))
+    matched_counts: dict[Any, int] = {}
     for left_position, key, left_record in left_rows:
         left = _require_join_record(left_record)
         matched = _write_left_matches(
             left_position,
             left,
+            key,
             index.get(key, ()),
             right_rows,
             matched_right,
+            matched_counts,
             config=config,
             output=output,
             budget=budget,

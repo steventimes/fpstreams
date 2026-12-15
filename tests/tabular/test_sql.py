@@ -397,3 +397,60 @@ def test_feedback_sqlite_filtering_and_single_transaction_batches(tmp_path):
         )
     with closing(sqlite3.connect(database)) as connection, connection:
         assert connection.execute("SELECT * FROM results").fetchall() == [(0, 10)]
+
+
+@pytest.mark.parametrize("batch_size", [1, 3])
+def test_database_batches_snapshot_reused_rows_and_parameters(
+    tmp_path: Path, batch_size: int
+) -> None:
+    def reused_rows() -> Iterator[dict[str, int]]:
+        row = {"id": 0}
+        for value in range(3):
+            row["id"] = value
+            yield row
+
+    def create_table(database: Path) -> None:
+        with closing(sqlite3.connect(database)) as connection, connection:
+            connection.execute("CREATE TABLE records (id INTEGER)")
+
+    def read_ids(database: Path) -> list[int]:
+        with closing(sqlite3.connect(database)) as connection:
+            return [row[0] for row in connection.execute("SELECT id FROM records")]
+
+    named = tmp_path / "named.db"
+    create_table(named)
+    assert (
+        fpstreams.rows(reused_rows()).to_db(
+            lambda: sqlite3.connect(named),
+            "INSERT INTO records VALUES (:id)",
+            batch_size=batch_size,
+        )
+        == 3
+    )
+    assert read_ids(named) == [0, 1, 2]
+
+    positional = tmp_path / "positional.db"
+    create_table(positional)
+    buffer = [0]
+
+    def parameters(row: dict[str, int]) -> list[int]:
+        buffer[0] = row["id"]
+        return buffer
+
+    assert (
+        fpstreams.rows([{"id": value} for value in range(3)]).to_db(
+            lambda: sqlite3.connect(positional),
+            "INSERT INTO records VALUES (?)",
+            parameters=parameters,
+            batch_size=batch_size,
+        )
+        == 3
+    )
+    assert read_ids(positional) == [0, 1, 2]
+
+    sqlite_sink = tmp_path / "sqlite.db"
+    assert (
+        fpstreams.rows(reused_rows()).to_sqlite(sqlite_sink, "records", batch_size=batch_size)
+        == 3
+    )
+    assert read_ids(sqlite_sink) == [0, 1, 2]

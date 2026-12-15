@@ -92,6 +92,76 @@ def atomic_output_path(
             _add_cleanup_failure(active_error, [error])
 
 
+def _paths_refer_to_same_file(
+    left: str | os.PathLike[str], right: str | os.PathLike[str]
+) -> bool:
+    """Return whether two paths name one file, through aliases or hard links.
+
+    Equal canonical paths match even before either file exists, so a missing
+    source is reported instead of being created empty by a direct writer.
+    ``samefile`` additionally catches hard links and case-insensitive aliases
+    whose canonical spellings differ.
+    """
+    if os.path.realpath(left) == os.path.realpath(right):
+        return True
+    try:
+        return os.path.samefile(left, right)
+    except OSError:
+        return False
+
+
+def _identifiable_source_paths(logical_root: Any) -> Iterator[str | os.PathLike[str]]:
+    """Yield file paths retained by direct sources in one logical pipeline tree.
+
+    Only sources the pipeline itself retains are identifiable: path-backed
+    CSV/JSONL/Arrow descriptors reached through unary, join, grouping, and
+    merge nodes. Handles without a path name, opener callbacks, custom
+    iterables, and sources nested inside user callbacks retain no path and
+    yield nothing; callers must use ``atomic=True`` for those.
+    """
+    stack = [getattr(logical_root, "root", logical_root)]
+    seen: set[int] = set()
+    while stack:
+        node = stack.pop()
+        if node is None or id(node) in seen:
+            continue
+        seen.add(id(node))
+        source = getattr(node, "source", None)
+        descriptor = getattr(source, "native_data", None)
+        source_path = getattr(descriptor, "source_path", None)
+        if isinstance(source_path, (str, os.PathLike)):
+            yield source_path
+        for attribute in ("input", "left", "right"):
+            child = getattr(node, attribute, None)
+            if child is not None:
+                stack.append(child)
+
+
+def _resolve_output_atomic(
+    target: str | os.PathLike[str],
+    *,
+    atomic: bool,
+    if_exists: Literal["replace", "error"],
+    logical_root: Any,
+) -> bool:
+    """Force atomic publication when the destination is an identifiable source file.
+
+    A direct writer truncates its destination before reading the first row,
+    so exporting a pipeline back onto its own source file would empty the
+    input. Publishing through a same-directory temporary file instead reads
+    the original to completion: success replaces it with the full result and
+    failure preserves it. Unidentifiable sources keep the caller's choice.
+    """
+    if not atomic and if_exists != "replace":
+        raise ValueError("if_exists requires atomic=True unless set to replace")
+    if atomic:
+        return True
+    return any(
+        _paths_refer_to_same_file(source_path, target)
+        for source_path in _identifiable_source_paths(logical_root)
+    )
+
+
 @contextmanager
 def output_path(
     target: str | os.PathLike[str], *, atomic: bool, if_exists: Literal["replace", "error"]

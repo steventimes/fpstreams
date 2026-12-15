@@ -1507,3 +1507,112 @@ def test_join_preserves_hash_failure_at_build_and_probe(how: str, validate: str)
         assert "right" in closed
         if phase == "probe":
             assert "left" in closed
+
+
+@pytest.mark.parametrize("how", ["semi", "anti", "inner"])
+def test_sorted_join_does_not_retain_unneeded_right_groups(how: str) -> None:
+    """Semi/anti matches and passed keys keep only match state, not the group rows."""
+
+    class Payload:
+        pass
+
+    references: list[weakref.ReferenceType[Payload]] = []
+
+    def right_rows() -> Iterator[dict[str, Any]]:
+        for _ in range(50):
+            payload = Payload()
+            references.append(weakref.ref(payload))
+            yield {"id": 1, "payload": payload}
+            del payload
+        yield {"id": 3 if how == "anti" else 2, "payload": None}
+
+    if how == "semi":
+        left = [{"id": 1, "left": "a"}, {"id": 1, "left": "b"}]
+    elif how == "anti":
+        left = [{"id": 1, "left": "a"}, {"id": 2, "left": "b"}]
+    else:  # inner: the id=1 group is already passed when the left row arrives
+        left = [{"id": 2, "left": "b"}]
+    iterator = iter(
+        flow(left).rows().join_sorted(right_rows(), on="id", how=how, validate="m:m")
+    )
+    try:
+        first = next(iterator)
+        assert first["left"] == ("a" if how == "semi" else "b")
+        gc.collect()
+        # At most the boundary lookahead row (and the generator's own last
+        # local) may still reference a payload; the 50-row group must not.
+        alive = sum(reference() is not None for reference in references)
+        assert alive <= 2
+        rest = list(iterator)
+        if how == "semi":
+            assert [row["left"] for row in rest] == ["b"]
+        else:
+            assert rest == []
+    finally:
+        iterator.close()  # type: ignore[attr-defined]
+
+
+def test_sorted_join_discarded_groups_still_enforce_limits_and_order() -> None:
+    from fpstreams import BufferLimitError
+
+    left = [{"id": 10}]
+    oversized = [{"id": 1, "r": value} for value in range(3)] + [{"id": 10, "r": 9}]
+    with pytest.raises(BufferLimitError, match="right"):
+        flow(left).rows().join_sorted(
+            oversized, on="id", how="inner", validate="m:m", max_right_group_rows=2
+        ).to_list()
+    with pytest.raises(BufferLimitError, match="right"):
+        flow([{"id": 1}]).rows().join_sorted(
+            oversized, on="id", how="semi", validate="m:m", max_right_group_rows=2
+        ).to_list()
+    with pytest.raises(ValueError, match="unique right"):
+        flow(left).rows().join_sorted(
+            [{"id": 1}, {"id": 1}, {"id": 10}], on="id", how="anti", validate="m:1"
+        ).to_list()
+    with pytest.raises(ValueError, match="not sorted"):
+        flow(left).rows().join_sorted(
+            [{"id": 1}, {"id": 1}, {"id": 0}, {"id": 10}],
+            on="id",
+            how="inner",
+            validate="m:m",
+        ).to_list()
+
+
+@pytest.mark.parametrize("retain", [False, True])
+def test_sorted_join_group_reader_retention_is_explicit(retain: bool) -> None:
+    """The group reader used for semi/anti/passed keys can count without retaining."""
+    from fpstreams.data.tabular.records import _as_record
+    from fpstreams.engine.execution.pipelines.sorted_streams import (
+        _read_right_group,
+        _SortedCursor,
+    )
+    from fpstreams.engine.planning.model.source import Source
+
+    class Payload:
+        pass
+
+    references: list[weakref.ReferenceType[Payload]] = []
+
+    def right_rows() -> Iterator[dict[str, Any]]:
+        for _ in range(50):
+            payload = Payload()
+            references.append(weakref.ref(payload))
+            yield {"id": 1, "payload": payload}
+            del payload
+        yield {"id": 2, "payload": None}
+
+    cursor = _SortedCursor(
+        Source.from_iterable(right_rows()),
+        lambda row: row["id"],
+        side="right",
+        snapshot=_as_record,
+    )
+    try:
+        key, records = _read_right_group(cursor, unique=False, limit=100, retain=retain)
+        assert key == 1
+        assert len(records) == (50 if retain else 0)
+        gc.collect()
+        alive = sum(reference() is not None for reference in references)
+        assert alive == 50 if retain else alive <= 2
+    finally:
+        cursor.close()

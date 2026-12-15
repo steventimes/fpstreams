@@ -78,7 +78,12 @@ from fpstreams.core.streams._terminals.reductions import (
 from fpstreams.core.streams._terminals.reductions import (
     _update_identity_frequency_counts as _update_identity_frequency_counts,
 )
-from fpstreams.data.io_safety import _closing_output_writer, output_path, spreadsheet_safe_cell
+from fpstreams.data.io_safety import (
+    _closing_output_writer,
+    _resolve_output_atomic,
+    output_path,
+    spreadsheet_safe_cell,
+)
 from fpstreams.engine.execution import (
     exact_count,
     execute,
@@ -1110,9 +1115,19 @@ class FlowTerminalsMixin(Generic[T]):
                 software treats them as text. Mapping keys used for lookup remain unchanged.
             atomic: Publish after the writer and source close successfully.
                 Writing or source-cleanup failures preserve the old target.
+                Exporting onto an identifiable source file always publishes
+                atomically, even with ``atomic=False``; unidentifiable sources
+                (opener callbacks, custom iterables) need explicit
+                ``atomic=True`` for in-place use.
             if_exists: With atomic=True, replace the target or fail if it already exists.
         """
         columns = tuple(header) if header is not None else None
+        atomic = _resolve_output_atomic(
+            path,
+            atomic=atomic,
+            if_exists=if_exists,
+            logical_root=getattr(self, "_logical_plan", None),
+        )
         with (
             output_path(path, atomic=atomic, if_exists=if_exists) as destination,
             self._open() as iterator,
@@ -1162,12 +1177,22 @@ class FlowTerminalsMixin(Generic[T]):
             default: Optional serializer called for objects the JSON encoder cannot handle.
             atomic: Publish after the writer and source close successfully.
                 Writing or source-cleanup failures preserve the old target.
+                Exporting onto an identifiable source file always publishes
+                atomically, even with ``atomic=False``; unidentifiable sources
+                (opener callbacks, custom iterables) need explicit
+                ``atomic=True`` for in-place use.
             if_exists: With atomic=True, replace the target or fail if it already exists.
         """
         encoder = (
             json.JSONEncoder(ensure_ascii=ensure_ascii)
             if default is None
             else json.JSONEncoder(ensure_ascii=ensure_ascii, default=default)
+        )
+        atomic = _resolve_output_atomic(
+            path,
+            atomic=atomic,
+            if_exists=if_exists,
+            logical_root=getattr(self, "_logical_plan", None),
         )
         with (
             output_path(path, atomic=atomic, if_exists=if_exists) as destination,
@@ -1206,9 +1231,19 @@ class FlowTerminalsMixin(Generic[T]):
             default: Optional serializer called for objects the JSON encoder cannot handle.
             atomic: Publish after the writer and source close successfully.
                 Writing or source-cleanup failures preserve the old target.
+                Exporting onto an identifiable source file always publishes
+                atomically, even with ``atomic=False``; unidentifiable sources
+                (opener callbacks, custom iterables) need explicit
+                ``atomic=True`` for in-place use.
             if_exists: With atomic=True, replace the target or fail if it already exists.
         """
         encoder = json.JSONEncoder(ensure_ascii=ensure_ascii, default=default)
+        atomic = _resolve_output_atomic(
+            path,
+            atomic=atomic,
+            if_exists=if_exists,
+            logical_root=getattr(self, "_logical_plan", None),
+        )
         with (
             output_path(path, atomic=atomic, if_exists=if_exists) as destination,
             self._open() as iterator,

@@ -433,3 +433,72 @@ def test_spilled_group_lookup_propagates_restored_key_error(tmp_path):
             .to_list()
         )
     assert list(tmp_path.iterdir()) == []
+
+
+def test_spilled_join_max_matches_per_key_counts_the_whole_key(tmp_path) -> None:
+    left = [{"id": 1, "left": value} for value in range(2)]
+    right = [{"id": 1, "right": value} for value in range(2)]
+
+    def limits(max_matches: int, max_output: int) -> fpstreams.SpillLimits:
+        return fpstreams.SpillLimits(
+            max_partition_rows=10,
+            max_partition_bytes=64 * 1024,
+            max_matches_per_key=max_matches,
+            max_output_rows=max_output,
+            max_repartition_depth=0,
+        )
+
+    # Two left rows each matching twice produce four matches for the key,
+    # so a per-key limit of 2 (or 3) rejects the join.
+    for max_matches in (2, 3):
+        with pytest.raises(fpstreams.BufferLimitError, match="max_matches_per_key"):
+            fpstreams.rows(left).join(
+                right,
+                on="id",
+                partitions=2,
+                tempdir=tmp_path,
+                limits=limits(max_matches, 10),
+            ).to_list()
+        assert list(tmp_path.iterdir()) == []
+
+    # The exact total is allowed, and the global output limit still applies
+    # independently of the per-key limit.
+    assert (
+        len(
+            fpstreams.rows(left)
+            .join(
+                right,
+                on="id",
+                partitions=2,
+                tempdir=tmp_path,
+                limits=limits(4, 4),
+            )
+            .to_list()
+        )
+        == 4
+    )
+    with pytest.raises(fpstreams.BufferLimitError, match="max_output_rows"):
+        fpstreams.rows(left).join(
+            right,
+            on="id",
+            partitions=2,
+            tempdir=tmp_path,
+            limits=limits(4, 3),
+        ).to_list()
+    assert list(tmp_path.iterdir()) == []
+
+    # Semi joins emit at most one row per left row, so only the global
+    # output limit bounds them.
+    assert (
+        fpstreams.rows(left)
+        .join(
+            right,
+            on="id",
+            how="semi",
+            partitions=2,
+            tempdir=tmp_path,
+            limits=limits(1, 2),
+        )
+        .to_list()
+        == left
+    )
