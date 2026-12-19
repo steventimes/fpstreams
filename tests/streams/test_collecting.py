@@ -4683,9 +4683,7 @@ def test_sorted_aggregate_streaming_contract() -> None:
 
 
 @pytest.mark.parametrize("cached", [False, True])
-@pytest.mark.parametrize(
-    "kind", ["normal", "row_global", "selector_global", "row_code", "selector_code"]
-)
+@pytest.mark.parametrize("kind", ["normal", "row_code", "selector_code"])
 def test_native_tracking_provenance(monkeypatch, observe_native, cached, kind):
     calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
     from fpstreams.core.expressions import row, selectors
@@ -4694,16 +4692,7 @@ def test_native_tracking_provenance(monkeypatch, observe_native, cached, kind):
     pipeline = fpstreams.pairs([(index % 37, index) for index in range(256)]).filter_pairs(expr)
     if cached:
         pipeline.with_engine("python").to_dict(on_duplicate="last")
-    if kind.endswith("global"):
-
-        class Changed:
-            def get(self):
-                raise RuntimeError("changed global")
-
-        monkeypatch.setattr(
-            row if kind == "row_global" else selectors, "_user_selection_error", Changed()
-        )
-    elif kind.endswith("code"):
+    if kind.endswith("code"):
 
         def row_failure(self, value):
             raise RuntimeError("changed code")

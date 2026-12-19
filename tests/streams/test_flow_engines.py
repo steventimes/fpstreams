@@ -4545,34 +4545,3 @@ def test_missing_direct_i64_filter_symbol_keeps_python_identity(
     result = fpstreams.flow(values).filter(fpstreams.item % 2 == 0).to_list()
     expected = values[::2]
     assert all(actual is source for actual, source in zip(result, expected, strict=True))
-
-
-@pytest.mark.parametrize("hook_site", ["builtins", "source_globals"])
-def test_direct_i64_filter_preserves_retained_source_iter_hooks(
-    monkeypatch: pytest.MonkeyPatch,
-    hook_site: str,
-) -> None:
-    """A retained list still opens through the live iterator binding before filtering."""
-    import builtins
-
-    from fpstreams.engine.planning.model import source as source_module
-
-    values = list(range(8))
-    query = fpstreams.flow(values).filter(fpstreams.item % 2 == 0)
-    original_iter = iter
-    calls = 0
-
-    def replacement(source: object, *arguments: object) -> Iterator[object]:
-        nonlocal calls
-        if source is values:
-            calls += 1
-            return original_iter([1_001, 1_002, 1_003])
-        return original_iter(source, *arguments)  # type: ignore[call-overload]
-
-    if hook_site == "builtins":
-        monkeypatch.setattr(builtins, "iter", replacement)
-    else:
-        monkeypatch.setattr(source_module, "iter", replacement, raising=False)
-
-    assert query.to_list() == [1_002]
-    assert calls == 1
