@@ -3009,26 +3009,12 @@ unbounded bucket. Temporary files are removed. Pass a custom <code>SpillLimits</
 <p>Highly skewed or many-to-many input may exceed these limits even with spill
 enabled.</p>
 <h2 id="null-filtering-and-lookup-failures-250">Null filtering and lookup failures (2.5.0)</h2>
-<p>The <code>missing</code> argument is a source-candidate addition and is not in 2.4.1.
-For <code>drop_nulls()</code>, the default <code>missing="legacy"</code> treats missing selected fields
-as <code>None</code>. A custom callable selector's <code>SelectionError</code> propagates unchanged. For a <code>RowExpr</code>,
-errors raised by <code>map()</code> callbacks and directly supplied evaluators also
-propagate, while missing generated fields are treated as <code>None</code>. Attribute
-lookup <code>TypeError</code> is preserved as a <code>SelectionError</code> with its original cause;
-an attribute getter's own <code>SelectionError</code> propagates unchanged. This applies
-to string field and path lookups as well. A <code>RowExpr</code> subclass that overrides
-<code>__call__</code> is treated as a user callback. Errors from overloaded operators
-propagate, including nested expression failures. Attribute <code>AttributeError</code> and
-<code>KeyError</code> raised inside a mapping lookup may remain indistinguishable from a
-missing field. This compatibility policy cannot validate arbitrary row protocols.</p>
-<p>Use <code>missing="raise"</code> to propagate every selected lookup failure. <code>None</code> remains
-null and <code>how="any"</code> / <code>how="all"</code> retain their left-to-right short circuiting,
-so a later selector may never run. String and generated <code>RowExpr</code> lookups keep
-their usual <code>SelectionError</code> and original exception in <code>__cause__</code>; explicit
-callables propagate the exception object they raise. This policy disables the
-direct-field optimization that treats missing keys as null. With no selectors,
-both policies inspect the record's values as before.</p>
-<p>To migrate a custom protocol, supply a callable that returns <code>None</code> for its
+<p><code>drop_nulls()</code> propagates selected lookup failures. <code>None</code> remains null.
+The <code>how="any"</code> and <code>how="all"</code> policies inspect fields from left to right and
+may stop before a later selector runs. Generated lookups chain the original
+exception into <code>SelectionError</code>. Callables propagate the original exception.
+With no selectors, the filter inspects all values in each record.</p>
+<p>For a custom protocol, supply a callable that returns <code>None</code> for its
 explicit absence signal and lets other failures propagate. For example, assume
 <code>record.lookup("value")</code> raises the protocol's <code>AbsentField</code> only for absence.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">def</span><span class="w"> </span><span class="nf">optional_value</span><span class="p">(</span><span class="n">record</span><span class="p">):</span>
@@ -3038,13 +3024,11 @@ explicit absence signal and lets other failures propagate. For example, assume
 <a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a>        <span class="k">return</span> <span class="kc">None</span>
 <a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
 <a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a>
-<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">clean</span> <span class="o">=</span> <span class="n">rows</span><span class="p">(</span><span class="n">records</span><span class="p">)</span><span class="o">.</span><span class="n">drop_nulls</span><span class="p">(</span><span class="n">optional_value</span><span class="p">,</span> <span class="n">missing</span><span class="o">=</span><span class="s2">&quot;raise&quot;</span><span class="p">)</span>
+<a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">clean</span> <span class="o">=</span> <span class="n">rows</span><span class="p">(</span><span class="n">records</span><span class="p">)</span><span class="o">.</span><span class="n">drop_nulls</span><span class="p">(</span><span class="n">optional_value</span><span class="p">)</span>
 </code></pre></div>
 <p>An internal <code>AttributeError</code> or <code>KeyError</code> then propagates unchanged. If the
 protocol uses the same exception for absence and internal failure, the callable
-must use another reliable signal supplied by that protocol. <code>missing="raise"</code>
-does not infer the difference. Existing calls keep <code>missing="legacy"</code> behavior;
-migration is opt-in. Each reached selector is called once per row.</p>
+must use another reliable signal supplied by that protocol. Each reached selector is called once per row.</p>
 <h2 id="methods">Methods</h2>
 
 
@@ -7312,10 +7296,8 @@ unchanged.</p>
 
 </h3>
 <div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">drop_nulls</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="n">selectors</span><span class="p">:</span> <span class="n">Selector</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">how</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;any&quot;</span><span class="p">,</span> <span class="s2">&quot;all&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;any&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">missing</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;legacy&quot;</span><span class="p">,</span> <span class="s2">&quot;raise&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;legacy&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="o">*</span><span class="n">selectors</span><span class="p">:</span> <span class="n">Selector</span><span class="p">,</span> <span class="n">how</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;any&quot;</span><span class="p">,</span> <span class="s2">&quot;all&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;any&quot;</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -7366,49 +7348,10 @@ unchanged.</p>
                   <code>&#39;any&#39;</code>
             </td>
           </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>missing</code>
-            </td>
-            <td>
-                  <code><span title="typing.Literal">Literal</span>[&#39;legacy&#39;, &#39;raise&#39;]</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>"legacy" retains historical missing-field handling. "raise"
-propagates lookup failures; use a callable returning None to define
-actual absence for custom row protocols. None values remain null.</p>
-              </div>
-            </td>
-            <td>
-                  <code>&#39;legacy&#39;</code>
-            </td>
-          </tr>
       </tbody>
     </table>
-
-
-    <p><span class="doc-section-title">Returns:</span></p>
-    <table>
-      <thead>
-        <tr>
-          <th>Type</th>
-          <th>Description</th>
-        </tr>
-      </thead>
-      <tbody>
-          <tr class="doc-section-item">
-            <td>
-                  <code><a class="autorefs autorefs-internal" title="fpstreams.Rows (fpstreams.data.tabular.rows.Rows)" href="#fpstreams.Rows">Rows</a>[<span title="fpstreams.data.tabular.rows.T">T</span>]</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>Lazy Rows using the selected null and lookup-failure policies.</p>
-              </div>
-            </td>
-          </tr>
-      </tbody>
-    </table>
+        <p>Returns:
+    Lazy Rows that propagate selector lookup failures.</p>
 
 
     </div>

@@ -1209,7 +1209,7 @@ value. The initializer is a factory; consume the returned flow to run it.
 <code>reduce</code> and <code>fold_right</code> (an alias of <code>reduce_right</code>) are terminals.
 The 2.5.0 <a href="async_flow/#explicit-asynchronous-accumulator-contract-250"><code>AsyncFlow.fold_async</code></a>
 adds explicitly awaitable hooks and a declared resolved accumulator type.</p>
-<p><code>filter_none()</code> drops only <code>None</code> in both Flow and AsyncFlow. In v2,
+<p><code>filter_none()</code> drops only <code>None</code> in both Flow and AsyncFlow.
 <code>compact()</code> drops only <code>None</code> in Flow but all falsey values in AsyncFlow;
 the same distinction applies to a supplied selector. See
 <a href="../user-guide/concepts/#moving-between-synchronous-and-asynchronous-flows">moving between execution domains</a>
@@ -1534,8 +1534,8 @@ async-only groups are:</p>
 method on <a href="async_flow/">AsyncFlow</a>.</p>
 <p>The 2.5.0 <a href="collecting/#explicit-averaging-operations-250"><code>Collectors.averaging_with</code></a>
 keeps accumulator and result types explicit. For record filtering,
-<a href="rows/#null-filtering-and-lookup-failures-250"><code>Rows.drop_nulls(missing="raise")</code></a>
-propagates selected lookup failures; its compatibility default remains <code>"legacy"</code>.</p>
+<a href="rows/#null-filtering-and-lookup-failures-250"><code>Rows.drop_nulls()</code></a>
+propagates selected lookup failures.</p>
 <h2 id="expressions">Expressions</h2>
 <table>
 <thead>
@@ -1621,7 +1621,7 @@ propagates selected lookup failures; its compatibility default remains <code>"le
 </table>
 <p>See <a href="containers/">Option and Result</a> and <a href="errors/">errors and runtime values</a>.</p>
 <h2 id="canonical-names-and-aliases">Canonical names and aliases</h2>
-<p>Aliases exist for migration or familiarity. New documentation uses the canonical
+<p>The table lists alternate spellings. New documentation uses the canonical
 name in the left column.</p>
 <table>
 <thead>
@@ -1674,14 +1674,6 @@ name in the left column.</p>
 <tr>
 <td><code>from_dataframe</code></td>
 <td><code>from_pandas</code></td>
-</tr>
-<tr>
-<td><code>Flow</code></td>
-<td><code>Stream</code>; <code>ParallelStream</code> is a compatibility alias</td>
-</tr>
-<tr>
-<td><code>AsyncFlow</code></td>
-<td><code>AsyncStream</code></td>
 </tr>
 </tbody>
 </table>

@@ -1510,7 +1510,7 @@ views. Each adapter defines when it imports or converts its input; see the
 <a href="../../reference/io/">I/O matrix</a>.</p>
 <h3 id="moving-between-synchronous-and-asynchronous-flows">Moving between synchronous and asynchronous flows</h3>
 <p><code>Flow.to_async()</code> retains the item type and source ownership. Most shared
-operators have the same value semantics, but v2 preserves a difference in
+operators have the same value semantics, but differ in
 <code>compact()</code>: Flow drops only <code>None</code>, while AsyncFlow drops every falsey value,
 including <code>0</code>, <code>False</code>, empty strings, and empty containers. With a selector,
 each version applies its rule to the selected value and retains the original

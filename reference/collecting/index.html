@@ -2110,12 +2110,10 @@ Identity is sampled on both sides using separate states. Each sampled partition
 stops stepping when <code>done</code> is true. This differs from <code>run_partitioned_reducer</code>,
 which consumes and steps every input. A passing partition sample therefore does
 not establish that this execution function can run the reducer successfully.
-<code>associativity_checked</code> is false for fewer
-than three inputs; <code>partition_equivalence_checked</code> is false without layouts.
-The corresponding boolean results remain true when no example was checked for
-backward compatibility, and are not evidence that the property holds. The new
-checked flags do not participate in <code>ReducerLawReport</code> equality, preserving the
-previous comparison contract; inspect the flags explicitly when coverage matters.
+<code>associative</code> is <code>None</code> for fewer than three inputs, and
+<code>partition_equivalent</code> is <code>None</code> when no partition layouts were supplied.
+A checked property is <code>True</code> or <code>False</code>. <code>assert_reducer_laws()</code> raises only
+when a sampled check fails.
 Its <code>equivalent</code> callback compares raw states for associativity and finished
 outputs for the other checks, so a finisher that hides state differences can
 also hide an identity failure. Passing sampled examples does not prove the laws
@@ -2130,8 +2128,7 @@ addition followed by division; rounding and result types depend on the operands.
 In 2.5.0, its result annotation is <code>object</code>: nonempty Decimal and Fraction inputs preserve
 those division result types, complex inputs return complex, and custom division
 can return any type. This annotation replaces the inaccurate <code>float</code> declaration;
-the runtime arithmetic and empty <code>0.0</code> are unchanged. Existing typed callers must
-narrow that result or migrate to the explicit interface below.
+the runtime arithmetic and empty <code>0.0</code> are unchanged. Use the explicit interface below when the caller needs a declared result type.
 For example, <code>[1e16, 1.0, -1e16]</code> yields <code>1/3</code> from <code>mean()</code> but <code>0.0</code> from
 <code>averaging()</code> in the Python paths. These operations do not automatically skip
 <code>None</code>. A collector's merge order can also affect floating-point rounding.</p>
@@ -2168,7 +2165,7 @@ which can include <code>None</code> or another explicit alternative.</p>
 </code></pre></div>
 <p>For records, supply an annotated selector such as
 <code>def value(row: dict[str, Decimal]) -&gt; Decimal: return row["amount"]</code>.
-String and integer selectors remain available on legacy <code>averaging()</code>; the
+String and integer selectors remain available on <code>averaging()</code>; the
 explicit interface uses callables so its selected-value type is known.
 A custom division result can also have a different type from its accumulator:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">class</span><span class="w"> </span><span class="nc">Number</span><span class="p">:</span>
@@ -2205,9 +2202,7 @@ and existing Collector composition. <code>collecting_and_then</code> preserves i
 type; the existing <code>grouping_by</code> annotation still includes its default list
 alternative in the result values. Partial-state merging is disabled unless
 <code>combine(total_left, total_right)</code> is supplied; counts are then added separately.
-The caller owns the callbacks' arithmetic, errors, precision, and merge laws.
-This interface provides an explicit typed migration; it does not infer the
-legacy factory's arbitrary operator results.</p>
+The caller owns the callbacks' arithmetic, errors, precision, and merge laws.</p>
 <p>In the Python <code>summarizing()</code> path, an empty summary reports zero for its extrema.
 A summary containing only NaN has count 1 and NaN sum, while its minimum and
 maximum remain positive and negative infinity. With <code>[NaN, 2.0]</code>, its extrema

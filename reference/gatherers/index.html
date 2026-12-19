@@ -1210,17 +1210,17 @@
 <h1 id="gatherers">Gatherers</h1>
 <p>A <code>Gatherer</code> is a stateful intermediate operation. Unlike a <code>Collector</code>, it can
 emit zero or more values while the rest of the pipeline is still running.</p>
-<p>Use the regular constructor for the iterable-returning interface:</p>
+<p>The integrator pushes each result to the downstream and returns whether to continue:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fpstreams</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gatherer</span><span class="p">,</span> <span class="n">flow</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">pairs</span> <span class="o">=</span> <span class="n">Gatherer</span><span class="p">(</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">initializer</span><span class="o">=</span><span class="k">lambda</span><span class="p">:</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">integrator</span><span class="o">=</span><span class="k">lambda</span> <span class="n">_state</span><span class="p">,</span> <span class="n">value</span><span class="p">:</span> <span class="p">(</span><span class="n">value</span><span class="p">,</span> <span class="o">-</span><span class="n">value</span><span class="p">),</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">integrator</span><span class="o">=</span><span class="k">lambda</span> <span class="n">_state</span><span class="p">,</span> <span class="n">value</span><span class="p">,</span> <span class="n">downstream</span><span class="p">:</span> <span class="n">downstream</span><span class="o">.</span><span class="n">push</span><span class="p">(</span><span class="n">value</span><span class="p">)</span> <span class="ow">and</span> <span class="n">downstream</span><span class="o">.</span><span class="n">push</span><span class="p">(</span><span class="o">-</span><span class="n">value</span><span class="p">),</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="k">assert</span> <span class="n">flow</span><span class="p">([</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">])</span><span class="o">.</span><span class="n">gather</span><span class="p">(</span><span class="n">pairs</span><span class="p">)</span><span class="o">.</span><span class="n">to_list</span><span class="p">()</span> <span class="o">==</span> <span class="p">[</span><span class="mi">1</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">,</span> <span class="o">-</span><span class="mi">2</span><span class="p">]</span>
 </code></pre></div>
-<p><code>Gatherer.of()</code> uses a push interface. Its integrator receives the current state,
+<p>The integrator receives the current state,
 the input item, and a <code>Downstream</code>. Return <code>False</code> to stop reading the source.
 <code>Gatherer.of_sequential()</code> declares that its state cannot be combined in parallel.
 <code>and_then()</code> composes two gatherers without collecting the intermediate output.</p>
@@ -1248,7 +1248,7 @@ the input item, and a <code>Downstream</code>. Return <code>False</code> to stop
 
 
 
-        <p>Describe a stateful intermediate operation in legacy iterable or push-callback form.</p>
+        <p>Describe a stateful intermediate operation that emits through a downstream.</p>
 
 
 

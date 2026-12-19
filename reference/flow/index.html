@@ -4034,11 +4034,9 @@ emitted result:</p>
 <a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="k">assert</span> <span class="n">query</span><span class="o">.</span><span class="n">first</span><span class="p">()</span> <span class="o">==</span> <span class="s2">&quot;12&quot;</span>
 <a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="k">assert</span> <span class="n">Flow</span><span class="p">[</span><span class="nb">int</span><span class="p">]([])</span><span class="o">.</span><span class="n">fold</span><span class="p">(</span><span class="n">initial_text</span><span class="p">,</span> <span class="k">lambda</span> <span class="n">state</span><span class="p">,</span> <span class="n">item</span><span class="p">:</span> <span class="n">state</span><span class="p">)</span><span class="o">.</span><span class="n">first</span><span class="p">()</span> <span class="o">==</span> <span class="s2">&quot;&quot;</span>
 </code></pre></div>
-<p>This is a migration from <code>reduce</code>, whose return declaration remains <code>Any</code>.
-<code>fold</code> requires an initializer and calls the step for every input item, including
+<p><code>fold</code> requires an initializer and calls the step for every input item, including
 the first. It emits the initializer's exact result on empty input and never
-awaits state values. To migrate an unseeded reduction, choose an explicit seed
-that suits the operation; a singleton now also runs the step. The initializer
+awaits state values. The initializer
 runs once per evaluation, so use a factory when each evaluation needs fresh
 mutable state. A callback or seed containing <code>Any</code> can bypass the declared
 contract. These annotations add no runtime state checks and do not turn
@@ -4084,7 +4082,7 @@ examples, nullable and nested-<code>Any</code> cases, identity checks, and a run
 for the invalid callback. <code>tests/typing/reduce_invalid.py</code> contains marked expected
 static errors and must not be executed. From the checkout root, the unified
 <code>uv run python scripts/check_typing.py</code> command checks both example pairs with
-mypy and Pyright, one invocation per checker. See the repository's CONTRIBUTING
+mypy. See the repository's CONTRIBUTING
 "Run the checks" section for setup and target selection. No optional data backend
 is needed to run the reduce examples.</p>
 <h2 id="statistical-pipelines-250">Statistical pipelines (2.5.0)</h2>

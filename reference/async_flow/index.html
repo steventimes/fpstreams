@@ -3744,11 +3744,8 @@ state contract and provide context for ordinary lambda callbacks:</p>
 <a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>
 <a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a><span class="n">asyncio</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">main</span><span class="p">())</span>
 </code></pre></div>
-<p>This explicit path keeps the existing <code>reduce</code> and mixed-hook <code>fold</code> interfaces.
-It does not improve the old <code>reduce</code> return declaration. An empty source emits
-the resolved initializer state. Every source item invokes the step, including a
-singleton, so migration from unseeded <code>reduce</code> requires an explicit initial
-state. Each evaluation calls the initializer again.</p>
+<p>An empty source emits the resolved initializer state. Every source item invokes
+the step, including a singleton. Each evaluation calls the initializer again.</p>
 <p>The state <code>R</code> may itself be awaitable. For example, an <code>async def</code> initializer
 annotated <code>-&gt; asyncio.Future[int]</code> can return a Future as state, and an
 <code>async def</code> step with the same return annotation can retain it. The hook

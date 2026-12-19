@@ -373,17 +373,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#moving-from-v1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Moving from v1
-      
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -1148,17 +1137,6 @@
   
 </li>
       
-        <li class="md-nav__item">
-  <a href="#moving-from-v1" class="md-nav__link">
-    <span class="md-ellipsis">
-      
-        Moving from v1
-      
-    </span>
-  </a>
-  
-</li>
-      
     </ul>
   
 </nav>
@@ -1225,13 +1203,10 @@ for shipped changes.</p>
 and <a href="reference/flow/#reduce-adjacent-runs-with-a-collector-unreleased">adjacent-run Collector reduction</a>.
 <a href="user-guide/execution-reports/#metadata-export-unreleased">Versioned report export</a>
 supports JSON storage and caller-managed metadata integration.</p>
-<p>Version 2.5.0 includes a static averaging result-type correction with an
-explicit migration path. The references cover
+<p>The references cover
 <a href="reference/async_flow/#explicit-asynchronous-accumulator-contract-250">typed async folds</a>,
 <a href="reference/collecting/#explicit-averaging-operations-250">explicit averaging</a>,
-and <a href="reference/rows/#null-filtering-and-lookup-failures-250">null-filter lookup policies</a>.
-The <a href="https://github.com/steventimes/fpstreams/blob/v2.4.1/README.md">2.4.1 tagged README</a>
-provides a release-specific starting point.</p>
+and <a href="reference/rows/#null-filtering-and-lookup-failures-250">null-filter lookup policies</a>.</p>
 <h2 id="installation">Installation</h2>
 <p>Install fpstreams from PyPI:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>fpstreams
@@ -1285,7 +1260,7 @@ Flow also keeps its own output signatures; enter <code>.rows()</code> before <co
 <p><code>flow(source)</code> automatically retains concrete PyArrow, pandas, and Polars inputs
 and recognizes standard <code>__arrow_c_stream__</code> and <code>__dataframe__</code> providers.
 Explicit Flow factories cover Arrow, dataframe, Polars, typed CSV, and Parquet.
-The <code>rows</code> namespace also supplies compatibility CSV, JSONL, SQLite, DB-API, and
+The <code>rows</code> namespace also supplies CSV, JSONL, SQLite, DB-API, and
 record-oriented output methods. Optional third-party packages are imported only
 when the corresponding adapter is used.</p>
 <h2 id="when-to-use-fpstreams">When to use fpstreams</h2>
@@ -1398,16 +1373,6 @@ limit failures, and early exit.</p>
 <p>CSV is written raw by default. Enable <code>spreadsheet_safe=True</code> for untrusted text
 that will be opened in spreadsheet software. JSONL input has an 8 MiB per-record
 default; <code>max_record_bytes=None</code> disables it for trusted input.</p>
-<h2 id="moving-from-v1">Moving from v1</h2>
-<p><code>Stream</code>, <code>AsyncStream</code>, and <code>ParallelStream</code> remain import aliases to ease
-migration. New synchronous code should start with <code>flow</code>; use <code>.rows()</code> or the
-<code>rows</code> namespace for an explicit relational view or a record-specific adapter.
-Use <code>aflow</code> and <code>pairs</code> for their respective domains.</p>
-<p>The old <code>core</code> and standalone <code>ParallelStream</code> implementations were removed.
-The import alias and <code>Flow.parallel()</code> compatibility strategy remain. New code can
-use <code>map_parallel()</code> for thread or process mapping and <code>map_async()</code> for async work.
-Because v2 changes terminal and error semantics, test existing pipelines before
-upgrading production code.</p>
 
 
 

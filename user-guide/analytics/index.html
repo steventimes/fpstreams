@@ -1228,8 +1228,7 @@
 
 
 <h1 id="streaming-analytics-recipes">Streaming analytics recipes</h1>
-<p>These examples use v2 APIs. Sections marked 2.4.0 require that version or newer.
-Normalize identifiers, dates, units, and
+<p>Normalize identifiers, dates, units, and
 duplicate-record policy before aggregation. Keep the record grain explicit:
 a player-match row and a player-season row answer different questions.</p>
 <h2 id="review-and-replay-normalized-names">Review and replay normalized names</h2>
@@ -1572,7 +1571,7 @@ the full result payload.</p>
 <a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a>    <span class="p">)</span><span class="o">.</span><span class="n">to_jsonl</span><span class="p">(</span><span class="n">output_path</span><span class="p">)</span>
 <a id="__codelineno-9-11" name="__codelineno-9-11" href="#__codelineno-9-11"></a>
 <a id="__codelineno-9-12" name="__codelineno-9-12" href="#__codelineno-9-12"></a>
-<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="n">checkpoint</span> <span class="o">=</span> <span class="n">FileCheckpoint</span><span class="p">(</span><span class="s2">&quot;completed&quot;</span><span class="p">,</span> <span class="n">version</span><span class="o">=</span><span class="s2">&quot;team-totals-v1&quot;</span><span class="p">)</span>
+<a id="__codelineno-9-13" name="__codelineno-9-13" href="#__codelineno-9-13"></a><span class="n">checkpoint</span> <span class="o">=</span> <span class="n">FileCheckpoint</span><span class="p">(</span><span class="s2">&quot;completed&quot;</span><span class="p">,</span> <span class="n">version</span><span class="o">=</span><span class="s2">&quot;team-totals&quot;</span><span class="p">)</span>
 <a id="__codelineno-9-14" name="__codelineno-9-14" href="#__codelineno-9-14"></a><span class="n">process_partition</span> <span class="o">=</span> <span class="n">partial</span><span class="p">(</span><span class="n">checkpoint</span><span class="o">.</span><span class="n">run</span><span class="p">,</span> <span class="n">function</span><span class="o">=</span><span class="n">summarize</span><span class="p">)</span>
 <a id="__codelineno-9-15" name="__codelineno-9-15" href="#__codelineno-9-15"></a><span class="n">inputs</span> <span class="o">=</span> <span class="nb">sorted</span><span class="p">(</span><span class="n">Path</span><span class="p">(</span><span class="s2">&quot;partitions&quot;</span><span class="p">)</span><span class="o">.</span><span class="n">glob</span><span class="p">(</span><span class="s2">&quot;*.jsonl&quot;</span><span class="p">))</span>
 <a id="__codelineno-9-16" name="__codelineno-9-16" href="#__codelineno-9-16"></a><span class="k">with</span> <span class="n">ThreadPoolExecutor</span><span class="p">(</span><span class="n">max_workers</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span> <span class="k">as</span> <span class="n">pool</span><span class="p">:</span>
