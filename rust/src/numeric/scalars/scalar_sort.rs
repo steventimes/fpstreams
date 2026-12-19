@@ -283,7 +283,7 @@ fn sort_items(mut entries: Vec<SortEntry>, reverse: bool) -> Result<Vec<Py<PyAny
 /// ``None`` is a lossless compatibility decline: the caller can still run built-in ``sorted``
 /// because this endpoint never invokes item protocols or mutates the retained source.
 #[pyfunction]
-pub(crate) fn sort_i64_exact_sequence_v1(
+pub(crate) fn sort_i64_exact_sequence(
     source: &Bound<'_, PyAny>,
     reverse: bool,
 ) -> PyResult<Option<Py<PyAny>>> {
@@ -326,7 +326,7 @@ mod tests {
             let values = PyList::new(py, [first.as_any(), lower.as_any(), equal.as_any()]).unwrap();
 
             for reverse in [false, true] {
-                let sorted = sort_i64_exact_sequence_v1(values.as_any(), reverse)
+                let sorted = sort_i64_exact_sequence(values.as_any(), reverse)
                     .unwrap()
                     .unwrap();
                 let sorted = sorted.bind(py).cast::<PyList>().unwrap();
@@ -353,7 +353,7 @@ mod tests {
                 PyList::new(py, [1_i32.into_pyobject(py).unwrap().as_any(), &subclass]).unwrap();
 
             assert!(
-                sort_i64_exact_sequence_v1(values.as_any(), false)
+                sort_i64_exact_sequence(values.as_any(), false)
                     .unwrap()
                     .is_none()
             );
@@ -370,7 +370,7 @@ mod tests {
             let values =
                 PyList::new(py, [first.as_any(), higher.as_any(), equal.as_any()]).unwrap();
 
-            let sorted = sort_i64_exact_sequence_v1(values.as_any(), true)
+            let sorted = sort_i64_exact_sequence(values.as_any(), true)
                 .unwrap()
                 .unwrap();
             let sorted = sorted.bind(py).cast::<PyList>().unwrap();
@@ -388,10 +388,10 @@ mod tests {
             let item = PyInt::new(py, 7_i64);
             let singleton = PyTuple::new(py, [item.as_any()]).unwrap();
 
-            let sorted_empty = sort_i64_exact_sequence_v1(empty.as_any(), false)
+            let sorted_empty = sort_i64_exact_sequence(empty.as_any(), false)
                 .unwrap()
                 .unwrap();
-            let sorted_singleton = sort_i64_exact_sequence_v1(singleton.as_any(), false)
+            let sorted_singleton = sort_i64_exact_sequence(singleton.as_any(), false)
                 .unwrap()
                 .unwrap();
 
@@ -422,7 +422,7 @@ mod tests {
             let values = PyList::new(py, values).unwrap();
 
             assert!(
-                sort_i64_exact_sequence_v1(values.as_any(), false)
+                sort_i64_exact_sequence(values.as_any(), false)
                     .unwrap()
                     .is_none()
             );

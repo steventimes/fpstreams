@@ -327,7 +327,7 @@ fn materialize_output(
 /// ``None`` is a lossless request for the Python implementation: the accepted source is always a
 /// retained exact list/tuple and this function never mutates or iterates it through protocols.
 #[pyfunction]
-pub(crate) fn pivot_exact_dict_rows_v1(
+pub(crate) fn pivot_exact_dict_rows(
     source: &Bound<'_, PyAny>,
     index_fields: &Bound<'_, PyAny>,
     column_field: &Bound<'_, PyAny>,
@@ -518,7 +518,7 @@ mod tests {
             third.set_item("value", 30).unwrap();
             let source = PyList::new(py, [&first, &second, &third]).unwrap();
 
-            let output = pivot_exact_dict_rows_v1(
+            let output = pivot_exact_dict_rows(
                 source.as_any(),
                 fields(py, &["site", "rack"]).as_any(),
                 PyString::new(py, "metric").as_any(),
@@ -576,7 +576,7 @@ mod tests {
             second.set_item("amount", 2).unwrap();
             let source = PyTuple::new(py, [&first, &second]).unwrap();
 
-            let output = pivot_exact_dict_rows_v1(
+            let output = pivot_exact_dict_rows(
                 source.as_any(),
                 fields(py, &["id"]).as_any(),
                 PyString::new(py, "axis").as_any(),
@@ -640,7 +640,7 @@ mod tests {
             for row in invalid_rows {
                 let source = PyList::new(py, [&row]).unwrap();
                 assert!(
-                    pivot_exact_dict_rows_v1(
+                    pivot_exact_dict_rows(
                         source.as_any(),
                         fields(py, &["id"]).as_any(),
                         PyString::new(py, "axis").as_any(),
@@ -672,7 +672,7 @@ mod tests {
             duplicate.set_item("amount", 20).unwrap();
             let source = PyList::new(py, [&first, &duplicate]).unwrap();
 
-            let error = pivot_exact_dict_rows_v1(
+            let error = pivot_exact_dict_rows(
                 source.as_any(),
                 fields(py, &["id"]).as_any(),
                 PyString::new(py, "axis").as_any(),
@@ -690,7 +690,7 @@ mod tests {
 
             first.set_item("axis", "id").unwrap();
             let source = PyList::new(py, [&first]).unwrap();
-            let collision = pivot_exact_dict_rows_v1(
+            let collision = pivot_exact_dict_rows(
                 source.as_any(),
                 fields(py, &["id"]).as_any(),
                 PyString::new(py, "axis").as_any(),

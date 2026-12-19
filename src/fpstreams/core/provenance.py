@@ -90,7 +90,9 @@ def builtin_endpoints_are_live(
     return True
 
 
-def _effective_function_binding(function: FunctionType, name: str) -> tuple[int, object]:
+def _effective_function_binding(
+    function: FunctionType, name: str
+) -> tuple[int, object]:
     """Return the exact global-or-builtin object resolved for one code name."""
     globals_ = function.__globals__
     if name in globals_:
@@ -144,7 +146,9 @@ def row_expression_environment_snapshot(function: FunctionType) -> tuple[Any, ..
 
 def function_environment_is_current(snapshot: tuple[Any, ...]) -> bool:
     """Return whether a callable still resolves the captured live objects."""
-    function, code, globals_, builtins_, defaults, kwdefaults, bindings, cells = snapshot
+    function, code, globals_, builtins_, defaults, kwdefaults, bindings, cells = (
+        snapshot
+    )
     if (
         function.__code__ is not code
         or function.__globals__ is not globals_
@@ -191,7 +195,9 @@ def row_expression_environment_is_current(snapshot: tuple[Any, ...]) -> bool:
         if _BUILTIN_TYPE(value) is FunctionType:
             expected.append(value)
         elif _BUILTIN_TYPE(value) is _BUILTIN_TUPLE:
-            expected.extend(item for item in value if _BUILTIN_TYPE(item) is FunctionType)
+            expected.extend(
+                item for item in value if _BUILTIN_TYPE(item) is FunctionType
+            )
     if _BUILTIN_LEN(nested) != _BUILTIN_LEN(expected):
         return False
     for function, captured in _BUILTIN_ZIP(expected, nested, strict=True):

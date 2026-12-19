@@ -260,12 +260,10 @@ Identity is sampled on both sides using separate states. Each sampled partition
 stops stepping when `done` is true. This differs from `run_partitioned_reducer`,
 which consumes and steps every input. A passing partition sample therefore does
 not establish that this execution function can run the reducer successfully.
-`associativity_checked` is false for fewer
-than three inputs; `partition_equivalence_checked` is false without layouts.
-The corresponding boolean results remain true when no example was checked for
-backward compatibility, and are not evidence that the property holds. The new
-checked flags do not participate in `ReducerLawReport` equality, preserving the
-previous comparison contract; inspect the flags explicitly when coverage matters.
+`associative` is `None` for fewer than three inputs, and
+`partition_equivalent` is `None` when no partition layouts were supplied.
+A checked property is `True` or `False`. `assert_reducer_laws()` raises only
+when a sampled check fails.
 Its `equivalent` callback compares raw states for associativity and finished
 outputs for the other checks, so a finisher that hides state differences can
 also hide an identity failure. Passing sampled examples does not prove the laws
@@ -281,8 +279,7 @@ addition followed by division; rounding and result types depend on the operands.
 In 2.5.0, its result annotation is `object`: nonempty Decimal and Fraction inputs preserve
 those division result types, complex inputs return complex, and custom division
 can return any type. This annotation replaces the inaccurate `float` declaration;
-the runtime arithmetic and empty `0.0` are unchanged. Existing typed callers must
-narrow that result or migrate to the explicit interface below.
+the runtime arithmetic and empty `0.0` are unchanged. Use the explicit interface below when the caller needs a declared result type.
 For example, `[1e16, 1.0, -1e16]` yields `1/3` from `mean()` but `0.0` from
 `averaging()` in the Python paths. These operations do not automatically skip
 `None`. A collector's merge order can also affect floating-point rounding.
@@ -324,7 +321,7 @@ assert flow([Decimal("2")]).collect(average) == Decimal("2")
 
 For records, supply an annotated selector such as
 `def value(row: dict[str, Decimal]) -> Decimal: return row["amount"]`.
-String and integer selectors remain available on legacy `averaging()`; the
+String and integer selectors remain available on `averaging()`; the
 explicit interface uses callables so its selected-value type is known.
 A custom division result can also have a different type from its accumulator:
 
@@ -365,8 +362,6 @@ type; the existing `grouping_by` annotation still includes its default list
 alternative in the result values. Partial-state merging is disabled unless
 `combine(total_left, total_right)` is supplied; counts are then added separately.
 The caller owns the callbacks' arithmetic, errors, precision, and merge laws.
-This interface provides an explicit typed migration; it does not infer the
-legacy factory's arbitrary operator results.
 
 In the Python `summarizing()` path, an empty summary reports zero for its extrema.
 A summary containing only NaN has count 1 and NaN sum, while its minimum and

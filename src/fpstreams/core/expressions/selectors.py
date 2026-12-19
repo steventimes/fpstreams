@@ -4,52 +4,26 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from types import FunctionType
-from typing import Any, NoReturn, TypeAlias, cast
+from typing import Any, NoReturn, TypeAlias
 
-from fpstreams.errors import (
-    SelectionError,
-    _record_missing_selection_error,
-    _record_user_selection_error,
-    _SelectionTracking,
-    _user_selection_error,
-)
+from fpstreams.errors import SelectionError
 
 Selector: TypeAlias = Callable[[Any], Any] | str | int
 _DIRECT_FIELD_TOKEN = object()
-_DIRECT_FIELD_ATTRIBUTE = "__fpstreams_direct_field_v1__"
-_TRACKING_ATTRIBUTE = "__fpstreams_selection_origin_v1__"
+_DIRECT_FIELD_ATTRIBUTE = "__fpstreams_direct_field__"
 
 
-def _raise_lookup_error(
-    error: Exception, selector: str, part: str, *, attribute_access: bool, origin: object
-) -> NoReturn:
-    """Preserve user selection errors and translate generated lookup failures."""
+def _raise_lookup_error(error: Exception, selector: str, part: str) -> NoReturn:
+    """Preserve existing selection errors and chain generated lookup failures."""
     if isinstance(error, SelectionError):
-        if attribute_access:
-            _record_user_selection_error(error)
-        else:
-            _record_missing_selection_error(error, origin)
-        raise
-    failure = SelectionError(f"Could not resolve selector {selector!r}; failed at {part!r}")
-    if attribute_access and isinstance(error, TypeError):
-        cast(Any, failure)._attribute_type_error = True
-    else:
-        _record_missing_selection_error(failure, origin)
-    raise failure from error
+        raise error
+    raise SelectionError(
+        f"Could not resolve selector {selector!r}; failed at {part!r}"
+    ) from error
 
 
 def _call_row_selector(selector: Callable[[Any], Any], row: Any) -> Any:
-    tracking = _user_selection_error.get()
-    if not isinstance(tracking, _SelectionTracking):
-        return selector(row)
-    old = tracking.leaf
-    tracking.leaf = (
-        getattr(selector, _TRACKING_ATTRIBUTE, None) if type(selector) is FunctionType else None
-    )
-    try:
-        return selector(row)
-    finally:
-        tracking.leaf = old
+    return selector(row)
 
 
 def _direct_field(selector: Callable[[Any], Any] | None) -> str | None:
@@ -87,7 +61,9 @@ def _normalize_direct_row_selector(selector: Selector) -> Selector:
         return node.index
     if type(node) is Path and all(type(part) is str for part in node.parts):
         path = ".".join(node.parts)
-        if node.selector is None or (type(node.selector) is str and node.selector == path):
+        if node.selector is None or (
+            type(node.selector) is str and node.selector == path
+        ):
             return path
     return selector
 
@@ -117,13 +93,8 @@ def compile_selector(selector: Selector) -> Callable[[Any], Any]:
                 failure = SelectionError(
                     f"Could not resolve index selector {selector!r} on {type(value).__name__}"
                 )
-                _record_missing_selection_error(failure, selector)
                 raise failure from error
-            except SelectionError as error:
-                _record_missing_selection_error(error, selector)
-                raise
 
-        setattr(select_index, _TRACKING_ATTRIBUTE, selector)
         return select_index
 
     parts = selector.split(".")
@@ -132,18 +103,18 @@ def compile_selector(selector: Selector) -> Callable[[Any], Any]:
 
         def select_field(value: Any) -> Any:
             """Read one field with a fast exact-dict path and full protocol fallback."""
-            attribute_access = False
             try:
-                attribute_access = type(value) is not dict and not isinstance(value, Mapping)
+                attribute_access = type(value) is not dict and not isinstance(
+                    value, Mapping
+                )
                 return getattr(value, selector) if attribute_access else value[selector]
             except (AttributeError, KeyError, TypeError, SelectionError) as error:
-                _raise_lookup_error(
-                    error, selector, selector, attribute_access=attribute_access, origin=selector
-                )
+                _raise_lookup_error(error, selector, selector)
 
         if type(selector) is str:
-            setattr(select_field, _DIRECT_FIELD_ATTRIBUTE, (_DIRECT_FIELD_TOKEN, selector))
-        setattr(select_field, _TRACKING_ATTRIBUTE, selector)
+            setattr(
+                select_field, _DIRECT_FIELD_ATTRIBUTE, (_DIRECT_FIELD_TOKEN, selector)
+            )
         return select_field
 
     def select_path(value: Any) -> Any:
@@ -154,18 +125,13 @@ def compile_selector(selector: Selector) -> Callable[[Any], Any]:
         """
         current = value
         for part in parts:
-            attribute_access = False
             try:
                 if type(current) is dict or isinstance(current, Mapping):
                     current = current[part]
                 else:
-                    attribute_access = True
                     current = getattr(current, part)
             except (AttributeError, KeyError, TypeError, SelectionError) as error:
-                _raise_lookup_error(
-                    error, selector, part, attribute_access=attribute_access, origin=selector
-                )
+                _raise_lookup_error(error, selector, part)
         return current
 
-    setattr(select_path, _TRACKING_ATTRIBUTE, selector)
     return select_path

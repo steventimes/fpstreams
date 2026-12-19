@@ -47,7 +47,7 @@ value. The initializer is a factory; consume the returned flow to run it.
 The 2.5.0 [`AsyncFlow.fold_async`](async_flow.md#explicit-asynchronous-accumulator-contract-250)
 adds explicitly awaitable hooks and a declared resolved accumulator type.
 
-`filter_none()` drops only `None` in both Flow and AsyncFlow. In v2,
+`filter_none()` drops only `None` in both Flow and AsyncFlow.
 `compact()` drops only `None` in Flow but all falsey values in AsyncFlow;
 the same distinction applies to a supplied selector. See
 [moving between execution domains](../user-guide/concepts.md#moving-between-synchronous-and-asynchronous-flows)
@@ -183,8 +183,8 @@ method on [AsyncFlow](async_flow.md).
 
 The 2.5.0 [`Collectors.averaging_with`](collecting.md#explicit-averaging-operations-250)
 keeps accumulator and result types explicit. For record filtering,
-[`Rows.drop_nulls(missing="raise")`](rows.md#null-filtering-and-lookup-failures-250)
-propagates selected lookup failures; its compatibility default remains `"legacy"`.
+[`Rows.drop_nulls()`](rows.md#null-filtering-and-lookup-failures-250)
+propagates selected lookup failures.
 
 ## Expressions
 
@@ -217,7 +217,7 @@ See [Option and Result](containers.md) and [errors and runtime values](errors.md
 
 ## Canonical names and aliases
 
-Aliases exist for migration or familiarity. New documentation uses the canonical
+The table lists alternate spellings. New documentation uses the canonical
 name in the left column.
 
 | Canonical | Aliases |
@@ -233,8 +233,6 @@ name in the left column.
 | `fill_nulls` | `fillna` (Rows) |
 | `drop_nulls` | `dropna` (Rows) |
 | `from_dataframe` | `from_pandas` |
-| `Flow` | `Stream`; `ParallelStream` is a compatibility alias |
-| `AsyncFlow` | `AsyncStream` |
 
 `Rows.drop(*columns)` removes fields; use `Rows.skip(count)` to skip records.
 `reject` negates a predicate and is listed with filtering operations above.

@@ -20,16 +20,20 @@ from fpstreams.core.collecting.aggregation import (
 from fpstreams.data.storage import SpillStore
 from fpstreams.data.tabular.external.spill_io import (
     PartitionFile,
+    SpillLazyWriter as _SpillLazyWriter,
+    SpillPartitionWriters as _SpillPartitionWriters,
     group_count_partial,
     group_count_partial_stats,
+    merge_ordered as _merge_ordered,
+    partition as _partition,
+    read as _read,
     repartition,
 )
-from fpstreams.data.tabular.external.spill_io import SpillLazyWriter as _SpillLazyWriter
-from fpstreams.data.tabular.external.spill_io import SpillPartitionWriters as _SpillPartitionWriters
-from fpstreams.data.tabular.external.spill_io import merge_ordered as _merge_ordered
-from fpstreams.data.tabular.external.spill_io import partition as _partition
-from fpstreams.data.tabular.external.spill_io import read as _read
-from fpstreams.data.tabular.external.spill_limits import SpillBudget, SpillLimits, raise_spill_limit
+from fpstreams.data.tabular.external.spill_limits import (
+    SpillBudget,
+    SpillLimits,
+    raise_spill_limit,
+)
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
 _MAX_PARTITIONS = 256
@@ -498,7 +502,9 @@ def _bounded_join_partitions(
             yield left, right
         return
     if depth >= limits.max_repartition_depth:
-        side, issue = ("left", left_issue) if left_issue is not None else ("right", right_issue)
+        side, issue = (
+            ("left", left_issue) if left_issue is not None else ("right", right_issue)
+        )
         if issue is None:
             raise RuntimeError("oversized join partition is missing limit details")
         measurement, actual, field, allowed = issue
@@ -586,7 +592,9 @@ def spilled_group_aggregate(
         raise ValueError("spilled group aggregation requires at least one key")
     multiple_keys = len(keys) > 1
     with (
-        tempfile.TemporaryDirectory(prefix="fpstreams-group-", dir=tempdir) as directory_name,
+        tempfile.TemporaryDirectory(
+            prefix="fpstreams-group-", dir=tempdir
+        ) as directory_name,
         _owned_spill_store(Path(directory_name), "group_by", runtime) as store,
     ):
         inputs = _SpillPartitionWriters(
@@ -650,20 +658,26 @@ def spilled_group_aggregate(
 
                 output_path = store.directory / f"result-{len(output_paths)}.bin"
                 output_paths.append(output_path)
-                output = _SpillLazyWriter(output_path, operation="group_by", store=store)
+                output = _SpillLazyWriter(
+                    output_path, operation="group_by", store=store
+                )
                 active_error = None
                 try:
                     group_items: Iterable[tuple[Any, list[Any]]] = groups.items()
                     if count_spec is not None:
                         # Retained states are flushed after raw rows, so carried
                         # positions restore canonical first-seen output order.
-                        group_items = iter(sorted(group_items, key=lambda item: item[1][0]))
+                        group_items = iter(
+                            sorted(group_items, key=lambda item: item[1][0])
+                        )
                     for key, (first, states) in group_items:
                         budget.add_output()
                         key_values = key if multiple_keys else (key,)
                         result = dict(zip(key_names, key_values, strict=True))
                         if count_spec is None:
-                            result.update(finish_aggregations(states, aggregation_items))
+                            result.update(
+                                finish_aggregations(states, aggregation_items)
+                            )
                         else:
                             _key_field, output_name = count_spec
                             result[output_name] = states
@@ -715,7 +729,9 @@ def _validated_join_rows(
     side: str,
 ) -> Iterator[tuple[int, Any, Any]]:
     """Yield partition rows while enforcing the requested side's uniqueness."""
-    requires_unique = validate in {"1:1", "1:m"} if side == "left" else validate in {"1:1", "m:1"}
+    requires_unique = (
+        validate in {"1:1", "1:m"} if side == "left" else validate in {"1:1", "m:1"}
+    )
     if not requires_unique:
         yield from rows
         return
@@ -959,7 +975,9 @@ def _process_join_leaf(
         ) as left_rows,
     ):
         left_output = _SpillLazyWriter(left_output_path, operation="join", store=store)
-        right_output = _SpillLazyWriter(right_output_path, operation="join", store=store)
+        right_output = _SpillLazyWriter(
+            right_output_path, operation="join", store=store
+        )
         active_error: BaseException | None = None
         try:
             if config.how in {"semi", "anti"}:
@@ -990,7 +1008,9 @@ def _process_join_leaf(
             active_error = error
             raise
         finally:
-            from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
+            from fpstreams.engine.runtime.ownership.resources import (
+                _add_cleanup_failure,
+            )
 
             errors: list[BaseException] = []
             for output in (left_output, right_output):
@@ -1023,7 +1043,9 @@ def spilled_join(
     """Join hash partitions and merge their position-tagged output in stable order."""
     require_spill_file_budget(runtime, "join")
     with (
-        tempfile.TemporaryDirectory(prefix="fpstreams-join-", dir=tempdir) as directory_name,
+        tempfile.TemporaryDirectory(
+            prefix="fpstreams-join-", dir=tempdir
+        ) as directory_name,
         _owned_spill_store(Path(directory_name), "join", runtime) as store,
     ):
         right_inputs = _SpillPartitionWriters(

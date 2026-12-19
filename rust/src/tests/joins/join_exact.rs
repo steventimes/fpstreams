@@ -26,7 +26,7 @@ fn exact_dict_join_preserves_left_order_and_builds_independent_snapshots() {
         let right = PyTuple::new(py, [&right_row]).unwrap();
         let field = PyString::new(py, "id");
 
-        let joined = join_i64_unique_dict_rows_v1(
+        let joined = join_i64_unique_dict_rows_snapshot(
             left.as_any(),
             right.as_any(),
             field.as_any(),
@@ -108,7 +108,7 @@ fn exact_dict_join_preserves_left_order_and_builds_independent_snapshots() {
 }
 
 #[test]
-fn exact_dict_join_v2_preserves_borrowed_source_semantics() {
+fn exact_dict_join_preserves_borrowed_source_semantics() {
     Python::initialize();
     Python::attach(|py| {
         let first = PyDict::new(py);
@@ -127,7 +127,7 @@ fn exact_dict_join_v2_preserves_borrowed_source_semantics() {
         let right = PyList::new(py, [&right_row]).unwrap();
         let field = PyString::new(py, "id");
 
-        let joined = join_i64_unique_dict_rows_v2(
+        let joined = join_i64_unique_dict_rows(
             left.as_any(),
             right.as_any(),
             field.as_any(),
@@ -196,7 +196,7 @@ fn exact_dict_join_supports_inner_join_and_distinct_key_fields() {
         let left_field = PyString::new(py, "id");
         let right_field = PyString::new(py, "rid");
 
-        let joined = join_i64_unique_dict_rows_v1(
+        let joined = join_i64_unique_dict_rows_snapshot(
             left.as_any(),
             right.as_any(),
             left_field.as_any(),
@@ -257,7 +257,7 @@ fn exact_dict_join_canonicalizes_equal_nonidentical_right_field_objects() {
         right_second.set_item(&right_payload_second, "R2").unwrap();
         let right = PyList::new(py, [&right_first, &right_second]).unwrap();
 
-        let joined = join_i64_unique_dict_rows_v1(
+        let joined = join_i64_unique_dict_rows_snapshot(
             left.as_any(),
             right.as_any(),
             left_id.as_any(),
@@ -275,7 +275,7 @@ fn exact_dict_join_canonicalizes_equal_nonidentical_right_field_objects() {
             assert!(keys.get_item(3).unwrap().is(&right_payload_first));
         }
 
-        let joined_many = join_i64_many_dict_rows_v1(
+        let joined_many = join_i64_many_dict_rows(
             left.as_any(),
             right.as_any(),
             left_id.as_any(),
@@ -320,7 +320,7 @@ fn exact_dict_join_accepts_compact_and_bulk_width_boundaries_and_declines_wider_
                 second.set_item(field, 100_i64 + index as i64).unwrap();
             }
             let right = PyList::new(py, [&first, &second]).unwrap();
-            let joined = join_i64_unique_dict_rows_v1(
+            let joined = join_i64_unique_dict_rows_snapshot(
                 left.as_any(),
                 right.as_any(),
                 id.as_any(),
@@ -353,7 +353,7 @@ fn exact_dict_join_accepts_compact_and_bulk_width_boundaries_and_declines_wider_
             );
 
             second.set_item(&id, 1_i64).unwrap();
-            let many = join_i64_many_dict_rows_v1(
+            let many = join_i64_many_dict_rows(
                 PyList::new(py, [&left_first]).unwrap().as_any(),
                 right.as_any(),
                 id.as_any(),
@@ -394,7 +394,7 @@ fn exact_dict_join_accepts_compact_and_bulk_width_boundaries_and_declines_wider_
         }
         let too_wide_rows = PyList::new(py, [&too_wide]).unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 PyList::new(py, [&left_first]).unwrap().as_any(),
                 too_wide_rows.as_any(),
                 id.as_any(),
@@ -405,7 +405,7 @@ fn exact_dict_join_accepts_compact_and_bulk_width_boundaries_and_declines_wider_
             .is_none()
         );
         assert!(
-            join_i64_many_dict_rows_v1(
+            join_i64_many_dict_rows(
                 PyList::new(py, [&left_first]).unwrap().as_any(),
                 too_wide_rows.as_any(),
                 id.as_any(),
@@ -436,7 +436,7 @@ fn exact_dict_join_bulk_merges_wide_canonical_schemas_across_versions() {
         }
 
         begin_record_join_probe_count();
-        let joined = join_i64_unique_dict_rows_v1(
+        let joined = join_i64_unique_dict_rows_snapshot(
             PyList::new(py, [&left]).unwrap().as_any(),
             PyList::new(py, [&right]).unwrap().as_any(),
             id.as_any(),
@@ -451,7 +451,7 @@ fn exact_dict_join_bulk_merges_wide_canonical_schemas_across_versions() {
         assert_eq!(probes.bulk_merge_hits, 1);
 
         begin_record_join_probe_count();
-        let joined_many = join_i64_many_dict_rows_v1(
+        let joined_many = join_i64_many_dict_rows(
             PyList::new(py, [&left]).unwrap().as_any(),
             PyList::new(py, [&right]).unwrap().as_any(),
             id.as_any(),
@@ -485,7 +485,7 @@ fn exact_dict_join_declines_duplicates_collisions_and_non_i64_keys() {
         duplicate_b.set_item("right", "b").unwrap();
         let duplicates = PyTuple::new(py, [&duplicate_a, &duplicate_b]).unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 left.as_any(),
                 duplicates.as_any(),
                 field.as_any(),
@@ -501,7 +501,7 @@ fn exact_dict_join_declines_duplicates_collisions_and_non_i64_keys() {
         collision.set_item("value", "right").unwrap();
         let collisions = PyList::new(py, [&collision]).unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 left.as_any(),
                 collisions.as_any(),
                 field.as_any(),
@@ -517,7 +517,7 @@ fn exact_dict_join_declines_duplicates_collisions_and_non_i64_keys() {
         boolean.set_item("value", "left").unwrap();
         let boolean_left = PyList::new(py, [&boolean]).unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 boolean_left.as_any(),
                 collisions.as_any(),
                 field.as_any(),
@@ -534,7 +534,7 @@ fn exact_dict_join_declines_duplicates_collisions_and_non_i64_keys() {
         oversized.set_item("value", "left").unwrap();
         let oversized_left = PyTuple::new(py, [&oversized]).unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 oversized_left.as_any(),
                 collisions.as_any(),
                 field.as_any(),
@@ -564,7 +564,7 @@ fn exact_dict_join_declines_non_fixed_schemas_wide_rows_and_unsafe_shapes() {
         right_row.set_item("right", "A").unwrap();
         let right = PyTuple::new(py, [&right_row]).unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 non_fixed.as_any(),
                 right.as_any(),
                 field.as_any(),
@@ -582,7 +582,7 @@ fn exact_dict_join_declines_non_fixed_schemas_wide_rows_and_unsafe_shapes() {
         }
         let wide_left = PyTuple::new(py, [&wide]).unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 wide_left.as_any(),
                 right.as_any(),
                 field.as_any(),
@@ -595,7 +595,7 @@ fn exact_dict_join_declines_non_fixed_schemas_wide_rows_and_unsafe_shapes() {
 
         let dotted = PyString::new(py, "nested.id");
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 PyList::new(py, [&first]).unwrap().as_any(),
                 right.as_any(),
                 dotted.as_any(),
@@ -614,7 +614,7 @@ fn exact_dict_join_declines_non_fixed_schemas_wide_rows_and_unsafe_shapes() {
         )
         .unwrap();
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 &fixture.getattr("rows").unwrap(),
                 right.as_any(),
                 field.as_any(),
@@ -625,7 +625,7 @@ fn exact_dict_join_declines_non_fixed_schemas_wide_rows_and_unsafe_shapes() {
             .is_none()
         );
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 &fixture.getattr("records").unwrap(),
                 right.as_any(),
                 field.as_any(),
@@ -636,7 +636,7 @@ fn exact_dict_join_declines_non_fixed_schemas_wide_rows_and_unsafe_shapes() {
             .is_none()
         );
         assert!(
-            join_i64_unique_dict_rows_v1(
+            join_i64_unique_dict_rows_snapshot(
                 PyList::new(py, [&first]).unwrap().as_any(),
                 right.as_any(),
                 &fixture.getattr("field").unwrap(),
@@ -676,7 +676,7 @@ fn exact_dict_many_join_preserves_duplicate_order_and_independent_snapshots() {
         let right = PyTuple::new(py, [&right_a, &right_b, &right_c]).unwrap();
         let field = PyString::new(py, "id");
 
-        let joined = join_i64_many_dict_rows_v1(
+        let joined = join_i64_many_dict_rows(
             left.as_any(),
             right.as_any(),
             field.as_any(),
@@ -764,7 +764,7 @@ fn exact_dict_many_join_left_fills_unmatched_right_fields() {
         let right = PyList::new(py, [&first, &second]).unwrap();
         let field = PyString::new(py, "id");
 
-        let joined = join_i64_many_dict_rows_v1(
+        let joined = join_i64_many_dict_rows(
             left.as_any(),
             right.as_any(),
             field.as_any(),
@@ -825,7 +825,7 @@ fn exact_dict_many_join_handles_empty_sides_and_declines_unsafe_rows() {
         let left = PyList::new(py, [&left_row]).unwrap();
         let empty = PyTuple::empty(py);
 
-        let inner = join_i64_many_dict_rows_v1(
+        let inner = join_i64_many_dict_rows(
             left.as_any(),
             empty.as_any(),
             field.as_any(),
@@ -835,7 +835,7 @@ fn exact_dict_many_join_handles_empty_sides_and_declines_unsafe_rows() {
         .unwrap()
         .unwrap();
         assert!(inner.is_empty());
-        let outer = join_i64_many_dict_rows_v1(
+        let outer = join_i64_many_dict_rows(
             left.as_any(),
             empty.as_any(),
             field.as_any(),
@@ -855,7 +855,7 @@ fn exact_dict_many_join_handles_empty_sides_and_declines_unsafe_rows() {
         right_row.set_item("right", "value").unwrap();
         let right = PyList::new(py, [&right_row]).unwrap();
         assert!(
-            join_i64_many_dict_rows_v1(
+            join_i64_many_dict_rows(
                 empty.as_any(),
                 right.as_any(),
                 field.as_any(),
@@ -872,7 +872,7 @@ fn exact_dict_many_join_handles_empty_sides_and_declines_unsafe_rows() {
         collision.set_item("left", "collision").unwrap();
         let collisions = PyList::new(py, [&collision]).unwrap();
         assert!(
-            join_i64_many_dict_rows_v1(
+            join_i64_many_dict_rows(
                 left.as_any(),
                 collisions.as_any(),
                 field.as_any(),
@@ -888,7 +888,7 @@ fn exact_dict_many_join_handles_empty_sides_and_declines_unsafe_rows() {
         invalid.set_item("right", "value").unwrap();
         let invalid_right = PyList::new(py, [&invalid]).unwrap();
         assert!(
-            join_i64_many_dict_rows_v1(
+            join_i64_many_dict_rows(
                 left.as_any(),
                 invalid_right.as_any(),
                 field.as_any(),

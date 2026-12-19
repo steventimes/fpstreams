@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from typing import Any, Protocol
 
-from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource as _ArrowBatchSource
+from fpstreams.engine.planning.backends.arrow.source import (
+    ArrowBatchSource as _ArrowBatchSource,
+)
 
 
 class ArrowSortHooks(Protocol):
@@ -15,7 +17,9 @@ class ArrowSortHooks(Protocol):
     _EXPECTED_ARROW_ERRORS: tuple[type[Exception], ...]
     _arrow_modules: Callable[[], tuple[Any, Any]]
     _has_primitive_builtin_schema: Callable[[Any, Any], bool]
-    _retained_arrow_stable_sort_result: Callable[[Any], tuple[Any, _ArrowBatchSource] | None]
+    _retained_arrow_stable_sort_result: Callable[
+        [Any], tuple[Any, _ArrowBatchSource] | None
+    ]
     _retained_arrow_sorted_batches: Callable[[Any, _ArrowBatchSource], Iterator[Any]]
     batch_to_rows: Callable[[Any], list[dict[str, Any]]]
 
@@ -102,7 +106,9 @@ def _retained_arrow_sorted_batches(
         yield ordered.slice(offset, descriptor.batch_size)
 
 
-def materialize_retained_arrow_stable_sort(plan: Any, *, hooks: ArrowSortHooks) -> list[Any] | None:
+def materialize_retained_arrow_stable_sort(
+    plan: Any, *, hooks: ArrowSortHooks
+) -> list[Any] | None:
     """Collect a guarded retained Arrow sort without per-row generator forwarding."""
     result = hooks._retained_arrow_stable_sort_result(plan)
     if result is None:
@@ -114,7 +120,9 @@ def materialize_retained_arrow_stable_sort(plan: Any, *, hooks: ArrowSortHooks) 
     return rows
 
 
-def try_retained_arrow_stable_sort(plan: Any, *, hooks: ArrowSortHooks) -> Iterator[Any] | None:
+def try_retained_arrow_stable_sort(
+    plan: Any, *, hooks: ArrowSortHooks
+) -> Iterator[Any] | None:
     """Sort one proven retained Arrow source without first constructing row dictionaries."""
     result = hooks._retained_arrow_stable_sort_result(plan)
     if result is None:

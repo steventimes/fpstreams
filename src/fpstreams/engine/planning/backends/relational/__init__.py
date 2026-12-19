@@ -67,7 +67,8 @@ from fpstreams.engine.planning.model.source import Source
 from fpstreams.engine.planning.model.sync import Operation
 
 CompileNode = Callable[
-    [int, Operation], RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode
+    [int, Operation],
+    RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode,
 ]
 
 _SINGLE_INPUT_RELATIONS = (
@@ -98,14 +99,20 @@ def _contains_relational(root: LogicalNode) -> bool:
 
 def _compile_relational_query(query: Query, compile_node: CompileNode) -> PhysicalPlan:
     """Compile a binary/aggregate tree without opening any branch source."""
-    identifiers = {id(node): index for index, node in enumerate(walk_logical(query.logical.root))}
-    root = _compile_relational_node(query.logical.root, query, identifiers, compile_node)
+    identifiers = {
+        id(node): index for index, node in enumerate(walk_logical(query.logical.root))
+    }
+    root = _compile_relational_node(
+        query.logical.root, query, identifiers, compile_node
+    )
     source = _leftmost_source(root)
     return PhysicalPlan(
         source,
         (),
         query.terminal,
-        PlanDecision("python", "relational physical tree uses the Python record executor"),
+        PlanDecision(
+            "python", "relational physical tree uses the Python record executor"
+        ),
         query.logical.engine,
         query.logical.parallel,
         None,
@@ -140,35 +147,53 @@ def _compile_relational_node(
             (identifiers[id(current)],),
             query.logical.engine,
             query.logical.parallel,
-            _compile_relational_node(current.left, child_query, identifiers, compile_node),
-            _compile_relational_node(current.right, child_query, identifiers, compile_node),
+            _compile_relational_node(
+                current.left, child_query, identifiers, compile_node
+            ),
+            _compile_relational_node(
+                current.right, child_query, identifiers, compile_node
+            ),
             compile_selector(current.key),
         )
     elif isinstance(current, SortedJoinNode):
-        from fpstreams.data.tabular.join import _compile_join_selector, _shared_join_names
+        from fpstreams.data.tabular.join import (
+            _compile_join_selector,
+            _shared_join_names,
+        )
 
         child_query = Query(query.logical.with_engine("python"), query.terminal)
         physical = SortedJoinPhysicalNode(
             (identifiers[id(current)],),
             query.logical.engine,
             query.logical.parallel,
-            _compile_relational_node(current.left, child_query, identifiers, compile_node),
-            _compile_relational_node(current.right, child_query, identifiers, compile_node),
+            _compile_relational_node(
+                current.left, child_query, identifiers, compile_node
+            ),
+            _compile_relational_node(
+                current.right, child_query, identifiers, compile_node
+            ),
             CompiledJoinSpec(
                 current.spec,
                 _compile_join_selector(current.spec.left_on),
                 _compile_join_selector(current.spec.right_on),
-                frozenset(_shared_join_names(current.spec.left_on, current.spec.right_on)),
+                frozenset(
+                    _shared_join_names(current.spec.left_on, current.spec.right_on)
+                ),
             ),
             current.max_right_group_rows,
             current.max_matches_per_left,
             current.max_output_rows,
         )
     elif isinstance(current, JoinNode):
-        from fpstreams.data.tabular.join import _compile_join_selector, _shared_join_names
+        from fpstreams.data.tabular.join import (
+            _compile_join_selector,
+            _shared_join_names,
+        )
 
         left = _compile_relational_node(current.left, query, identifiers, compile_node)
-        right = _compile_relational_node(current.right, query, identifiers, compile_node)
+        right = _compile_relational_node(
+            current.right, query, identifiers, compile_node
+        )
         spec = CompiledJoinSpec(
             current.spec,
             _compile_join_selector(current.spec.left_on),
@@ -211,19 +236,29 @@ def _compile_relational_node(
 
         # Keep upstream row reads lazy: auto materialization would consume future groups.
         child_query = Query(query.logical.with_engine("python"), query.terminal)
-        input_node = _compile_relational_node(current.input, child_query, identifiers, compile_node)
+        input_node = _compile_relational_node(
+            current.input, child_query, identifiers, compile_node
+        )
         physical = SortedGroupAggregatePhysicalNode(
             (identifiers[id(current)],),
             query.logical.engine,
             query.logical.parallel,
             input_node,
-            tuple((name, compile_selector(selector)) for name, selector in current.spec.keys),
+            tuple(
+                (name, compile_selector(selector))
+                for name, selector in current.spec.keys
+            ),
             current.spec.aggregations,
         )
     elif isinstance(current, GroupAggregateNode):
-        from fpstreams.data.tabular.join import _compile_join_selector, _compose_composite_selector
+        from fpstreams.data.tabular.join import (
+            _compile_join_selector,
+            _compose_composite_selector,
+        )
 
-        input_node = _compile_relational_node(current.input, query, identifiers, compile_node)
+        input_node = _compile_relational_node(
+            current.input, query, identifiers, compile_node
+        )
         simple_sum = _simple_group_sum_spec(current.spec)
         closed_group = _closed_group_spec(current.spec)
         native_group_allowed = (
@@ -232,7 +267,8 @@ def _compile_relational_node(
             and input_node.source.capabilities.reiterable
         )
         key_selectors = tuple(
-            _normalize_direct_row_selector(selector) for _name, selector in current.spec.keys
+            _normalize_direct_row_selector(selector)
+            for _name, selector in current.spec.keys
         )
         keys = tuple(_compile_join_selector(selector) for selector in key_selectors)
         physical = GroupAggregatePhysicalNode(
@@ -242,13 +278,21 @@ def _compile_relational_node(
             input_node,
             tuple(name for name, _selector in current.spec.keys),
             keys,
-            (keys[0] if len(keys) == 1 else _compose_composite_selector(key_selectors, keys)),
+            (
+                keys[0]
+                if len(keys) == 1
+                else _compose_composite_selector(key_selectors, keys)
+            ),
             compile_aggregations(current.spec.aggregations),
             _spill_count_spec(current.spec),
             simple_sum,
             closed_group,
             _composite_count_sum_spec(current.spec),
-            (_native_fixed_i64_group_spec(closed_group) if native_group_allowed else None),
+            (
+                _native_fixed_i64_group_spec(closed_group)
+                if native_group_allowed
+                else None
+            ),
             _arrow_group_aggregate_spec(
                 closed_group,
                 simple_sum,
@@ -264,13 +308,19 @@ def _compile_relational_node(
             ),
             _native_pair_i64_expr_group_sum_spec(simple_sum, input_node, query),
             (_native_group_sum_spec(simple_sum) if native_group_allowed else None),
-            (_native_record_group_sum_spec(simple_sum) if native_group_allowed else None),
+            (
+                _native_record_group_sum_spec(simple_sum)
+                if native_group_allowed
+                else None
+            ),
             current.spec.partitions,
             None if current.spec.tempdir is None else str(current.spec.tempdir),
             current.spec.limits,
         )
     elif isinstance(current, GlobalAggregateNode):
-        input_node = _compile_relational_node(current.input, query, identifiers, compile_node)
+        input_node = _compile_relational_node(
+            current.input, query, identifiers, compile_node
+        )
         physical = GlobalAggregatePhysicalNode(
             (identifiers[id(current)],),
             query.logical.engine,
@@ -291,7 +341,9 @@ def _compile_relational_node(
     if not reversed_unary:
         return physical
     unary = tuple(reversed(reversed_unary))
-    stages = tuple(compile_node(identifiers[id(node)], node.operation) for node in unary)
+    stages = tuple(
+        compile_node(identifiers[id(node)], node.operation) for node in unary
+    )
     return PipelinePhysicalNode(
         tuple(identifiers[id(node)] for node in unary),
         query.logical.engine,

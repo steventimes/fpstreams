@@ -19,7 +19,7 @@ fn exact_tuple_row_group_sum_accepts_lists_and_preserves_first_key_identity() {
         let third = PyTuple::new(py, [equal_key.as_any(), third_value.as_any()]).unwrap();
 
         let list_source = PyList::new(py, [&first, &second, &third]).unwrap();
-        let list_groups = group_sum_i64_pairs(list_source.as_any(), 0, 1)
+        let list_groups = group_sum_i64_tuple_rows(list_source.as_any(), 0, 1, None)
             .unwrap()
             .unwrap();
         assert_eq!(list_groups.len(), 2);
@@ -29,7 +29,7 @@ fn exact_tuple_row_group_sum_accepts_lists_and_preserves_first_key_identity() {
         assert_eq!(list_groups[1].1, 5);
 
         let tuple_source = PyTuple::new(py, [&first, &second, &third]).unwrap();
-        let tuple_groups = group_sum_i64_pairs(tuple_source.as_any(), 0, 1)
+        let tuple_groups = group_sum_i64_tuple_rows(tuple_source.as_any(), 0, 1, None)
             .unwrap()
             .unwrap();
         assert_eq!(tuple_groups.len(), 2);
@@ -41,7 +41,7 @@ fn exact_tuple_row_group_sum_accepts_lists_and_preserves_first_key_identity() {
 }
 
 #[test]
-fn exact_pair_group_sum_v1_accepts_only_two_tuple_i64_rows_and_preserves_order_identity() {
+fn exact_pair_group_sum_accepts_only_two_tuple_i64_rows_and_preserves_order_identity() {
     Python::initialize();
     Python::attach(|py| {
         let first_key = pyo3::types::PyInt::new(py, 1_000_i64);
@@ -73,7 +73,7 @@ fn exact_pair_group_sum_v1_accepts_only_two_tuple_i64_rows_and_preserves_order_i
                 .unwrap()
                 .into_any(),
         ] {
-            let groups = group_sum_i64_exact_pairs_v1(source.as_any())
+            let groups = group_sum_i64_exact_pair_payload(source.as_any())
                 .unwrap()
                 .unwrap();
             assert_eq!(groups.len(), 2);
@@ -85,14 +85,14 @@ fn exact_pair_group_sum_v1_accepts_only_two_tuple_i64_rows_and_preserves_order_i
 
         let empty = PyList::empty(py);
         assert!(
-            group_sum_i64_exact_pairs_v1(empty.as_any())
+            group_sum_i64_exact_pair_payload(empty.as_any())
                 .unwrap()
                 .unwrap()
                 .is_empty()
         );
         let empty = PyTuple::empty(py);
         assert!(
-            group_sum_i64_exact_pairs_v1(empty.as_any())
+            group_sum_i64_exact_pair_payload(empty.as_any())
                 .unwrap()
                 .unwrap()
                 .is_empty()
@@ -102,7 +102,7 @@ fn exact_pair_group_sum_v1_accepts_only_two_tuple_i64_rows_and_preserves_order_i
         let one = PyTuple::new(py, [1_i64, 1_i64]).unwrap();
         let widened_source = PyList::new(py, [&maximum, &one]).unwrap();
         assert_eq!(
-            group_sum_i64_exact_pairs_v1(widened_source.as_any())
+            group_sum_i64_exact_pair_payload(widened_source.as_any())
                 .unwrap()
                 .unwrap()[0]
                 .1,
@@ -112,7 +112,7 @@ fn exact_pair_group_sum_v1_accepts_only_two_tuple_i64_rows_and_preserves_order_i
 }
 
 #[test]
-fn exact_pair_group_sum_v2_switches_to_the_final_dictionary_at_4096_groups() {
+fn exact_pair_group_sum_switches_to_the_final_dictionary_at_4096_groups() {
     Python::initialize();
     Python::attach(|py| {
         let output_name = PyString::new(py, "total");
@@ -120,10 +120,9 @@ fn exact_pair_group_sum_v2_switches_to_the_final_dictionary_at_4096_groups() {
         for key in 0..4_095_i64 {
             small.append((key, 1_i64)).unwrap();
         }
-        let (is_final, payload) =
-            group_sum_i64_exact_pairs_v2(small.as_any(), output_name.as_any())
-                .unwrap()
-                .unwrap();
+        let (is_final, payload) = group_sum_i64_exact_pairs(small.as_any(), output_name.as_any())
+            .unwrap()
+            .unwrap();
         assert!(!is_final);
         assert_eq!(
             payload.bind(py).cast_exact::<PyList>().unwrap().len(),
@@ -140,10 +139,9 @@ fn exact_pair_group_sum_v2_switches_to_the_final_dictionary_at_4096_groups() {
         }
         large.append((&equal_key, 1_i64)).unwrap();
 
-        let (is_final, payload) =
-            group_sum_i64_exact_pairs_v2(large.as_any(), output_name.as_any())
-                .unwrap()
-                .unwrap();
+        let (is_final, payload) = group_sum_i64_exact_pairs(large.as_any(), output_name.as_any())
+            .unwrap()
+            .unwrap();
 
         assert!(is_final);
         let result = payload.bind(py).cast_exact::<PyDict>().unwrap();
@@ -199,7 +197,7 @@ fn pair_expression_group_sum_preserves_arithmetic_order_and_widens_totals() {
                 .unwrap()
                 .into_any(),
         ] {
-            let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows_v1(
+            let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows(
                 source.as_any(),
                 key_modulo_three.clone(),
                 value_identity.clone(),
@@ -235,7 +233,7 @@ fn pair_expression_group_sum_preserves_arithmetic_order_and_widens_totals() {
         )
         .unwrap();
         let identity_source = PyList::new(py, [&first_identity_row, &equal_identity_row]).unwrap();
-        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows_v1(
+        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows(
             identity_source.as_any(),
             vec![(19, 0), (1, 1_000_000_000_000), (6, 0)],
             value_identity.clone(),
@@ -255,7 +253,7 @@ fn pair_expression_group_sum_preserves_arithmetic_order_and_widens_totals() {
             [(-7_i64, -7_i64), (-8, -8), (-1, -1), (7, 7), (8, 8), (1, 1)],
         )
         .unwrap();
-        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows_v1(
+        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows(
             negatives.as_any(),
             vec![(19, 0), (1, 3), (5, 0)],
             vec![(0, 0), (1, -3), (6, 0)],
@@ -297,7 +295,7 @@ fn pair_expression_group_sum_declines_unsafe_rows_and_checked_programs() {
             huge_source.into_any(),
         ] {
             assert!(
-                crate::relational::group_sum_i64_pair_expr_rows_v1(
+                crate::relational::group_sum_i64_pair_expr_rows(
                     source.as_any(),
                     key_identity.clone(),
                     value_identity.clone(),
@@ -311,7 +309,7 @@ fn pair_expression_group_sum_declines_unsafe_rows_and_checked_programs() {
 
         let key_overflow = PyList::new(py, [(i64::MAX, 1_i64)]).unwrap();
         assert!(
-            crate::relational::group_sum_i64_pair_expr_rows_v1(
+            crate::relational::group_sum_i64_pair_expr_rows(
                 key_overflow.as_any(),
                 vec![(19, 0), (1, 1), (2, 0)],
                 value_identity.clone(),
@@ -323,7 +321,7 @@ fn pair_expression_group_sum_declines_unsafe_rows_and_checked_programs() {
         );
         let value_overflow = PyList::new(py, [(1_i64, i64::MIN)]).unwrap();
         assert!(
-            crate::relational::group_sum_i64_pair_expr_rows_v1(
+            crate::relational::group_sum_i64_pair_expr_rows(
                 value_overflow.as_any(),
                 key_identity.clone(),
                 vec![(0, 0), (7, 0)],
@@ -335,7 +333,7 @@ fn pair_expression_group_sum_declines_unsafe_rows_and_checked_programs() {
         );
         let valid_source = PyList::new(py, [&valid]).unwrap();
         assert!(
-            crate::relational::group_sum_i64_pair_expr_rows_v1(
+            crate::relational::group_sum_i64_pair_expr_rows(
                 valid_source.as_any(),
                 vec![(19, 0), (1, 0), (6, 0)],
                 value_identity.clone(),
@@ -349,7 +347,7 @@ fn pair_expression_group_sum_declines_unsafe_rows_and_checked_programs() {
         let empty = PyList::empty(py);
         for boolean_program in [vec![(19, 0), (1, 0), (8, 0)], vec![(19, 0), (16, 0)]] {
             assert!(
-                crate::relational::group_sum_i64_pair_expr_rows_v1(
+                crate::relational::group_sum_i64_pair_expr_rows(
                     empty.as_any(),
                     boolean_program,
                     value_identity.clone(),
@@ -374,7 +372,7 @@ fn pair_expression_group_sum_switches_to_final_rows_at_4096_groups() {
         for key in 0..4_095_i64 {
             small.append((key, 0_i64)).unwrap();
         }
-        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows_v1(
+        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows(
             small.as_any(),
             vec![(19, 0), (1, 1), (2, 0)],
             vec![(1, 1)],
@@ -403,7 +401,7 @@ fn pair_expression_group_sum_switches_to_final_rows_at_4096_groups() {
         for key in 0..4_096_i64 {
             large.append((key, 0_i64)).unwrap();
         }
-        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows_v1(
+        let (is_final_rows, payload) = crate::relational::group_sum_i64_pair_expr_rows(
             large.as_any(),
             vec![(19, 0), (1, 1), (2, 0)],
             vec![(1, 1)],
@@ -438,7 +436,7 @@ fn pair_expression_group_sum_switches_to_final_rows_at_4096_groups() {
 }
 
 #[test]
-fn exact_pair_group_sum_v1_declines_nonexact_or_non_i64_pair_shapes_without_protocol_calls() {
+fn exact_pair_group_sum_declines_nonexact_or_non_i64_pair_shapes_without_protocol_calls() {
     Python::initialize();
     Python::attach(|py| {
         let fixture = PyModule::from_code(
@@ -483,7 +481,7 @@ fn exact_pair_group_sum_v1_declines_nonexact_or_non_i64_pair_shapes_without_prot
 
         let loose_wide = PyList::new(py, [&wide]).unwrap();
         assert_eq!(
-            group_sum_i64_pairs(loose_wide.as_any(), 0, 1)
+            group_sum_i64_tuple_rows(loose_wide.as_any(), 0, 1, None)
                 .unwrap()
                 .unwrap()[0]
                 .1,
@@ -491,7 +489,7 @@ fn exact_pair_group_sum_v1_declines_nonexact_or_non_i64_pair_shapes_without_prot
         );
         let late_wide = PyList::new(py, [&valid, &wide]).unwrap();
         assert!(
-            group_sum_i64_exact_pairs_v1(late_wide.as_any())
+            group_sum_i64_exact_pair_payload(late_wide.as_any())
                 .unwrap()
                 .is_none()
         );
@@ -508,19 +506,19 @@ fn exact_pair_group_sum_v1_declines_nonexact_or_non_i64_pair_shapes_without_prot
         ] {
             let source = PyList::new(py, [&row]).unwrap();
             assert!(
-                group_sum_i64_exact_pairs_v1(source.as_any())
+                group_sum_i64_exact_pair_payload(source.as_any())
                     .unwrap()
                     .is_none()
             );
         }
 
         assert!(
-            group_sum_i64_exact_pairs_v1(outer_list_subclass.as_any())
+            group_sum_i64_exact_pair_payload(outer_list_subclass.as_any())
                 .unwrap()
                 .is_none()
         );
         assert!(
-            group_sum_i64_exact_pairs_v1(outer_tuple_subclass.as_any())
+            group_sum_i64_exact_pair_payload(outer_tuple_subclass.as_any())
                 .unwrap()
                 .is_none()
         );
@@ -566,7 +564,7 @@ fn exact_pair_group_sum_v1_declines_nonexact_or_non_i64_pair_shapes_without_prot
             0
         );
         assert!(
-            group_sum_i64_exact_pairs_v1(py.None().bind(py))
+            group_sum_i64_exact_pair_payload(py.None().bind(py))
                 .unwrap()
                 .is_none()
         );

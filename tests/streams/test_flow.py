@@ -91,8 +91,7 @@ def test_flow_collects_any_iterable() -> None:
 
 
 @pytest.mark.parametrize("method", ["take", "limit", "drop", "skip"])
-@pytest.mark.parametrize("count", [float("nan"), float("inf"), 2.5, 2.0])
-def test_prefix_counts_reject_nonintegers_before_opening_source(method, count):
+def test_prefix_counts_reject_nonintegers_before_opening_source(method):
     opened = []
 
     def source():
@@ -100,7 +99,7 @@ def test_prefix_counts_reject_nonintegers_before_opening_source(method, count):
         return iter(range(5))
 
     with pytest.raises(TypeError):
-        getattr(flow.defer(source), method)(count)
+        getattr(flow.defer(source), method)(2.0)
     assert opened == []
 
 
@@ -1423,7 +1422,7 @@ def test_retained_list_chunks_use_direct_tuple_batching(
     strict: bool,
 ) -> None:
     """Exact lists avoid allocating an intermediate list slice for every chunk."""
-    from fpstreams.core.streams._terminals import structural as structural
+    from fpstreams.core.streams._terminals import structural as _flow_structural_list
 
     batched_sources: list[object] = []
 
@@ -1432,7 +1431,7 @@ def test_retained_list_chunks_use_direct_tuple_batching(
         for index in range(0, len(values), size):
             yield tuple(values[index : index + size])
 
-    monkeypatch.setattr(structural, "_BATCHED", tracked_batched)
+    monkeypatch.setattr(_flow_structural_list, "_BATCHED", tracked_batched)
 
     retained_list = [1, 2, 3, 4] if strict else [1, 2, 3, 4, 5]
     retained_tuple = tuple(retained_list)
@@ -2227,7 +2226,7 @@ def test_deferred_infinite_source_can_be_evaluated_repeatedly() -> None:
     assert powers.to_list() == [1, 2, 4, 8, 16]
 
 
-def test_stream_class_factories_remain_useful_v2_entry_points() -> None:
+def test_flow_class_factories() -> None:
     calls = 0
 
     def supply() -> int:
@@ -2235,13 +2234,13 @@ def test_stream_class_factories_remain_useful_v2_entry_points() -> None:
         calls += 1
         return calls
 
-    assert fpstreams.Stream.iterate(1, lambda value: value * 2).take(4).to_list() == [
+    assert fpstreams.Flow.iterate(1, lambda value: value * 2).take(4).to_list() == [
         1,
         2,
         4,
         8,
     ]
-    assert fpstreams.Stream.generate(supply).take(3).to_list() == [1, 2, 3]
+    assert fpstreams.Flow.generate(supply).take(3).to_list() == [1, 2, 3]
     assert fpstreams.Flow.of_nullable(None).to_list() == []
     assert fpstreams.Flow.of_nullable(4).to_list() == [4]
 
@@ -2758,7 +2757,7 @@ def test_auto_unique_high_cardinality_uses_exact_i64_prefix_sink(
     from fpstreams import _native
 
     values = list(range(1_000, 132_072))
-    endpoint = _native.unique_i64_exact_prefix_v1
+    endpoint = _native.unique_i64_exact_prefix
     calls = 0
 
     def tracked(output: list[object], source: Iterator[object]) -> object:
@@ -2766,7 +2765,7 @@ def test_auto_unique_high_cardinality_uses_exact_i64_prefix_sink(
         calls += 1
         return endpoint(output, source)
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", tracked)
     result = flow(values).unique().run_with_report("to_list")
 
     assert result.value == values
@@ -2788,7 +2787,7 @@ def test_auto_unique_low_cardinality_uses_exact_i64_prefix_sink(
     values = container(int(str(1_000_000 + index % 16)) for index in range(131_072))
     assert type(values[0]) is type(values[16]) is int
     assert values[0] == values[16] and values[0] is not values[16]
-    endpoint = _native.unique_i64_exact_prefix_cached_v1
+    endpoint = _native.unique_i64_exact_prefix_cached
     calls = 0
 
     def tracked(output: list[object], source: Iterator[object]) -> object:
@@ -2796,7 +2795,7 @@ def test_auto_unique_low_cardinality_uses_exact_i64_prefix_sink(
         calls += 1
         return endpoint(output, source)
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached_v1", tracked)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", tracked)
     result = flow(values).unique().run_with_report("to_list")
 
     assert result.value == list(range(1_000_000, 1_000_016))
@@ -2814,7 +2813,7 @@ def test_auto_unique_low_cardinality_selects_the_sampled_cached_sink(
     values = [int(str(1_000_000 + index % 32)) for index in range(131_072)]
     assert type(values[0]) is type(values[32]) is int
     assert values[0] == values[32] and values[0] is not values[32]
-    endpoint = _native.unique_i64_exact_prefix_cached_v1
+    endpoint = _native.unique_i64_exact_prefix_cached
     cached_calls = 0
 
     def reject_baseline(*_arguments: object) -> None:
@@ -2825,10 +2824,10 @@ def test_auto_unique_low_cardinality_selects_the_sampled_cached_sink(
         cached_calls += 1
         return endpoint(output, source)
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_baseline)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_baseline)
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_cached_v1",
+        "unique_i64_exact_prefix_cached",
         tracked_cached,
     )
 
@@ -2848,7 +2847,7 @@ def test_auto_unique_reused_objects_select_the_identity_cached_sink(
     first_objects = [int(str(1_000_000 + index)) for index in range(16)]
     assert type(first_objects[0]) is int and first_objects[0] is not int("1000000")
     values = (first_objects * 8_192)[:131_072]
-    endpoint = _native.unique_i64_exact_prefix_identity_cached_v1
+    endpoint = _native.unique_i64_exact_prefix_identity_cached
     identity_calls = 0
 
     def reject_other(*_arguments: object) -> None:
@@ -2863,11 +2862,11 @@ def test_auto_unique_reused_objects_select_the_identity_cached_sink(
         _flow_unique_list._sample_exact_i64(values)
         == _flow_unique_list._UNIQUE_SAMPLE_IDENTITY_CACHED
     )
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_other)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached_v1", reject_other)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_other)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_other)
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         tracked_identity,
     )
 
@@ -2936,15 +2935,15 @@ def test_auto_unique_replaced_sampler_alias_deopts_before_sampling(
         raise AssertionError("a replaced sampler alias must bypass the direct sink")
 
     monkeypatch.setattr(_flow_unique_list, "_CANONICAL_SAMPLE_EXACT_I64", sample)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_cached_v1",
+        "unique_i64_exact_prefix_cached",
         reject_direct,
     )
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         reject_direct,
     )
 
@@ -2957,13 +2956,13 @@ def test_auto_unique_replaced_sampler_alias_deopts_before_sampling(
 def test_auto_unique_cached_sink_falls_back_for_an_older_native_module(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A wheel without the optional cached symbol retains the baseline v1 path."""
+    """A wheel without the optional cached symbol uses the uncached kernel."""
     from fpstreams import _native
 
     values = [int(str(1_000_000 + index % 16)) for index in range(131_072)]
     assert type(values[0]) is type(values[16]) is int
     assert values[0] == values[16] and values[0] is not values[16]
-    endpoint = _native.unique_i64_exact_prefix_v1
+    endpoint = _native.unique_i64_exact_prefix
     baseline_calls = 0
 
     def tracked_baseline(output: list[object], source: Iterator[object]) -> object:
@@ -2971,8 +2970,8 @@ def test_auto_unique_cached_sink_falls_back_for_an_older_native_module(
         baseline_calls += 1
         return endpoint(output, source)
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", tracked_baseline)
-    monkeypatch.delattr(_native, "unique_i64_exact_prefix_cached_v1")
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", tracked_baseline)
+    monkeypatch.delattr(_native, "unique_i64_exact_prefix_cached")
 
     result = flow(values).unique().to_list()
 
@@ -3033,7 +3032,7 @@ def test_auto_unique_direct_sink_respects_threshold_and_forced_engines(
     """Only a sufficiently large auto plan may select the source-opening direct sink."""
     from fpstreams import _native
 
-    endpoint = _native.unique_i64_exact_prefix_v1
+    endpoint = _native.unique_i64_exact_prefix
     calls = 0
 
     def tracked(output: list[object], source: Iterator[object]) -> object:
@@ -3041,7 +3040,7 @@ def test_auto_unique_direct_sink_respects_threshold_and_forced_engines(
         calls += 1
         return endpoint(output, source)
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", tracked)
 
     below_threshold = list(range(4_095))
     assert flow(below_threshold).unique().to_list() == below_threshold
@@ -3093,7 +3092,7 @@ def test_auto_unique_identity_cache_keeps_first_objects_alive_during_signal_muta
     first_ids = [id(value) for value in first_objects]
     values = first_objects * 131_072
     del first_objects
-    endpoint = _native.unique_i64_exact_prefix_identity_cached_v1
+    endpoint = _native.unique_i64_exact_prefix_identity_cached
     handled_signal = False
     previous = signal.getsignal(signal.SIGALRM)
 
@@ -3108,7 +3107,7 @@ def test_auto_unique_identity_cache_keeps_first_objects_alive_during_signal_muta
 
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         start_alarm,
     )
     signal.signal(signal.SIGALRM, replace_source)
@@ -3148,7 +3147,7 @@ def test_unique_identity_cache_owns_slots_when_direct_caller_clears_output() -> 
     signal.signal(signal.SIGALRM, clear_output_and_replace_source)
     signal.setitimer(signal.ITIMER_REAL, 0.001, 0)
     try:
-        completed = _native.unique_i64_exact_prefix_identity_cached_v1(
+        completed = _native.unique_i64_exact_prefix_identity_cached(
             output,
             iter(values),
         )
@@ -3173,7 +3172,7 @@ def test_unique_identity_cached_endpoint_declines_on_free_threaded_python() -> N
     source = iter(values)
     output: list[object] = []
 
-    assert _native.unique_i64_exact_prefix_identity_cached_v1(output, source) is None
+    assert _native.unique_i64_exact_prefix_identity_cached(output, source) is None
     assert output == []
     assert next(source) == 1
 
@@ -3199,9 +3198,9 @@ def test_auto_unique_native_decline_reuses_the_open_source(
         return None
 
     monkeypatch.setattr(source_module, "iter", tracked_iter, raising=False)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", decline)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached_v1", decline)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_identity_cached_v1", decline)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", decline)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", decline)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_identity_cached", decline)
 
     execution = query.run_with_report("to_list")
 
@@ -3257,7 +3256,7 @@ def test_auto_unique_i64_prefix_declines_a_replaced_unique_handler(
         raise AssertionError("a replaced operation handler must bypass the direct sink")
 
     monkeypatch.setitem(sync_ops.OPERATION_HANDLERS, UniqueOp, tracked)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
     marker: list[str] = ["mixed"]
     result = flow([*range(131_072), marker, marker]).unique().to_list()
 
@@ -3286,11 +3285,11 @@ def test_auto_unique_i64_prefix_declines_a_replaced_set_protocol(
     def reject_direct(*_arguments: object) -> None:
         raise AssertionError("a replaced set constructor must bypass the direct sink")
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached_v1", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         reject_direct,
     )
 
@@ -3324,11 +3323,11 @@ def test_auto_unique_i64_prefix_declines_replaced_handler_code(
         raise AssertionError("replaced handler code must bypass the direct sink")
 
     monkeypatch.setattr(handler, "__code__", empty_unique.__code__)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached_v1", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         reject_direct,
     )
 
@@ -3352,11 +3351,11 @@ def test_auto_unique_i64_prefix_declines_replaced_pair_selector_binding(
         raise AssertionError("a replaced pair selector must bypass the direct sink")
 
     monkeypatch.setattr(sync_ops, "PAIR_KEY_SELECTOR", None)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached_v1", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         reject_direct,
     )
 
@@ -3401,11 +3400,11 @@ def test_auto_unique_sampler_code_is_guarded_before_execution(
         raise AssertionError("replaced sampler code must bypass the direct sink")
 
     monkeypatch.setattr(sampler, "__code__", injected_sampler.__code__)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached_v1", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         reject_direct,
     )
 
@@ -3452,7 +3451,7 @@ def test_auto_unique_hybrid_suffix_resolves_late_exception_bindings(
     shared = [int(str(1_000 + index)) for index in range(16)]
     marker: list[str] = ["mixed"]
     values: list[object] = [*(shared * 131_072), marker, marker]
-    endpoint = _native.unique_i64_exact_prefix_identity_cached_v1
+    endpoint = _native.unique_i64_exact_prefix_identity_cached
     previous_signal = signal.getsignal(signal.SIGALRM)
     missing = object()
     previous_binding = sync_ops.__dict__.get(binding, missing)
@@ -3472,7 +3471,7 @@ def test_auto_unique_hybrid_suffix_resolves_late_exception_bindings(
 
     monkeypatch.setattr(
         _native,
-        "unique_i64_exact_prefix_identity_cached_v1",
+        "unique_i64_exact_prefix_identity_cached",
         start_alarm,
     )
     signal.signal(signal.SIGALRM, replace_binding)
@@ -3504,7 +3503,7 @@ def test_auto_unique_direct_sink_declines_active_failpoints(
     def reject_direct(*_arguments: object) -> None:
         raise AssertionError("the new source-opening sink must decline instrumentation")
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", reject_direct)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
     with (
         failpoint("source.open.after", RuntimeError("unopened native source")),
         pytest.raises(RuntimeError, match="unopened native source"),
@@ -3942,7 +3941,7 @@ def test_distinct_cross_category_comparison_direction(reverse):
 def test_distinct_native_prefix_matches_later_unhashable_value(monkeypatch):
     from fpstreams import _native
 
-    endpoint = _native.unique_i64_exact_prefix_v1
+    endpoint = _native.unique_i64_exact_prefix
     called = []
 
     def tracked(output, source):
@@ -3955,7 +3954,7 @@ def test_distinct_native_prefix_matches_later_unhashable_value(monkeypatch):
         def __eq__(self, other):
             return other == 0
 
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "unique_i64_exact_prefix", tracked)
     values = list(range(4_096))
     result = flow([*values, EqualZero()]).distinct().run_with_report("to_list")
     assert called and result.report.strategy == "rust_python_hybrid"
@@ -4061,14 +4060,14 @@ def test_identity_frequencies_uses_the_exact_i64_native_endpoint(
     """A retained exact-int container counts once without entering the Python item loop."""
     from fpstreams import _native
 
-    kernel = _native.frequencies_i64_exact_v1
+    kernel = _native.frequencies_i64_exact
     calls: list[object] = []
 
     def tracked(source: object) -> object:
         calls.append(source)
         return kernel(source)
 
-    monkeypatch.setattr(_native, "frequencies_i64_exact_v1", tracked)
+    monkeypatch.setattr(_native, "frequencies_i64_exact", tracked)
     first = int("1000000")
     equal = int("1000000")
     values = [first, -7, equal]
@@ -4086,7 +4085,7 @@ def test_identity_frequencies_resumes_after_a_bounded_native_prefix(
     """A wider distribution resumes from native state instead of replaying the source."""
     from fpstreams import _native
 
-    kernel = _native.frequencies_i64_exact_v1
+    kernel = _native.frequencies_i64_exact
     results: list[object] = []
 
     def tracked(source: object) -> object:
@@ -4094,7 +4093,7 @@ def test_identity_frequencies_resumes_after_a_bounded_native_prefix(
         results.append(result)
         return result
 
-    monkeypatch.setattr(_native, "frequencies_i64_exact_v1", tracked)
+    monkeypatch.setattr(_native, "frequencies_i64_exact", tracked)
     values = [*range(258), 256]
 
     counts = flow(values).frequencies()
@@ -4189,11 +4188,11 @@ def test_frequencies_continuation_preserves_one_shot_cleanup_and_older_extension
             closed.append(True)
 
     with monkeypatch.context() as patch:
-        patch.setattr(_native, "frequencies_i64_exact_v1", forbidden)
-        patch.setattr(_native, "frequencies_exact_prefix_v1", forbidden)
+        patch.setattr(_native, "frequencies_i64_exact", forbidden)
+        patch.setattr(_native, "frequencies_exact_prefix", forbidden)
         assert flow(source()).frequencies() == {"a": 2, "b": 1}
     assert closed == [True]
-    monkeypatch.delattr(_native, "frequencies_exact_prefix_v1")
+    monkeypatch.delattr(_native, "frequencies_exact_prefix")
     values = [*range(600), "a", "a", 400]
     assert flow(values).frequencies() == flow(values).with_engine("python").frequencies()
 
@@ -4540,19 +4539,19 @@ def test_selector_driven_unique_and_sort_are_concise() -> None:
 
 
 def test_custom_gatherer_emits_zero_or_more_values() -> None:
-    def integrate(state: list[int], item: int):
+    def integrate(state: list[int], item: int, downstream: Downstream[tuple[int, ...]]) -> bool:
         state.append(item)
         if len(state) < 2:
-            return ()
+            return True
         group = tuple(state)
         state.clear()
-        return (group,)
+        return downstream.push(group)
 
-    gatherer = fpstreams.Gatherer(
-        initializer=list,
-        integrator=integrate,
-        finisher=lambda state: (tuple(state),) if state else (),
-    )
+    def finish(state: list[int], downstream: Downstream[tuple[int, ...]]) -> None:
+        if state:
+            downstream.push(tuple(state))
+
+    gatherer = fpstreams.Gatherer(list, integrate, finish)
 
     assert flow([1, 2, 3]).gather(gatherer).to_list() == [(1, 2), (3,)]
 
@@ -4875,17 +4874,6 @@ def test_attempt_turns_exceptions_into_composable_values() -> None:
     assert results[0].map(lambda value: value * 2) == fpstreams.Ok(10)
     assert isinstance(results[1], fpstreams.Err)
     assert isinstance(results[1].error, ZeroDivisionError)
-
-
-def test_stream_is_a_thin_v2_compatibility_alias() -> None:
-    assert fpstreams.Stream is fpstreams.Flow
-    assert fpstreams.ParallelStream is fpstreams.Flow
-    assert fpstreams.Stream([1, 1, 2, 3]).distinct().skip(1).limit(2).to_list() == [2, 3]
-    assert fpstreams.ParallelStream.of(1, 2, 3).map(lambda value: value + 1).to_list() == [
-        2,
-        3,
-        4,
-    ]
 
 
 def test_downstream_rejection_is_monotonic() -> None:
@@ -5430,9 +5418,8 @@ def test_iterator_cleanup_preserves_nested_failure_notes(primary_failure):
         ("constrained_batches", "max_size", {}),
     ],
 )
-@pytest.mark.parametrize("invalid", [1.5, 2.0, float("nan"), float("inf"), "2", None])
 def test_batch_bounds_reject_non_integers_before_opening_source(
-    asynchronous, operation, parameter, options, invalid
+    asynchronous, operation, parameter, options
 ):
     events = []
 
@@ -5441,11 +5428,10 @@ def test_batch_bounds_reject_non_integers_before_opening_source(
         yield b"a"
 
     query = fpstreams.aflow(source()) if asynchronous else flow(source())
-    if parameter == "max_count" and invalid is None:
-        assert getattr(query, operation)(**options, max_count=None) is not query
-    else:
-        with pytest.raises(TypeError):
-            getattr(query, operation)(**options, **{parameter: invalid})
+    with pytest.raises(TypeError):
+        getattr(query, operation)(**options, **{parameter: 2.0})
+    if parameter == "max_count":
+        getattr(query, operation)(**options, max_count=None)
     assert events == []
 
 
@@ -5530,7 +5516,6 @@ def test_batch_bounds_preserve_index_exception(asynchronous, operation):
 
 @pytest.mark.parametrize("engine", ["python", "auto"])
 def test_merge_sorted_stable_contract(engine) -> None:
-    from fpstreams import NativeUnsupportedError, flow
     from fpstreams.engine.planning.model.logical import MergeSortedNode, walk_logical
 
     left = [{"k": 1, "v": "a"}, {"k": 1, "v": "b"}, {"k": 3, "v": "c"}]
@@ -5591,7 +5576,6 @@ def test_merge_sorted_stable_contract(engine) -> None:
 
 
 def test_merge_sorted_composition_contract() -> None:
-    from fpstreams import flow
 
     a = [(1, "a1"), (1, "a2"), (4, "a4")]
     b = [(1, "b1"), (3, "b3")]

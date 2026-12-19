@@ -3,7 +3,7 @@
 use super::*;
 
 #[test]
-fn tuple_row_group_sum_v1_returns_identity_safe_pairs_below_the_final_rows_threshold() {
+fn tuple_row_group_sum_returns_identity_safe_pairs_below_the_final_rows_threshold() {
     Python::initialize();
     Python::attach(|py| {
         let first_key = pyo3::types::PyInt::new(py, 1_000_000_i64);
@@ -28,7 +28,7 @@ fn tuple_row_group_sum_v1_returns_identity_safe_pairs_below_the_final_rows_thres
         let key_name = PyString::new(py, "key");
         let output_name = PyString::new(py, "total");
 
-        let (is_final_rows, payload) = group_sum_i64_rows_v1(
+        let (is_final_rows, payload) = group_sum_i64_rows(
             source.as_any(),
             0,
             1,
@@ -48,7 +48,7 @@ fn tuple_row_group_sum_v1_returns_identity_safe_pairs_below_the_final_rows_thres
 }
 
 #[test]
-fn tuple_row_group_sum_v1_returns_final_rows_at_4096_groups_with_identity_and_order() {
+fn tuple_row_group_sum_returns_final_rows_at_4096_groups_with_identity_and_order() {
     Python::initialize();
     Python::attach(|py| {
         let first_key = pyo3::types::PyInt::new(py, 1_000_000_i64);
@@ -79,7 +79,7 @@ fn tuple_row_group_sum_v1_returns_final_rows_at_4096_groups_with_identity_and_or
         let key_name = PyString::new(py, "key");
         let output_name = PyString::new(py, "total");
 
-        let (is_final_rows, payload) = group_sum_i64_rows_v1(
+        let (is_final_rows, payload) = group_sum_i64_rows(
             source.as_any(),
             0,
             1,
@@ -131,7 +131,7 @@ fn tuple_row_group_sum_v1_returns_final_rows_at_4096_groups_with_identity_and_or
 }
 
 #[test]
-fn tuple_row_group_sum_v1_rejects_nonexact_field_names() {
+fn tuple_row_group_sum_rejects_nonexact_field_names() {
     Python::initialize();
     Python::attach(|py| {
         let source = PyList::new(py, [(1_i64, 2_i64)]).unwrap();
@@ -142,12 +142,12 @@ fn tuple_row_group_sum_v1_rejects_nonexact_field_names() {
             .unwrap();
 
         assert!(
-            group_sum_i64_rows_v1(source.as_any(), 0, 1, &field_subclass, output_name.as_any(),)
+            group_sum_i64_rows(source.as_any(), 0, 1, &field_subclass, output_name.as_any(),)
                 .unwrap()
                 .is_none()
         );
         assert!(
-            group_sum_i64_rows_v1(source.as_any(), 0, 1, key_name.as_any(), &field_subclass)
+            group_sum_i64_rows(source.as_any(), 0, 1, key_name.as_any(), &field_subclass)
                 .unwrap()
                 .is_none()
         );
@@ -155,7 +155,7 @@ fn tuple_row_group_sum_v1_rejects_nonexact_field_names() {
 }
 
 #[test]
-fn dict_row_group_sum_v1_returns_identity_safe_pairs_below_the_final_rows_threshold() {
+fn dict_row_group_sum_returns_identity_safe_pairs_below_the_final_rows_threshold() {
     Python::initialize();
     Python::attach(|py| {
         let first_key = pyo3::types::PyInt::new(py, 1_000_000_i64);
@@ -181,7 +181,7 @@ fn dict_row_group_sum_v1_returns_identity_safe_pairs_below_the_final_rows_thresh
         let key_name = PyString::new(py, "alias");
         let output_name = PyString::new(py, "total");
 
-        let (is_final_rows, payload) = group_sum_i64_dict_rows_v1(
+        let (is_final_rows, payload) = group_sum_i64_dict_rows(
             source.as_any(),
             key_field.as_any(),
             value_field.as_any(),
@@ -201,7 +201,7 @@ fn dict_row_group_sum_v1_returns_identity_safe_pairs_below_the_final_rows_thresh
 }
 
 #[test]
-fn dict_row_group_sum_v1_returns_aliased_final_rows_at_4096_groups() {
+fn dict_row_group_sum_returns_aliased_final_rows_at_4096_groups() {
     Python::initialize();
     Python::attach(|py| {
         let first_key = pyo3::types::PyInt::new(py, 1_000_000_i64);
@@ -227,7 +227,7 @@ fn dict_row_group_sum_v1_returns_aliased_final_rows_at_4096_groups() {
         let key_name = PyString::new(py, "alias");
         let output_name = PyString::new(py, "sum");
 
-        let (is_final_rows, payload) = group_sum_i64_dict_rows_v1(
+        let (is_final_rows, payload) = group_sum_i64_dict_rows(
             source.as_any(),
             key_field.as_any(),
             value_field.as_any(),
@@ -283,7 +283,7 @@ fn dict_row_group_sum_v1_returns_aliased_final_rows_at_4096_groups() {
 }
 
 #[test]
-fn dict_row_group_sum_v1_rejects_nonexact_output_field_names() {
+fn dict_row_group_sum_rejects_nonexact_output_field_names() {
     Python::initialize();
     Python::attach(|py| {
         let row = PyDict::new(py);
@@ -299,7 +299,7 @@ fn dict_row_group_sum_v1_rejects_nonexact_output_field_names() {
             .unwrap();
 
         assert!(
-            group_sum_i64_dict_rows_v1(
+            group_sum_i64_dict_rows(
                 source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -310,7 +310,7 @@ fn dict_row_group_sum_v1_rejects_nonexact_output_field_names() {
             .is_none()
         );
         assert!(
-            group_sum_i64_dict_rows_v1(
+            group_sum_i64_dict_rows(
                 source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -342,7 +342,7 @@ fn exact_dict_group_sum_preserves_first_key_identity_and_order() {
         let value_field = PyString::new(py, "value");
 
         let groups =
-            group_sum_i64_dict_rows(source.as_any(), key_field.as_any(), value_field.as_any())
+            group_sum_i64_dict_payload(source.as_any(), key_field.as_any(), value_field.as_any())
                 .unwrap()
                 .unwrap();
 
@@ -353,7 +353,7 @@ fn exact_dict_group_sum_preserves_first_key_identity_and_order() {
         assert_eq!(groups[1].1, 7);
 
         let tuple_source = PyTuple::new(py, [&first, &second, &third]).unwrap();
-        let tuple_groups = group_sum_i64_dict_rows(
+        let tuple_groups = group_sum_i64_dict_payload(
             tuple_source.as_any(),
             key_field.as_any(),
             value_field.as_any(),
@@ -378,7 +378,7 @@ fn exact_dict_group_sum_handles_same_and_equal_nonidentical_field_names() {
         let same_source = PyList::new(py, [&first, &second]).unwrap();
 
         let same_groups =
-            group_sum_i64_dict_rows(same_source.as_any(), amount.as_any(), amount.as_any())
+            group_sum_i64_dict_payload(same_source.as_any(), amount.as_any(), amount.as_any())
                 .unwrap()
                 .unwrap();
         assert_eq!(
@@ -400,7 +400,7 @@ fn exact_dict_group_sum_handles_same_and_equal_nonidentical_field_names() {
         row.set_item(&stored_value, 11_i64).unwrap();
         let source = PyList::new(py, [&row]).unwrap();
 
-        let groups = group_sum_i64_dict_rows(
+        let groups = group_sum_i64_dict_payload(
             source.as_any(),
             selected_key.as_any(),
             selected_value.as_any(),
@@ -438,7 +438,7 @@ fn exact_dict_group_sum_identity_cache_threshold_switches_to_numeric_grouping() 
         let value_field = PyString::new(py, "value");
 
         let groups =
-            group_sum_i64_dict_rows(source.as_any(), key_field.as_any(), value_field.as_any())
+            group_sum_i64_dict_payload(source.as_any(), key_field.as_any(), value_field.as_any())
                 .unwrap()
                 .unwrap();
 
@@ -486,7 +486,7 @@ fn exact_dict_group_sum_identity_cache_collisions_remain_numeric_misses() {
         let value_field = PyString::new(py, "value");
 
         let groups =
-            group_sum_i64_dict_rows(source.as_any(), key_field.as_any(), value_field.as_any())
+            group_sum_i64_dict_payload(source.as_any(), key_field.as_any(), value_field.as_any())
                 .unwrap()
                 .unwrap();
 
@@ -516,7 +516,7 @@ fn exact_dict_group_sum_identity_cache_hit_still_validates_each_value() {
         let value_field = PyString::new(py, "value");
 
         let groups =
-            group_sum_i64_dict_rows(source.as_any(), key_field.as_any(), value_field.as_any())
+            group_sum_i64_dict_payload(source.as_any(), key_field.as_any(), value_field.as_any())
                 .unwrap()
                 .unwrap();
         assert_eq!(groups.len(), 1);
@@ -525,7 +525,7 @@ fn exact_dict_group_sum_identity_cache_hit_still_validates_each_value() {
 
         second.set_item("value", true).unwrap();
         assert!(
-            group_sum_i64_dict_rows(source.as_any(), key_field.as_any(), value_field.as_any())
+            group_sum_i64_dict_payload(source.as_any(), key_field.as_any(), value_field.as_any())
                 .unwrap()
                 .is_none()
         );
@@ -533,7 +533,7 @@ fn exact_dict_group_sum_identity_cache_hit_still_validates_each_value() {
 }
 
 #[test]
-fn exact_dict_group_sum_migrates_compact_slots_to_sparse_extreme_keys() {
+fn exact_dict_group_sum_switches_compact_slots_to_sparse_extreme_keys() {
     Python::initialize();
     Python::attach(|py| {
         let rows = [(0_i64, 1_i64), (3, 2), (i64::MAX, 4), (-7, 5), (0, 6)]
@@ -550,7 +550,7 @@ fn exact_dict_group_sum_migrates_compact_slots_to_sparse_extreme_keys() {
         let value_field = PyString::new(py, "value");
 
         let groups =
-            group_sum_i64_dict_rows(source.as_any(), key_field.as_any(), value_field.as_any())
+            group_sum_i64_dict_payload(source.as_any(), key_field.as_any(), value_field.as_any())
                 .unwrap()
                 .unwrap();
         let values = groups
@@ -582,7 +582,7 @@ fn exact_dict_group_sum_rejects_wide_rows_at_every_position() {
 
         let boundary_source = PyList::new(py, [&boundary]).unwrap();
         assert!(
-            group_sum_i64_dict_rows(
+            group_sum_i64_dict_payload(
                 boundary_source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -593,7 +593,7 @@ fn exact_dict_group_sum_rejects_wide_rows_at_every_position() {
 
         let wide_first = PyList::new(py, [&wide]).unwrap();
         assert!(
-            group_sum_i64_dict_rows(
+            group_sum_i64_dict_payload(
                 wide_first.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -604,9 +604,13 @@ fn exact_dict_group_sum_rejects_wide_rows_at_every_position() {
 
         let late_wide = PyList::new(py, [&boundary, &wide]).unwrap();
         assert!(
-            group_sum_i64_dict_rows(late_wide.as_any(), key_field.as_any(), value_field.as_any(),)
-                .unwrap()
-                .is_none()
+            group_sum_i64_dict_payload(
+                late_wide.as_any(),
+                key_field.as_any(),
+                value_field.as_any(),
+            )
+            .unwrap()
+            .is_none()
         );
     });
 }
@@ -623,7 +627,7 @@ fn exact_dict_group_sum_rejects_unsupported_values_and_shapes() {
         boolean.set_item("value", 1_i64).unwrap();
         let boolean_source = PyList::new(py, [&boolean]).unwrap();
         assert!(
-            group_sum_i64_dict_rows(
+            group_sum_i64_dict_payload(
                 boolean_source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -638,7 +642,7 @@ fn exact_dict_group_sum_rejects_unsupported_values_and_shapes() {
         oversized.set_item("value", huge).unwrap();
         let oversized_source = PyTuple::new(py, [&oversized]).unwrap();
         assert!(
-            group_sum_i64_dict_rows(
+            group_sum_i64_dict_payload(
                 oversized_source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -649,7 +653,7 @@ fn exact_dict_group_sum_rejects_unsupported_values_and_shapes() {
 
         let non_record_source = PyList::new(py, [1_i64]).unwrap();
         assert!(
-            group_sum_i64_dict_rows(
+            group_sum_i64_dict_payload(
                 non_record_source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -662,7 +666,7 @@ fn exact_dict_group_sum_rejects_unsupported_values_and_shapes() {
             .eval(c"type('Field', (str,), {})('key')", None, None)
             .unwrap();
         assert!(
-            group_sum_i64_dict_rows(
+            group_sum_i64_dict_payload(
                 boolean_source.as_any(),
                 &selector_subclass,
                 value_field.as_any(),
@@ -690,7 +694,7 @@ fn exact_dict_group_sum_checks_all_keys_before_selector_lookup() {
         let value_field = PyString::new(py, "value");
 
         assert!(
-            group_sum_i64_dict_rows(source.as_any(), key_field.as_any(), value_field.as_any(),)
+            group_sum_i64_dict_payload(source.as_any(), key_field.as_any(), value_field.as_any(),)
                 .unwrap()
                 .is_none()
         );

@@ -90,7 +90,9 @@ class AsyncSwitchMapNode(AsyncPhysicalNode):
 class AsyncTimerNode(AsyncPhysicalNode):
     """One timer-driven operation; timer ownership is supplied by its executor."""
 
-    operation: _Timeout | _Debounce | _BufferTimeout | _SessionWindow | _Delay | _Throttle
+    operation: (
+        _Timeout | _Debounce | _BufferTimeout | _SessionWindow | _Delay | _Throttle
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,7 +149,9 @@ def compile_async_query(query: AsyncQuery) -> AsyncPhysicalPlan:
             index = end
             continue
         if isinstance(operation, _MapAsync):
-            node: AsyncPhysicalNode = AsyncMapNode((index,), "map_concurrent", operation)
+            node: AsyncPhysicalNode = AsyncMapNode(
+                (index,), "map_concurrent", operation
+            )
         elif isinstance(operation, _Merge):
             node = AsyncMergeNode((index,), "merge", operation)
         elif isinstance(operation, _CombineLatest):
@@ -160,8 +164,12 @@ def compile_async_query(query: AsyncQuery) -> AsyncPhysicalPlan:
             node = AsyncPrefetchNode((index,), "prefetch", operation)
         elif isinstance(operation, _SessionWindow):
             node = AsyncTimerNode((index,), "session_window", operation)
-        elif isinstance(operation, (_Timeout, _Debounce, _BufferTimeout, _Delay, _Throttle)):
-            node = AsyncTimerNode((index,), type(operation).__name__.removeprefix("_"), operation)
+        elif isinstance(
+            operation, (_Timeout, _Debounce, _BufferTimeout, _Delay, _Throttle)
+        ):
+            node = AsyncTimerNode(
+                (index,), type(operation).__name__.removeprefix("_"), operation
+            )
         else:
             node = AsyncSerialOperationNode(
                 (index,), type(operation).__name__.removeprefix("_"), operation

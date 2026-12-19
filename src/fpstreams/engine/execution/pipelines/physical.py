@@ -15,9 +15,11 @@ from fpstreams.engine.execution.pairs.dictionary import (
     consume_pair_side_filter_to_dict,
     is_canonical_pair_dict_consumer,
 )
-from fpstreams.engine.execution.pipelines.sync import execute_operations, open_operations
+from fpstreams.engine.execution.pipelines.sync import (
+    execute_operations,
+    open_operations,
+)
 from fpstreams.engine.physical.plan import (
-    BackendPayload,
     CompiledExpressionPhysicalNode,
     PhysicalNode,
     PhysicalPlan,
@@ -25,7 +27,10 @@ from fpstreams.engine.physical.plan import (
     SortPhysicalNode,
     SortStrategy,
 )
-from fpstreams.engine.planning.backends.arrow import RowStageDescriptor, _register_row_stage
+from fpstreams.engine.planning.backends.arrow import (
+    RowStageDescriptor,
+    _register_row_stage,
+)
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
@@ -94,7 +99,9 @@ def operations_from_physical_nodes(
                     and type(evaluator) is FunctionType
                     else evaluator
                 )
-                operations.append(FilterOp(predicate, node.operation.negate, node.operation.name))
+                operations.append(
+                    FilterOp(predicate, node.operation.negate, node.operation.name)
+                )
             else:
                 raise PhysicalExecutionError(
                     f"unsupported compiled operation {type(node.operation).__name__}"
@@ -114,12 +121,13 @@ def _is_direct_streaming_python_plan(plan: PhysicalPlan) -> bool:
         and plan.root is None
         and plan.engine == "python"
         and plan.decision.selected_engine == "python"
-        and isinstance(payload, BackendPayload)
+        and payload is not None
         and payload.arrow_prefix is None
         and payload.native_decision is not None
         and payload.native_decision.engine == "python"
         and all(
-            type(node) is RowPhysicalNode and node.engine == "python-row" for node in plan.nodes
+            type(node) is RowPhysicalNode and node.engine == "python-row"
+            for node in plan.nodes
         )
     )
 
@@ -136,7 +144,9 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
             try_consume_pair_unique_to_dict,
             try_consume_pair_value_filter_to_dict,
         )
-        from fpstreams.engine.execution.pairs.row_filter import try_consume_pair_row_filter_to_dict
+        from fpstreams.engine.execution.pairs.row_filter import (
+            try_consume_pair_row_filter_to_dict,
+        )
 
         operations = operations_from_physical_nodes(plan.nodes)
         handled, result = try_consume_pair_unique_to_dict(
@@ -171,7 +181,9 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
         active_error: BaseException | None = None
         try:
             operations = operations_from_physical_nodes(plan.nodes)
-            from fpstreams.engine.execution.pairs.dictionary import prepare_pair_value_map_to_dict
+            from fpstreams.engine.execution.pairs.dictionary import (
+                prepare_pair_value_map_to_dict,
+            )
 
             pair_value_map_snapshot = prepare_pair_value_map_to_dict(
                 plan,
@@ -225,7 +237,9 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                     ):
                         pair_filter = tail.predicate
             prefix = (
-                operations[:-1] if pair_map is not None or pair_filter is not None else operations
+                operations[:-1]
+                if pair_map is not None or pair_filter is not None
+                else operations
             )
             with open_operations(source_iterator, prefix, runtime=runtime) as iterator:
                 if pair_map is not None and pair_consumer is not None:
@@ -246,7 +260,9 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                         return cast(R, mapped)
                     return cast(
                         R,
-                        consume_pair_map_to_dict(iterator, pair_map, pair_consumer.policy),
+                        consume_pair_map_to_dict(
+                            iterator, pair_map, pair_consumer.policy
+                        ),
                     )
                 if pair_filter is not None and pair_consumer is not None:
                     if pair_filter.target == "row":
@@ -294,15 +310,15 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
         return consumer(iterator)
 
 
-def execute_physical(plan: PhysicalPlan, runtime: QueryRuntime | None = None) -> Iterator[Any]:
+def execute_physical(
+    plan: PhysicalPlan, runtime: QueryRuntime | None = None
+) -> Iterator[Any]:
     """Execute one already-selected physical plan and close its query runtime."""
     active_runtime = runtime or QueryRuntime()
     relation_values: Callable[[], Iterator[Any]] | None = None
     operations: tuple[Operation, ...] = ()
     try:
         payload = plan.backend_payload
-        if payload is not None and not isinstance(payload, BackendPayload):
-            raise PhysicalExecutionError(f"unknown backend payload {type(payload).__name__}")
         if plan.root is not None:
             from fpstreams.engine.execution.relational import execute_relational
 
@@ -345,8 +361,8 @@ def execute_physical(plan: PhysicalPlan, runtime: QueryRuntime | None = None) ->
         else:
             yield from execute(
                 Pipeline(plan.source, operations, plan.engine, plan.parallel),
-                decision=None if payload is None else payload.native_decision,
-                arrow_prefix=None if payload is None else payload.arrow_prefix,
+                decision=payload.native_decision,
+                arrow_prefix=payload.arrow_prefix,
                 runtime=active_runtime,
             )
 

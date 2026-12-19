@@ -2327,7 +2327,7 @@ def test_pair_value_filter_uses_the_retained_native_prefix(
         return None
 
     monkeypatch.setattr(
-        _native, f"pair_{kind}_value_filter_to_dict_exact_prefix_v1", observed, raising=False
+        _native, f"pair_{kind}_value_filter_to_dict_exact_prefix", observed, raising=False
     )
     if kind == "i64":
         values = _sequential_native_pairs()
@@ -2352,7 +2352,7 @@ def test_pair_row_expression_filter_to_dict_uses_the_native_prefix(
     policy: str,
 ) -> None:
     """A retained i64 pair expression should fuse filtering with dictionary collection."""
-    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix_v1")
+    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
 
     values = [(index % 10_007, index) for index in range(140_000)]
     expression = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
@@ -2381,7 +2381,7 @@ def test_pair_row_expression_filter_reuses_a_trusted_python_program(
     observe_native: Callable[[str], list[int]],
 ) -> None:
     """A canonical RowProgram remains eligible after the same expression runs in Python."""
-    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix_v1")
+    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
 
     values = [(index % 37, index) for index in range(256)]
     expression = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
@@ -2410,7 +2410,7 @@ def test_pair_row_expression_filter_matches_python_across_general_shapes(
     expression_factory: Callable[[], Any],
 ) -> None:
     """Native pair filtering supports different predicate expressions."""
-    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix_v1")
+    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
 
     values = [(index - 128, index - 192) for index in range(257)]
     expression = expression_factory()
@@ -2431,7 +2431,7 @@ def test_pair_row_expression_filter_native_threshold_is_128_rows(
     """The measured crossover selects 128 retained rows without timing assertions."""
     from fpstreams import _native
 
-    endpoint = _native.pair_i64_row_filter_to_dict_exact_prefix_v1
+    endpoint = _native.pair_i64_row_filter_to_dict_exact_prefix
     native_sizes: list[int] = []
     current_size = 0
 
@@ -2439,7 +2439,7 @@ def test_pair_row_expression_filter_native_threshold_is_128_rows(
         native_sizes.append(current_size)
         return endpoint(*arguments)
 
-    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix_v1", observed)
+    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix", observed)
     for size in (127, 128):
         current_size = size
         rows = [(index, index + 1) for index in range(size)]
@@ -2482,7 +2482,7 @@ def test_pair_row_expression_filter_rejects_mutated_cached_program(
         object.__setattr__(program, "expression", lambda _row: False)
     else:
         monkeypatch.setattr(RowProgram, "__call__", lambda _self, _row: False)
-    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix_v1", unexpected)
+    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix", unexpected)
 
     values = [(index, index + 1) for index in range(128)]
     result = fpstreams.pairs(values).filter_pairs(expression).to_dict(on_duplicate="last")
@@ -2501,7 +2501,7 @@ def test_pair_row_expression_native_boundary_resumes_python_on_the_same_source(
     """An i64 boundary must be evaluated once by Python before the untouched suffix."""
     from fpstreams import _native
 
-    endpoint = _native.pair_i64_row_filter_to_dict_exact_prefix_v1
+    endpoint = _native.pair_i64_row_filter_to_dict_exact_prefix
     boundaries: list[object] = []
 
     def observed(*arguments: object) -> object:
@@ -2510,7 +2510,7 @@ def test_pair_row_expression_native_boundary_resumes_python_on_the_same_source(
             boundaries.append(result[0])
         return result
 
-    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix_v1", observed)
+    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix", observed)
     values = [(index, index + 1) for index in range(2_048)]
     boundary = (2**70, 5)
     values.extend((boundary, (7, 9), (11, 13)))
@@ -2537,7 +2537,7 @@ def test_pair_row_expression_duplicate_error_stays_on_the_python_sink(
     def unexpected(*_arguments: object) -> object:
         raise AssertionError("duplicate-error collection must not enter the native sink")
 
-    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix_v1", unexpected)
+    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix", unexpected)
     values = [(index, index) for index in range(1_024)] + [(0, 2)]
     expression = (fpstreams.col(0) + fpstreams.col(1)) % 2 == 0
 
@@ -2621,9 +2621,9 @@ def test_pair_value_filter_rejects_a_mismatched_cached_evaluator(
         raise AssertionError("a mismatched evaluator must retain canonical Python execution")
 
     endpoint = (
-        "pair_i64_value_filter_to_dict_exact_prefix_v1"
+        "pair_i64_value_filter_to_dict_exact_prefix"
         if isinstance(expression, Expr)
-        else "pair_f64_value_filter_to_dict_exact_prefix_v1"
+        else "pair_f64_value_filter_to_dict_exact_prefix"
     )
     monkeypatch.setattr(_native, endpoint, unexpected)
 
@@ -2655,7 +2655,7 @@ def test_pair_value_filter_reuses_the_predicate_snapshotted_before_native_entry(
 
     monkeypatch.setattr(
         _native,
-        "pair_i64_value_filter_to_dict_exact_prefix_v1",
+        "pair_i64_value_filter_to_dict_exact_prefix",
         mutate_at_boundary,
     )
 
@@ -2671,7 +2671,7 @@ def test_pair_value_filter_native_preserves_first_key_and_selected_value_identit
     policy: str,
 ) -> None:
     """Native duplicate handling retains the canonical key and selected value objects."""
-    calls = observe_native("pair_i64_value_filter_to_dict_exact_prefix_v1")
+    calls = observe_native("pair_i64_value_filter_to_dict_exact_prefix")
 
     first_key = "".join(("identity-", "key"))
     equal_key = "".join(("identity", "-key"))
@@ -2698,7 +2698,7 @@ def test_pair_value_filter_native_boundary_resumes_bool_subclass_and_bigint_once
     observe_native: Callable[[str], list[int]],
 ) -> None:
     """An incompatible value starts one Python suffix without replaying its row."""
-    calls = observe_native("pair_i64_value_filter_to_dict_exact_prefix_v1")
+    calls = observe_native("pair_i64_value_filter_to_dict_exact_prefix")
 
     events: list[str] = []
 
@@ -2776,7 +2776,7 @@ def test_pair_value_filter_consumes_factory_drift_and_live_list_iterator(
     """The endpoint consumes the opened iterator, including drift and a post-open append."""
     from fpstreams import _native
 
-    i64_endpoint = _native.pair_i64_value_filter_to_dict_exact_prefix_v1
+    i64_endpoint = _native.pair_i64_value_filter_to_dict_exact_prefix
     retained = [(index, -1) for index in range(140_000)]
     opened = tuple((str(index % 32), index) for index in range(140_000))
     entries = fpstreams.pairs(retained).filter_values(fpstreams.item >= 139_995)
@@ -2797,7 +2797,7 @@ def test_pair_value_filter_consumes_factory_drift_and_live_list_iterator(
 
     monkeypatch.setattr(
         _native,
-        "pair_i64_value_filter_to_dict_exact_prefix_v1",
+        "pair_i64_value_filter_to_dict_exact_prefix",
         append_then_consume,
     )
     result = fpstreams.pairs(live).filter_values(fpstreams.item > 0).to_dict(on_duplicate="first")
@@ -2880,7 +2880,7 @@ def test_pair_value_filter_post_open_failpoint_closes_the_source_once(
 
     monkeypatch.setattr(
         _native,
-        "pair_i64_value_filter_to_dict_exact_prefix_v1",
+        "pair_i64_value_filter_to_dict_exact_prefix",
         unexpected,
     )
     source._factory = open_with_failpoint
@@ -2912,7 +2912,7 @@ def test_pair_value_filter_rechecks_live_endpoint_and_operation(
         def open_and_replace() -> Iterator[tuple[int, int]]:
             monkeypatch.setattr(
                 _native,
-                "pair_i64_value_filter_to_dict_exact_prefix_v1",
+                "pair_i64_value_filter_to_dict_exact_prefix",
                 unexpected,
             )
             return iter(values)
@@ -2943,7 +2943,7 @@ def test_pair_value_filter_native_sink_stays_off_for_unsupported_paths(
 
     monkeypatch.setattr(
         _native,
-        "pair_i64_value_filter_to_dict_exact_prefix_v1",
+        "pair_i64_value_filter_to_dict_exact_prefix",
         unexpected,
     )
     values = _sequential_native_pairs()
@@ -2974,7 +2974,7 @@ def test_pair_unique_to_dict_adapts_only_high_cardinality_auto_sources(
     observe_native: Callable[[str], list[int]],
 ) -> None:
     """The retained Rust sink stays off for low cardinality and explicit engines."""
-    calls = observe_native("pair_unique_exact_prefix_v1")
+    calls = observe_native("pair_unique_exact_prefix")
 
     high = _sequential_native_pairs()
     low = [(index % 16, index) for index in range(140_000)]
@@ -3377,7 +3377,7 @@ def test_pair_unique_to_dict_rechecks_live_native_guards(  # noqa: C901 - guard-
     values = _sequential_native_pairs()
     entries = fpstreams.pairs(values).unique_keys()
     source = entries.to_flow()._pipeline.source
-    endpoint = _native.pair_unique_exact_prefix_v1
+    endpoint = _native.pair_unique_exact_prefix
     opens = 0
 
     def unexpected(*_arguments: object) -> object:
@@ -3392,13 +3392,13 @@ def test_pair_unique_to_dict_rechecks_live_native_guards(  # noqa: C901 - guard-
             return original_open(self)
 
         monkeypatch.setattr(Source, "open", wrapped_open)
-        monkeypatch.setattr(_native, "pair_unique_exact_prefix_v1", unexpected)
+        monkeypatch.setattr(_native, "pair_unique_exact_prefix", unexpected)
     elif guard == "endpoint_live":
 
         def open_and_replace_endpoint() -> Iterator[tuple[int, int]]:
             nonlocal opens
             opens += 1
-            monkeypatch.setattr(_native, "pair_unique_exact_prefix_v1", unexpected)
+            monkeypatch.setattr(_native, "pair_unique_exact_prefix", unexpected)
             return iter(values)
 
         source._factory = open_and_replace_endpoint
@@ -3455,7 +3455,7 @@ def test_pair_unique_to_dict_rechecks_live_native_guards(  # noqa: C901 - guard-
     assert entries.to_dict() == expected
     assert opens == 1
     if guard == "endpoint_live":
-        assert endpoint is not _native.pair_unique_exact_prefix_v1
+        assert endpoint is not _native.pair_unique_exact_prefix
 
 
 def test_pairs_exposes_engine_control_without_consuming_input() -> None:
@@ -3537,7 +3537,7 @@ def test_pair_transforms_stay_lazy_and_close_after_downstream_short_circuit() ->
     ]
 
 
-def test_collect_values_tracks_completion_per_key_and_accepts_legacy_callables() -> None:
+def test_collect_values_tracks_completion_per_key_and_accepts_callable_collectors() -> None:
     steps: list[int] = []
     first = fpstreams.Collector(
         lambda: [],
@@ -4237,14 +4237,13 @@ def test_reducer_law_checker_respects_done_and_reports_unchecked_samples():
     )
     for size in range(4):
         report = check_reducer_laws(reducer, [True] * size, partitions=[(size,)])
-        assert report.identity and report.associative and report.partition_equivalent
-        assert report.associativity_checked is (size >= 3)
-        assert report.partition_equivalence_checked
+        assert report.identity and report.partition_equivalent
+        assert report.associative is (True if size >= 3 else None)
     with pytest.raises(AssertionError):
         run_partitioned_reducer([True, True], reducer, partition_size=2)
     empty = check_reducer_laws(reducer, [], partitions=[])
-    assert empty.associative and not empty.associativity_checked
-    assert empty.partition_equivalent and not empty.partition_equivalence_checked
+    assert empty.associative is None
+    assert empty.partition_equivalent is None
 
     initially_done = fpstreams.Reducer(
         lambda: True, step, merge=lambda left, right: left and right, done=bool, laws=COUNT_LAWS
@@ -4396,7 +4395,7 @@ def test_count_distinct_mixed_preserves_hash_count_and_stored_key_equality_direc
 def test_pair_unique_native_prefix_matches_later_unhashable_key(monkeypatch):
     from fpstreams import _native
 
-    endpoint = _native.pair_unique_exact_prefix_v1
+    endpoint = _native.pair_unique_exact_prefix
     called = []
 
     def observed(output, source):
@@ -4409,7 +4408,7 @@ def test_pair_unique_native_prefix_matches_later_unhashable_key(monkeypatch):
         def __eq__(self, other):
             return other == 0
 
-    monkeypatch.setattr(_native, "pair_unique_exact_prefix_v1", observed)
+    monkeypatch.setattr(_native, "pair_unique_exact_prefix", observed)
     values = _sequential_native_pairs()
     result = fpstreams.pairs([*values, (EqualZero(), "ignored")]).unique_keys().to_dict()
     assert called
@@ -4431,7 +4430,7 @@ def test_pair_unique_native_suffix_propagates_equality_failure(policy, monkeypat
     failure = TypeError("pair suffix equality failed")
     returned = []
     comparisons = []
-    endpoint = _native.pair_unique_exact_prefix_v1
+    endpoint = _native.pair_unique_exact_prefix
 
     def observed(*args):
         result = endpoint(*args)
@@ -4448,7 +4447,7 @@ def test_pair_unique_native_suffix_propagates_equality_failure(policy, monkeypat
                 raise failure
             return False
 
-    monkeypatch.setattr(_native, "pair_unique_exact_prefix_v1", observed)
+    monkeypatch.setattr(_native, "pair_unique_exact_prefix", observed)
     data = [*_sequential_native_pairs(), (Key(), 0)]
     with pytest.raises(TypeError) as caught:
         fpstreams.pairs(data).unique_keys().to_dict(on_duplicate=policy)
@@ -4688,7 +4687,7 @@ def test_sorted_aggregate_streaming_contract() -> None:
     "kind", ["normal", "row_global", "selector_global", "row_code", "selector_code"]
 )
 def test_native_tracking_provenance(monkeypatch, observe_native, cached, kind):
-    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix_v1")
+    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
     from fpstreams.core.expressions import row, selectors
 
     expr = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
@@ -4728,7 +4727,7 @@ def test_native_tracking_provenance(monkeypatch, observe_native, cached, kind):
 
 @pytest.mark.parametrize("cached", [False, True])
 def test_codegen_binding_after_creation(monkeypatch, observe_native, cached):
-    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix_v1")
+    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
     from fpstreams.core.expressions import _row_codegen
 
     expr = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
@@ -4845,7 +4844,7 @@ async def test_explicit_average_custom_result_empty_and_callback_errors() -> Non
     assert closed == [True]
 
 
-def test_legacy_average_preserves_dynamic_result_and_empty_float() -> None:
+def test_averaging_preserves_dynamic_result_and_empty_float() -> None:
     from decimal import Decimal
     from fractions import Fraction
 

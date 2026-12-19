@@ -17,10 +17,14 @@ from fpstreams.engine.planning.backends.arrow.source import (
     ArrowBatchSource,
     ArrowScanRequest,
     RangePredicate,
+    batch_to_rows as batch_to_rows,
 )
-from fpstreams.engine.planning.backends.arrow.source import batch_to_rows as batch_to_rows
 from fpstreams.engine.planning.model.semantics import facts_from_capabilities
-from fpstreams.engine.planning.model.source import Source, SourceCapabilities, _function_code
+from fpstreams.engine.planning.model.source import (
+    Source,
+    SourceCapabilities,
+    _function_code,
+)
 from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 from fpstreams.errors import DuplicateKeyError
 
@@ -53,7 +57,9 @@ def _close(resource: Any) -> None:
         close()
 
 
-def _close_resources(resources: Iterable[Any], active: BaseException | None = None) -> None:
+def _close_resources(
+    resources: Iterable[Any], active: BaseException | None = None
+) -> None:
     errors: list[BaseException] = []
     for resource in resources:
         try:
@@ -152,14 +158,18 @@ def _batch_from_records(pa: Any, records: list[Mapping[str, Any]], schema: Any) 
                     seen.add(name)
                     names.append(name)
         if not names:
-            raise ValueError("cannot infer an Arrow schema from records without columns")
+            raise ValueError(
+                "cannot infer an Arrow schema from records without columns"
+            )
     else:
         names = list(_schema_names(schema))
         target = set(names)
         for record in records:
             extras = [name for name in record if name not in target]
             if extras:
-                raise ValueError(f"Arrow rows introduced columns {extras!r} outside the schema")
+                raise ValueError(
+                    f"Arrow rows introduced columns {extras!r} outside the schema"
+                )
 
     if not names and isinstance(schema, pa.Schema):
         # An empty column mapping cannot carry a row count. A zero-field struct
@@ -252,7 +262,9 @@ def arrow_row_source(
 
         return reader_rows, False
 
-    raise TypeError("from_arrow() expects a pyarrow Table, RecordBatch, or RecordBatchReader")
+    raise TypeError(
+        "from_arrow() expects a pyarrow Table, RecordBatch, or RecordBatchReader"
+    )
 
 
 def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, Any]]:
@@ -286,7 +298,7 @@ def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, A
             materialized_data=source,
         )
         exact = source.num_rows
-    elif isinstance(source, pa.RecordBatchReader):
+    else:
         try:
             _schema_names(source.schema)
         except BaseException as error:
@@ -300,8 +312,6 @@ def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, A
             False,
         )
         exact = None
-    else:  # pragma: no cover - the protocol normalization above closes the type union.
-        raise AssertionError("unreachable Arrow source type")
 
     def rows() -> Iterator[dict[str, Any]]:
         """Open planned Arrow batches, convert them to rows, and close one-shot readers."""
@@ -321,7 +331,11 @@ def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, A
     def open_rows() -> Iterator[dict[str, Any]]:
         """Wrap one-shot readers so close-before-first-pull still owns the native handle."""
         iterator = rows()
-        return _OwnedReaderRows(iterator, source) if descriptor.kind == "reader" else iterator
+        return (
+            _OwnedReaderRows(iterator, source)
+            if descriptor.kind == "reader"
+            else iterator
+        )
 
     return Source(
         open_rows,
@@ -337,11 +351,14 @@ def guarded_arrow_mean_source(source: object) -> ArrowBatchSource | None:
         or not source.capabilities.reiterable
         or not source._factory_is_pristine()
         or globals().get("batch_to_rows") is not _CANONICAL_ARROW_BATCH_TO_ROWS
-        or _function_code(_CANONICAL_ARROW_BATCH_TO_ROWS) is not _CANONICAL_ARROW_BATCH_TO_ROWS_CODE
+        or _function_code(_CANONICAL_ARROW_BATCH_TO_ROWS)
+        is not _CANONICAL_ARROW_BATCH_TO_ROWS_CODE
         or globals().get("_close") is not _CANONICAL_ARROW_CLOSE
         or _function_code(_CANONICAL_ARROW_CLOSE) is not _CANONICAL_ARROW_CLOSE_CODE
-        or ArrowBatchSource.__dict__.get("open_batches") is not _CANONICAL_ARROW_OPEN_BATCHES
-        or _function_code(_CANONICAL_ARROW_OPEN_BATCHES) is not _CANONICAL_ARROW_OPEN_BATCHES_CODE
+        or ArrowBatchSource.__dict__.get("open_batches")
+        is not _CANONICAL_ARROW_OPEN_BATCHES
+        or _function_code(_CANONICAL_ARROW_OPEN_BATCHES)
+        is not _CANONICAL_ARROW_OPEN_BATCHES_CODE
     ):
         return None
     descriptor = source.native_data
@@ -548,10 +565,8 @@ def _parquet_range_expression(
             comparison = field <= value
         case ">":
             comparison = field > value
-        case ">=":
-            comparison = field >= value
         case _:
-            return None
+            comparison = field >= value
     return field.is_null() | comparison
 
 
@@ -641,7 +656,10 @@ def _guarded_local_parquet_metadata_count(
     return bool(
         filesystem is None
         and partitioning is None
-        and ((type(source) is str and "://" not in source) or type(source) is type(Path()))
+        and (
+            (type(source) is str and "://" not in source)
+            or type(source) is type(Path())
+        )
     )
 
 
@@ -658,10 +676,14 @@ def _parquet_type_can_discard_values(types: Any, value_type: Any) -> bool:
     )
 
 
-def _parquet_scan_can_discard_values(pa: Any, schema: Any, columns: list[str] | None) -> bool:
+def _parquet_scan_can_discard_values(
+    pa: Any, schema: Any, columns: list[str] | None
+) -> bool:
     """Prove every caller-visible source type can cross the Python row boundary."""
     fields = schema if columns is None else (schema.field(name) for name in columns)
-    return all(_parquet_type_can_discard_values(pa.types, field.type) for field in fields)
+    return all(
+        _parquet_type_can_discard_values(pa.types, field.type) for field in fields
+    )
 
 
 def _parquet_validation_columns(
@@ -679,7 +701,8 @@ def _parquet_validation_columns(
     return [
         field.name
         for field in schema
-        if field.name in needed or not _parquet_type_can_discard_values(pa.types, field.type)
+        if field.name in needed
+        or not _parquet_type_can_discard_values(pa.types, field.type)
     ]
 
 
@@ -702,15 +725,14 @@ def _parquet_has_single_fragment(dataset: Any) -> bool:
 
 
 def _filter_validated_parquet_batch(
-    batch: Any, equality: tuple[str, object] | None, range_predicate: RangePredicate | None
+    batch: Any, predicate: tuple[str, object] | RangePredicate
 ) -> Any:
     """Apply a proven leading hint after validation, including on PyArrow 16."""
     pc = cast(Any, import_module("pyarrow.compute"))
-    if equality is not None:
-        name, value = equality
+    if len(predicate) == 2:
+        name, value = predicate
         return batch.filter(pc.equal(batch.column(name), value))
-    assert range_predicate is not None
-    name, comparison, bound = range_predicate
+    name, comparison, bound = predicate
     values = batch.column(name)
     compare = {
         "<": pc.less,
@@ -741,10 +763,16 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
     """Build Parquet batch and metadata-count openers with a row bound."""
     _pa, dataset_module, _parquet = _arrow_modules()
     size = positive_size(batch_size)
-    projected = None if columns is None else list(_column_names(columns, operation="Parquet scan"))
+    projected = (
+        None
+        if columns is None
+        else list(_column_names(columns, operation="Parquet scan"))
+    )
     dataset_factory = getattr(dataset_module, "dataset", None)
     dataset_factory_code = (
-        _function_code(dataset_factory) if type(dataset_factory) is FunctionType else None
+        _function_code(dataset_factory)
+        if type(dataset_factory) is FunctionType
+        else None
     )
     metadata_count_is_guarded = bool(
         dataset_factory is not None
@@ -812,7 +840,9 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
             and (equality is not None or range_predicate is not None)
         ):
             candidate = (
-                _parquet_equality_expression(_pa, dataset_module, dataset, available, equality)
+                _parquet_equality_expression(
+                    _pa, dataset_module, dataset, available, equality
+                )
                 if equality is not None
                 else _parquet_range_expression(
                     _pa,
@@ -856,6 +886,7 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
             not native_scan_schema
             or not _parquet_scan_can_discard_values(_pa, dataset_schema, projected)
         )
+        output_predicate: tuple[str, object] | RangePredicate | None = None
         if validate_before_discard:
             # The canonical adapter converts every visible field in a batch before
             # evaluating the query. Scanner casts can also fail on later fragments.
@@ -872,14 +903,16 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
             )
             if arrow_schema_has_primitive_rows(_pa, visible_schema):
                 output_columns = scanner_options["columns"]
-                output_filter = scanner_options["filter"] if filter is None else None
-                predicate = equality if equality is not None else range_predicate
+                if filter is None and scanner_options["filter"] is not None:
+                    output_predicate = (
+                        equality if equality is not None else range_predicate
+                    )
                 scan_columns = (
                     _parquet_validation_columns(
                         _pa,
                         visible_schema,
                         output_columns,
-                        predicate if output_filter is not None else None,
+                        output_predicate,
                     )
                     if native_scan_schema
                     else projected
@@ -891,7 +924,11 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
                 scan_columns = projected
             scanner_options["columns"] = scan_columns
             scanner_options["filter"] = filter
-        if requested is not None and projection_check is not None and not projection_check():
+        if (
+            requested is not None
+            and projection_check is not None
+            and not projection_check()
+        ):
             scanner_options["columns"] = projected
             scanner_options["filter"] = filter
             validate_before_discard = False
@@ -906,8 +943,8 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
                 return
             for batch in iterator:
                 observe_arrow_batch_rows(batch)
-                if output_filter is not None:
-                    batch = _filter_validated_parquet_batch(batch, equality, range_predicate)
+                if output_predicate is not None:
+                    batch = _filter_validated_parquet_batch(batch, output_predicate)
                     if not batch.num_rows:
                         continue
                 if output_columns is not None:
@@ -979,14 +1016,16 @@ def parquet_source(
     partitioning: Any = None,
 ) -> Source[dict[str, Any]]:
     """Retain Parquet scanner batches so relational projections stay columnar."""
-    batches, size, projected_batches, requested_batches, count_rows = _parquet_batch_factory(
-        source,
-        columns=columns,
-        filter=filter,
-        batch_size=batch_size,
-        use_threads=use_threads,
-        filesystem=filesystem,
-        partitioning=partitioning,
+    batches, size, projected_batches, requested_batches, count_rows = (
+        _parquet_batch_factory(
+            source,
+            columns=columns,
+            filter=filter,
+            batch_size=batch_size,
+            use_threads=use_threads,
+            filesystem=filesystem,
+            partitioning=partitioning,
+        )
     )
 
     def records() -> Iterator[dict[str, Any]]:
@@ -1002,9 +1041,13 @@ def parquet_source(
         projection_opener=projected_batches,
         request_opener=requested_batches,
         count_opener=count_rows,
-        projection_safe=_guarded_local_parquet_metadata_count(source, filesystem, partitioning),
+        projection_safe=_guarded_local_parquet_metadata_count(
+            source, filesystem, partitioning
+        ),
         source_path=(
-            source if isinstance(source, (str, os.PathLike)) and filesystem is None else None
+            source
+            if isinstance(source, (str, os.PathLike)) and filesystem is None
+            else None
         ),
     )
     return _deferred_arrow_source(records, descriptor)
@@ -1086,7 +1129,9 @@ def write_parquet_rows(
     try:
         for batch in iterator:
             if batch.num_rows and batch.num_columns == 0:
-                raise ValueError("cannot write nonempty rows to Parquet without columns")
+                raise ValueError(
+                    "cannot write nonempty rows to Parquet without columns"
+                )
             if writer is None:
                 writer = parquet.ParquetWriter(
                     temporary,
@@ -1101,7 +1146,9 @@ def write_parquet_rows(
 
         if writer is None:
             if schema is None:
-                raise ValueError("cannot write empty rows to Parquet without an Arrow schema")
+                raise ValueError(
+                    "cannot write empty rows to Parquet without an Arrow schema"
+                )
             writer = parquet.ParquetWriter(
                 temporary,
                 schema,

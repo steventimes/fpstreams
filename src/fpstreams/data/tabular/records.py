@@ -62,7 +62,9 @@ def _explode_owned_record(
             record[output_name] = None
             yield record
         return
-    if isinstance(values, (str, bytes, bytearray, Mapping)) or not isinstance(values, Iterable):
+    if isinstance(values, (str, bytes, bytearray, Mapping)) or not isinstance(
+        values, Iterable
+    ):
         raise TypeError("explode selector must return a non-string iterable or None")
     emitted = False
     for value in values:
@@ -94,11 +96,15 @@ def _require_unique_names(names: Iterable[str], *, operation: str) -> None:
     seen: set[str] = set()
     for name in names:
         if name in seen:
-            raise DuplicateKeyError(f"{operation} creates duplicate output column {name!r}")
+            raise DuplicateKeyError(
+                f"{operation} creates duplicate output column {name!r}"
+            )
         seen.add(name)
 
 
-def _remember_columns(record: Mapping[str, Any], names: list[str], seen: set[str]) -> None:
+def _remember_columns(
+    record: Mapping[str, Any], names: list[str], seen: set[str]
+) -> None:
     """Append newly observed record fields while preserving discovery order."""
     for name in record:
         if name not in seen:

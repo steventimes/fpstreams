@@ -270,7 +270,7 @@ def test_unpivot_native_prefix_admits_only_safe_materialized_source_shapes(
         calls.append(type(source))
         return None
 
-    monkeypatch.setattr(_native, "unpivot_exact_dict_prefix_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "unpivot_exact_dict_prefix", decline, raising=False)
     records = [
         {"account": 1, "january": 10, "february": 20, "march": 30},
         {"account": 2, "january": 40, "february": 50, "march": 60},
@@ -323,7 +323,7 @@ def test_unpivot_native_decline_resumes_the_same_opened_iterator(
         events.append("native")
         return next(source), False
 
-    monkeypatch.setattr(_native, "unpivot_exact_dict_prefix_v1", boundary, raising=False)
+    monkeypatch.setattr(_native, "unpivot_exact_dict_prefix", boundary, raising=False)
     records = [
         {"account": 1, "january": 10, "february": 20},
         {"account": 2, "january": 30, "february": 40},
@@ -351,7 +351,7 @@ def test_unpivot_native_stop_iteration_keeps_the_generator_error_boundary(
     def interrupted(*_arguments: object) -> None:
         raise failure
 
-    monkeypatch.setattr(_native, "unpivot_exact_dict_prefix_v1", interrupted)
+    monkeypatch.setattr(_native, "unpivot_exact_dict_prefix", interrupted)
 
     with pytest.raises(RuntimeError, match=r"^generator raised StopIteration$") as caught:
         fpstreams.rows([{"account": 1, "january": 10}]).unpivot("january").to_list()
@@ -456,7 +456,7 @@ def test_rows_pivot_uses_retained_exact_native_kernel_lazily(
         calls.append(arguments)
         return [{"site": 1, "cpu": result_marker, "memory": fill}]
 
-    monkeypatch.setattr(_native, "pivot_exact_dict_rows_v1", native_pivot, raising=False)
+    monkeypatch.setattr(_native, "pivot_exact_dict_rows", native_pivot, raising=False)
     pivoted = fpstreams.rows(records).pivot(
         index="site",
         columns="metric",
@@ -489,7 +489,7 @@ def test_rows_pivot_native_decline_reuses_the_unchanged_python_source(
         calls += 1
         return None
 
-    monkeypatch.setattr(_native, "pivot_exact_dict_rows_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "pivot_exact_dict_rows", decline, raising=False)
 
     assert fpstreams.rows(records).pivot(
         index="site",
@@ -536,7 +536,7 @@ def test_rows_pivot_native_gate_preserves_dynamic_and_instrumented_execution(
     def unexpected(*_arguments: object) -> object:
         raise AssertionError("guarded pivot must retain Python execution")
 
-    monkeypatch.setattr(_native, "pivot_exact_dict_rows_v1", unexpected, raising=False)
+    monkeypatch.setattr(_native, "pivot_exact_dict_rows", unexpected, raising=False)
 
     assert fpstreams.rows(records).with_engine("python").pivot(
         index="site", columns="metric", values="reading"
@@ -1581,7 +1581,7 @@ def test_unnest_native_prefix_replays_one_protocol_boundary(
 
     from fpstreams import _native
 
-    endpoint = _native.unnest_exact_dict_prefix_v1
+    endpoint = _native.unnest_exact_dict_prefix
     boundaries: list[tuple[int, object, bool]] = []
 
     def tracked(
@@ -1595,7 +1595,7 @@ def test_unnest_native_prefix_replays_one_protocol_boundary(
             boundaries.append((len(output), result[0], result[1]))
         return result
 
-    monkeypatch.setattr(_native, "unnest_exact_dict_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "unnest_exact_dict_prefix", tracked)
     assert fpstreams.rows([{"id": 0, "profile": {"label": "small"}}]).unnest(
         "profile", prefix="nested_"
     ).to_list() == [{"id": 0, "nested_label": "small"}]
@@ -1625,7 +1625,7 @@ def test_unnest_native_prefix_is_used_only_by_auto(
     """Forced Python keeps the canonical iterator without crossing into Rust."""
     from fpstreams import _native
 
-    endpoint = _native.unnest_exact_dict_prefix_v1
+    endpoint = _native.unnest_exact_dict_prefix
     native_calls = 0
 
     def tracked(*arguments: object) -> object:
@@ -1633,7 +1633,7 @@ def test_unnest_native_prefix_is_used_only_by_auto(
         native_calls += 1
         return endpoint(*arguments)
 
-    monkeypatch.setattr(_native, "unnest_exact_dict_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "unnest_exact_dict_prefix", tracked)
     records = [
         {"id": index, "profile": {"left": index + 1, "right": index + 2}} for index in range(256)
     ]
@@ -1752,7 +1752,7 @@ def test_unnest_native_prefix_returns_atomic_unprocessed_boundary(
     source = iter(container([first, boundary, tail]))
     output: list[object] = []
 
-    result = _native.unnest_exact_dict_prefix_v1(output, source, "profile", "nested_")
+    result = _native.unnest_exact_dict_prefix(output, source, "profile", "nested_")
 
     assert result is not None
     assert result[0] is boundary
@@ -1781,7 +1781,7 @@ def test_unnest_native_wide_row_checks_signals_before_append(
     output: list[object] = []
 
     def invoke() -> tuple[object | None, bool] | None:
-        return _native.unnest_exact_dict_prefix_v1(output, source, "profile", "")
+        return _native.unnest_exact_dict_prefix(output, source, "profile", "")
 
     # CPython 3.11 can execute a warmed built-in call at PRECALL.
     call_offsets = {
@@ -1869,7 +1869,7 @@ def test_unnest_native_keys_match_fstring_storage_and_identity(
     rows = container({"profile": {name: index}} for index in range(3))
     output: list[dict[str, int]] = []
 
-    result = _native.unnest_exact_dict_prefix_v1(output, iter(rows), "profile", prefix)
+    result = _native.unnest_exact_dict_prefix(output, iter(rows), "profile", prefix)
 
     assert result == (None, True)
     actual = [next(iter(row)) for row in output]

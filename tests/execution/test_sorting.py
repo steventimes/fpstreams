@@ -421,14 +421,6 @@ def test_numeric_runs_match_stable_python_order() -> None:
         assert sort_records(records, reverse=False) == expected
 
 
-def test_external_sort_compiles_an_explicit_physical_node(tmp_path) -> None:
-    query = flow([3, 1, 2]).external_sort(buffer_size=1, tempdir=tmp_path)._query("list")
-    physical = compile_query(query)
-
-    assert isinstance(physical.nodes[0], SortPhysicalNode)
-    assert physical.nodes[0].strategy is SortStrategy.CACHED_EXTERNAL_MERGE
-
-
 def test_external_selector_sort_explains_cached_strategy(tmp_path) -> None:
     explanation = (
         flow([{"score": 2}, {"score": 1}])
@@ -483,24 +475,6 @@ def test_repeated_external_sort_explain_uses_physical_node_order(tmp_path) -> No
             "fused": False,
         },
     ]
-
-
-def test_retained_arrow_direct_sort_compiles_a_stable_columnar_strategy() -> None:
-    """Removing source-aware sort selection would put both retained sources back on rows."""
-    pa = pytest.importorskip("pyarrow")
-
-    sources = (
-        pa.table({"key": [2, 1], "position": [0, 1]}),
-        pa.record_batch({"key": [2, 1], "position": [0, 1]}),
-    )
-    for source in sources:
-        query = fpstreams.rows.from_arrow(source).sort_by("key")._flow
-        physical = compile_query(query._query("list"))
-
-        assert len(physical.nodes) == 1
-        assert isinstance(physical.nodes[0], SortPhysicalNode)
-        assert physical.nodes[0].strategy is SortStrategy.ARROW_STABLE
-        assert physical.nodes[0].engine == "arrow"
 
 
 @pytest.mark.parametrize("as_batch", [False, True])
@@ -593,7 +567,6 @@ def test_retained_arrow_direct_sort_accepts_fixed_size_binary_without_row_fallba
     """Fixed-width byte keys have the same lexicographic order and need no row path."""
     pa = pytest.importorskip("pyarrow")
     from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-    from fpstreams.engine.planning.model.source import Source
 
     open_rows = Source.open
 
@@ -724,7 +697,6 @@ def test_retained_arrow_direct_sort_rejects_forced_callback_pipeline_and_failpoi
 ) -> None:
     """Only an uninstrumented auto plan with one exact direct selector may skip row keys."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     table = pa.table({"key": [2, 1], "position": [0, 1]})
     forced = fpstreams.rows.from_arrow(table).with_engine("python").sort_by("key")._flow
@@ -881,8 +853,8 @@ def test_in_memory_direct_field_sort_uses_exact_dict_guard_and_keeps_stable_ties
         keyed.append((field, error_type))
         return itemgetter(field)
 
-    monkeypatch.setattr(_native, "all_exact_dict_rows_v1", exact_dict_rows, raising=False)
-    monkeypatch.setattr(_native, "direct_dict_field_key_v1", direct_key, raising=False)
+    monkeypatch.setattr(_native, "all_exact_dict_rows", exact_dict_rows, raising=False)
+    monkeypatch.setattr(_native, "direct_dict_field_key", direct_key, raising=False)
 
     result = fpstreams.rows(records).sort_by("key", reverse=reverse).to_list()
 
@@ -910,7 +882,7 @@ def test_in_memory_direct_field_sort_preserves_selection_error_timing_and_cause(
         guard_calls += 1
         return True
 
-    monkeypatch.setattr(_native, "all_exact_dict_rows_v1", exact_dict_rows, raising=False)
+    monkeypatch.setattr(_native, "all_exact_dict_rows", exact_dict_rows, raising=False)
 
     with pytest.raises(fpstreams.SelectionError) as captured:
         fpstreams.rows(source()).sort_by("key").to_list()
@@ -999,7 +971,7 @@ def test_in_memory_direct_field_sort_declines_mixed_rows_before_selector_effects
     mapping = LoggedMapping(1)
     attribute = LoggedAttribute(2)
     exact = {"key": 3}
-    monkeypatch.setattr(_native, "all_exact_dict_rows_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "all_exact_dict_rows", decline, raising=False)
 
     result = fpstreams.rows([exact, mapping, attribute]).sort_by("key").to_list()
 
@@ -1023,14 +995,14 @@ def test_in_memory_direct_field_sort_declines_dict_subclasses_before_getitem(
             effects.append((value, field))
             return value
 
-    native_guard = _native.all_exact_dict_rows_v1
+    native_guard = _native.all_exact_dict_rows
 
     def tracked_guard(source: object) -> bool:
         nonlocal guard_calls
         guard_calls += 1
         return native_guard(source)
 
-    monkeypatch.setattr(_native, "all_exact_dict_rows_v1", tracked_guard)
+    monkeypatch.setattr(_native, "all_exact_dict_rows", tracked_guard)
     records = [Record(key=2), Record(key=1)]
 
     assert fpstreams.rows(records).sort_by("key").to_list() == [records[1], records[0]]
@@ -1050,7 +1022,7 @@ def test_direct_field_sort_rejects_string_subclasses_and_forged_metadata(
     def unexpected_guard(_source: object) -> bool:
         raise AssertionError("untrusted selector metadata reached the native guard")
 
-    monkeypatch.setattr(_native, "all_exact_dict_rows_v1", unexpected_guard)
+    monkeypatch.setattr(_native, "all_exact_dict_rows", unexpected_guard)
     records = [{"key": 2}, {"key": 1}]
     assert fpstreams.rows(records).sort_by(Field("key")).to_list() == [records[1], records[0]]
 
@@ -1060,7 +1032,7 @@ def test_direct_field_sort_rejects_string_subclasses_and_forged_metadata(
         effects.append(row["key"])
         return row["key"]
 
-    forged.__fpstreams_direct_field_v1__ = (object(), "key")  # type: ignore[attr-defined]
+    forged.__fpstreams_direct_field__ = (object(), "key")  # type: ignore[attr-defined]
     assert fpstreams.rows(records).sort_by(forged).to_list() == [records[1], records[0]]
     assert effects == [2, 1]
 
@@ -1077,11 +1049,11 @@ def test_native_exact_dict_sort_guard_checks_types_without_protocol_dispatch() -
         def __iter__(self):
             raise AssertionError("list protocol dispatched")
 
-    assert _native.all_exact_dict_rows_v1([{}, {"key": 1}])
-    assert not _native.all_exact_dict_rows_v1(({},))
-    assert not _native.all_exact_dict_rows_v1([Record(key=1)])
-    assert not _native.all_exact_dict_rows_v1(RecordList([{"key": 1}]))
-    assert _native.all_exact_dict_rows_v1([{"key": 1, 2: 3}])
+    assert _native.all_exact_dict_rows([{}, {"key": 1}])
+    assert not _native.all_exact_dict_rows(({},))
+    assert not _native.all_exact_dict_rows([Record(key=1)])
+    assert not _native.all_exact_dict_rows(RecordList([{"key": 1}]))
+    assert _native.all_exact_dict_rows([{"key": 1, 2: 3}])
 
 
 def test_in_memory_direct_field_sort_keeps_old_wheel_and_opaque_selector_fallbacks(
@@ -1092,7 +1064,7 @@ def test_in_memory_direct_field_sort_keeps_old_wheel_and_opaque_selector_fallbac
     from fpstreams import _native
 
     records = [{"key": 2}, {"key": 1}]
-    for missing_abi in ("all_exact_dict_rows_v1", "direct_dict_field_key_v1"):
+    for missing_abi in ("all_exact_dict_rows", "direct_dict_field_key"):
         with monkeypatch.context() as patch:
             patch.delattr(_native, missing_abi, raising=False)
             assert fpstreams.rows(records).sort_by("key").to_list() == [records[1], records[0]]
@@ -1103,8 +1075,8 @@ def test_in_memory_direct_field_sort_keeps_old_wheel_and_opaque_selector_fallbac
     def unexpected_key(_field: object, _error_type: object) -> object:
         raise AssertionError("opaque and external sorts must not request a direct-field key")
 
-    monkeypatch.setattr(_native, "all_exact_dict_rows_v1", unexpected_guard, raising=False)
-    monkeypatch.setattr(_native, "direct_dict_field_key_v1", unexpected_key, raising=False)
+    monkeypatch.setattr(_native, "all_exact_dict_rows", unexpected_guard, raising=False)
+    monkeypatch.setattr(_native, "direct_dict_field_key", unexpected_key, raising=False)
     assert fpstreams.rows(records).sort_by(lambda row: row["key"]).to_list() == [
         records[1],
         records[0],

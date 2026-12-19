@@ -1,7 +1,7 @@
 //! Checked postfix expressions over exact `(i64, i64)` pair rows.
 
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::integer::{Instruction, floor_div, modulo};
+use crate::integer::{ Instruction, floor_div, modulo };
 
 #[cfg(not(Py_GIL_DISABLED))]
 pub(crate) const PAIR_KEY_OPCODE: u8 = 19;
@@ -55,7 +55,9 @@ impl PreparedPairExpression {
                     };
                     stack.push(result);
                 }
-                _ => return None,
+                _ => {
+                    return None;
+                }
             }
         }
         stack.pop()
@@ -66,7 +68,7 @@ impl PreparedPairExpression {
 fn prepare_pair_expression(
     instructions: Vec<Instruction>,
     arithmetic_only: bool,
-    require_pair_reference: bool,
+    require_pair_reference: bool
 ) -> Option<PreparedPairExpression> {
     if instructions.is_empty() {
         return None;
@@ -108,7 +110,9 @@ fn prepare_pair_expression(
                     return None;
                 }
             }
-            _ => return None,
+            _ => {
+                return None;
+            }
         }
     }
     if depth != 1 || (require_pair_reference && !references_pair) {
@@ -123,7 +127,7 @@ fn prepare_pair_expression(
 /// Prepare the arithmetic/relational grammar accepted by pair-row filtering.
 #[cfg(not(Py_GIL_DISABLED))]
 pub(crate) fn prepare_pair_predicate_expression(
-    instructions: Vec<Instruction>,
+    instructions: Vec<Instruction>
 ) -> Option<PreparedPairExpression> {
     prepare_pair_expression(instructions, false, true)
 }
@@ -131,7 +135,7 @@ pub(crate) fn prepare_pair_predicate_expression(
 /// Prepare a pure integer-arithmetic expression for a grouped key or value.
 #[cfg(not(Py_GIL_DISABLED))]
 pub(crate) fn prepare_pair_arithmetic_expression(
-    instructions: Vec<Instruction>,
+    instructions: Vec<Instruction>
 ) -> Option<PreparedPairExpression> {
     prepare_pair_expression(instructions, true, false)
 }

@@ -79,7 +79,9 @@ class BoundedExecutor(Executor):
                 self._waiters.remove(ticket)
                 self._condition.notify_all()
 
-    def submit(self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs) -> Future[T]:
+    def submit(
+        self, fn: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+    ) -> Future[T]:
         """Submit a call, blocking for shared capacity without changing its Future."""
         self._reserve()
         try:

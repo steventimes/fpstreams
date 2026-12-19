@@ -73,7 +73,9 @@ class NumpyColumnSource:
     def __len__(self) -> int:
         """Return live cardinality after checking that the column is still one-dimensional."""
         if self.array.ndim != 1:
-            raise ValueError(f"from_numpy() retained array changed to {self.array.ndim} dimensions")
+            raise ValueError(
+                f"from_numpy() retained array changed to {self.array.ndim} dimensions"
+            )
         return int(self.array.shape[0])
 
     def i64_buffer(self) -> Any | None:
@@ -122,10 +124,14 @@ def numpy_f64_buffer(source: object) -> Any | None:
 def _retained_numpy_width(values: Any, names: tuple[str, ...]) -> int:
     """Revalidate the mutable ndarray shape at the start of each scan."""
     if values.ndim != 2:
-        raise ValueError(f"from_numpy() retained array changed to {values.ndim} dimensions")
+        raise ValueError(
+            f"from_numpy() retained array changed to {values.ndim} dimensions"
+        )
     width = int(values.shape[1])
     if width != len(names):
-        raise ValueError(f"from_numpy() retained array width changed from {len(names)} to {width}")
+        raise ValueError(
+            f"from_numpy() retained array width changed from {len(names)} to {width}"
+        )
     return width
 
 
@@ -179,16 +185,18 @@ def numpy_identity_columns(source: NumpyRowSource) -> dict[str, list[Any]]:
     return _BUILTIN_DICT(_BUILTIN_ZIP(source.columns, columns, strict=True))
 
 
-def _exact_native_record_assembler() -> Callable[..., list[dict[str, Any]] | None] | None:
+def _exact_native_record_assembler() -> (
+    Callable[..., list[dict[str, Any]] | None] | None
+):
     """Return the genuine optional native column-to-record endpoint."""
     try:
         from fpstreams import _native
     except ImportError:
         return None
-    endpoint = _BUILTIN_GETATTR(_native, "records_from_exact_columns_v1", None)
+    endpoint = _BUILTIN_GETATTR(_native, "records_from_exact_columns", None)
     if (
         _BUILTIN_TYPE(endpoint) is not _BUILTIN_FUNCTION_TYPE
-        or _BUILTIN_GETATTR(endpoint, "__name__", None) != "records_from_exact_columns_v1"
+        or _BUILTIN_GETATTR(endpoint, "__name__", None) != "records_from_exact_columns"
         or _BUILTIN_GETATTR(endpoint, "__module__", None) != "fpstreams._native"
     ):
         return None
@@ -220,7 +228,9 @@ def numpy_identity_arrow_table(
         columns = values[offset : offset + batch_size].T.tolist()
         _validate_retained_numpy_iteration(values, width, dtype)
         if len(columns) != width:
-            raise ValueError("from_numpy() retained array width changed during iteration")
+            raise ValueError(
+                "from_numpy() retained array width changed during iteration"
+            )
         converted_rows = len(columns[0])
         if not converted_rows:
             break
@@ -254,7 +264,9 @@ def _numpy_records(  # noqa: C901 - narrow-width hot loops avoid per-row dynamic
                 if live_dtype is not dtype:
                     _raise_if_numpy_dtype_changed(dtype, live_dtype)
                 if len(converted) != width:
-                    raise ValueError("from_numpy() retained array width changed during iteration")
+                    raise ValueError(
+                        "from_numpy() retained array width changed during iteration"
+                    )
                 yield {first: converted[0]}
         case (first, second):
             for row in values:
@@ -264,7 +276,9 @@ def _numpy_records(  # noqa: C901 - narrow-width hot loops avoid per-row dynamic
                 if live_dtype is not dtype:
                     _raise_if_numpy_dtype_changed(dtype, live_dtype)
                 if len(converted) != width:
-                    raise ValueError("from_numpy() retained array width changed during iteration")
+                    raise ValueError(
+                        "from_numpy() retained array width changed during iteration"
+                    )
                 yield {first: converted[0], second: converted[1]}
         case (first, second, third):
             for row in values:
@@ -274,7 +288,9 @@ def _numpy_records(  # noqa: C901 - narrow-width hot loops avoid per-row dynamic
                 if live_dtype is not dtype:
                     _raise_if_numpy_dtype_changed(dtype, live_dtype)
                 if len(converted) != width:
-                    raise ValueError("from_numpy() retained array width changed during iteration")
+                    raise ValueError(
+                        "from_numpy() retained array width changed during iteration"
+                    )
                 yield {
                     first: converted[0],
                     second: converted[1],
@@ -288,7 +304,9 @@ def _numpy_records(  # noqa: C901 - narrow-width hot loops avoid per-row dynamic
                 if live_dtype is not dtype:
                     _raise_if_numpy_dtype_changed(dtype, live_dtype)
                 if len(converted) != width:
-                    raise ValueError("from_numpy() retained array width changed during iteration")
+                    raise ValueError(
+                        "from_numpy() retained array width changed during iteration"
+                    )
                 yield {
                     first: converted[0],
                     second: converted[1],
@@ -422,7 +440,9 @@ def numpy_identity_rows(source: NumpyRowSource) -> list[dict[str, Any]]:
             del converted[available:]
         if not converted:
             if offset < row_count:
-                raise ValueError("from_numpy() retained array row count changed during iteration")
+                raise ValueError(
+                    "from_numpy() retained array row count changed during iteration"
+                )
             break
 
         records = _materialize_numpy_identity_batch(names, converted)
@@ -458,7 +478,9 @@ def _numpy_identity_rows_native(
 
         row_count = _validate_retained_numpy_iteration(values, width, dtype)
         if _BUILTIN_LEN(converted) != width:
-            raise ValueError("from_numpy() retained array width changed during iteration")
+            raise ValueError(
+                "from_numpy() retained array width changed during iteration"
+            )
         converted_rows = _BUILTIN_LEN(converted[0])
         available = _BUILTIN_MIN(
             converted_rows,
@@ -469,7 +491,9 @@ def _numpy_identity_rows_native(
                 del column[available:]
         if not available:
             if offset < row_count:
-                raise ValueError("from_numpy() retained array row count changed during iteration")
+                raise ValueError(
+                    "from_numpy() retained array row count changed during iteration"
+                )
             break
 
         columns = _BUILTIN_TUPLE(converted)
@@ -486,7 +510,9 @@ def _numpy_identity_rows_native(
             _BUILTIN_MAX(0, row_count - offset),
         )
         if available:
-            output.extend(records if available == _BUILTIN_LEN(records) else records[:available])
+            output.extend(
+                records if available == _BUILTIN_LEN(records) else records[:available]
+            )
             offset += available
     return output
 
@@ -503,7 +529,10 @@ def _numpy_callbacks_require_python_loop() -> bool:
         if (
             getattr(_signal, "getitimer", None) is not _SIGNAL_GETITIMER
             or getattr(_signal, "setitimer", None) is not _SIGNAL_SETITIMER
-            or any(getattr(_signal, name, None) != timer for name, timer in _SIGNAL_INTERVAL_TIMERS)
+            or any(
+                getattr(_signal, name, None) != timer
+                for name, timer in _SIGNAL_INTERVAL_TIMERS
+            )
         ):
             return True
         try:
@@ -560,19 +589,27 @@ def numpy_identity_array(
 def _numpy_scalars(values: Any) -> Iterator[Any]:
     """Read Python scalar values lazily from one retained ndarray."""
     if values.ndim != 1:
-        raise ValueError(f"from_numpy() retained array changed to {values.ndim} dimensions")
+        raise ValueError(
+            f"from_numpy() retained array changed to {values.ndim} dimensions"
+        )
     length = int(values.shape[0])
     np = sys.modules.get("numpy")
-    if np is not None and _BUILTIN_TYPE(values) is _BUILTIN_GETATTR(np, "ndarray", None):
+    if np is not None and _BUILTIN_TYPE(values) is _BUILTIN_GETATTR(
+        np, "ndarray", None
+    ):
         # In one dimension, size avoids allocating a shape tuple for each value.
         for index in range(length):
             if values.ndim != 1 or int(values.size) != length:
-                raise ValueError("from_numpy() retained array length changed during iteration")
+                raise ValueError(
+                    "from_numpy() retained array length changed during iteration"
+                )
             yield values.item(index)
         return
     for index in range(length):
         if values.ndim != 1 or int(values.shape[0]) != length:
-            raise ValueError("from_numpy() retained array length changed during iteration")
+            raise ValueError(
+                "from_numpy() retained array length changed during iteration"
+            )
         yield values.item(index)
 
 
@@ -589,7 +626,10 @@ def _guarded_numpy_column(
     ):
         return None
     descriptor = source.native_data
-    if type(descriptor) is not NumpyColumnSource or descriptor is not source._live_size_data:
+    if (
+        type(descriptor) is not NumpyColumnSource
+        or descriptor is not source._live_size_data
+    ):
         return None
     np = sys.modules.get("numpy")
     if np is None or type(descriptor.array) is not getattr(np, "ndarray", None):
@@ -617,7 +657,9 @@ def numpy_scalar_source(
 ) -> Source[Any]:
     """Build a replayable scalar source from an already normalized 1D ndarray."""
     if columns is not None:
-        raise ValueError("from_numpy() columns are only valid for two-dimensional arrays")
+        raise ValueError(
+            "from_numpy() columns are only valid for two-dimensional arrays"
+        )
     descriptor = NumpyColumnSource(values)
 
     def scalars() -> Iterator[Any]:

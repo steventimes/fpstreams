@@ -4,43 +4,39 @@ use super::*;
 #[cfg(not(Py_GIL_DISABLED))]
 use crate::common::acquire_f64_buffer;
 use crate::common::{
-    extract_f64_buffer, extract_f64_container, kernel_error, materialize_target,
-    materialize_values, snapshot_exact_container_prefix,
+    extract_f64_buffer,
+    extract_f64_container,
+    kernel_error,
+    materialize_target,
+    materialize_values,
+    snapshot_exact_container_prefix,
 };
-use crate::integer::{I64Range, run_interruptible_range};
+use crate::integer::{ I64Range, run_interruptible_range };
 use crate::numeric_mean::mean_f64_container;
-use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::exceptions::{ PyTypeError, PyValueError };
 use pyo3::prelude::*;
-use pyo3::types::{PyFloat, PyInt};
+use pyo3::types::{ PyFloat, PyInt };
 
 #[pyfunction]
 pub(crate) fn execute_f64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Vec<f64>> {
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    py.detach(move || run_f64(values, program))
-        .map_err(kernel_error)
-}
-
-/// Promise that aggregate total slots use Python collector-compatible sequential addition.
-#[pyfunction]
-pub(crate) fn sequential_f64_aggregate_total_v1() -> bool {
-    true
+    py.detach(move || run_f64(values, program)).map_err(kernel_error)
 }
 
 /// Snapshot an external f64 buffer before running a fused pipeline.
 #[pyfunction]
-pub(crate) fn execute_f64_buffer_v1(
+pub(crate) fn execute_f64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Vec<f64>> {
     let values = extract_f64_buffer(values)?;
-    py.detach(move || run_f64(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_f64(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -49,7 +45,7 @@ pub(crate) fn execute_f64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Vec<f64>> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -60,7 +56,10 @@ pub(crate) fn execute_f64_range(
         step,
     };
     run_interruptible_range(py, values, move |values| {
-        run_f64(values.map(|value| value as f64), program)
+        run_f64(
+            values.map(|value| value as f64),
+            program
+        )
     })
 }
 
@@ -70,24 +69,22 @@ pub(crate) fn materialize_f64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    target: u8,
+    target: u8
 ) -> PyResult<Py<PyAny>> {
     let target = materialize_target(target)?;
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    let output = py
-        .detach(move || run_f64(values, program))
-        .map_err(kernel_error)?;
+    let output = py.detach(move || run_f64(values, program)).map_err(kernel_error)?;
     materialize_values(py, output, target)
 }
 
 /// Snapshot an external f64 buffer and build its fused terminal collection once.
 #[pyfunction]
-pub(crate) fn materialize_f64_buffer_v1(
+pub(crate) fn materialize_f64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    target: u8,
+    target: u8
 ) -> PyResult<Py<PyAny>> {
     let target = materialize_target(target)?;
     let values = extract_f64_buffer(values)?;
@@ -105,7 +102,7 @@ pub(crate) fn materialize_f64_range(
     stop: i64,
     step: i64,
     program: FloatProgram,
-    target: u8,
+    target: u8
 ) -> PyResult<Py<PyAny>> {
     let target = materialize_target(target)?;
     if step == 0 {
@@ -117,7 +114,10 @@ pub(crate) fn materialize_f64_range(
         step,
     };
     let output = run_interruptible_range(py, values, move |values| {
-        run_f64(values.map(|value| value as f64), program)
+        run_f64(
+            values.map(|value| value as f64),
+            program
+        )
     })?;
     materialize_values(py, output, target)
 }
@@ -127,12 +127,11 @@ pub(crate) fn terminal_f64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    terminal: u8,
+    terminal: u8
 ) -> PyResult<Option<f64>> {
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    py.detach(move || run_f64_terminal(values, program, terminal))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_terminal(values, program, terminal)).map_err(kernel_error)
 }
 
 /// Reduce a validated f64 buffer and report how many values the fused program emitted.
@@ -141,21 +140,20 @@ pub(crate) fn terminal_f64(
 /// available for CPython 3.11's sequential sum, while opcode 1 uses compensated summation.
 /// Every terminal snapshots the exporter before detaching, preventing Python callbacks from
 /// invalidating borrowed buffer storage during reduction.
-#[pyfunction]
-pub(crate) fn terminal_f64_buffer_v1(
+#[cfg(any(test, Py_GIL_DISABLED))]
+pub(crate) fn terminal_f64_buffer_snapshot(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    terminal: u8,
+    terminal: u8
 ) -> PyResult<(u64, Option<f64>)> {
     let values = extract_f64_buffer(values)?;
     if program.is_empty() {
-        return py
-            .detach(move || run_f64_identity_terminal(values, terminal))
-            .map_err(kernel_error);
+        return py.detach(move || run_f64_identity_terminal(values, terminal)).map_err(kernel_error);
     }
-    py.detach(move || run_f64_terminal_state::<_, true>(values, program, terminal))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_terminal_state::<_, true>(values, program, terminal)).map_err(
+        kernel_error
+    )
 }
 
 /// Reduce an f64 buffer directly through its live export on GIL-enabled builds.
@@ -164,23 +162,23 @@ pub(crate) fn terminal_f64_buffer_v1(
 /// writable exporter while the native loop is running. Attached builds keep both the GIL and the
 /// export until every compiled stage finishes, then release the export before checking signals.
 #[pyfunction]
-pub(crate) fn terminal_f64_buffer_v2(
+pub(crate) fn terminal_f64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    terminal: u8,
+    terminal: u8
 ) -> PyResult<(u64, Option<f64>)> {
     #[cfg(not(Py_GIL_DISABLED))]
     {
         let result = match acquire_f64_buffer(values)? {
             Some(buffer) => {
-                let slice = crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(
-                    || {
+                let slice = crate::common
+                    ::contiguous_buffer_values(Some(&buffer), py)
+                    .ok_or_else(|| {
                         PyTypeError::new_err(
-                            "native f64 buffers require one C-contiguous dimension",
+                            "native f64 buffers require one C-contiguous dimension"
                         )
-                    },
-                )?;
+                    })?;
                 if program.is_empty() {
                     run_f64_identity_terminal(slice, terminal)
                 } else {
@@ -195,18 +193,22 @@ pub(crate) fn terminal_f64_buffer_v2(
     }
     #[cfg(Py_GIL_DISABLED)]
     {
-        terminal_f64_buffer_v1(py, values, program, terminal)
+        terminal_f64_buffer_snapshot(py, values, program, terminal)
     }
 }
 
 fn extract_f64_item(value: &Bound<'_, PyAny>, allow_integers: bool) -> PyResult<f64> {
     let exact_float = value.is_exact_instance_of::<PyFloat>();
     if !(exact_float || (allow_integers && value.is_exact_instance_of::<PyInt>())) {
-        return Err(PyTypeError::new_err(if allow_integers {
-            "native f64 container probes require exact floats or integers"
-        } else {
-            "native f64 container probes require exact floats"
-        }));
+        return Err(
+            PyTypeError::new_err(
+                if allow_integers {
+                    "native f64 container probes require exact floats or integers"
+                } else {
+                    "native f64 container probes require exact floats"
+                }
+            )
+        );
     }
     value.extract()
 }
@@ -221,12 +223,12 @@ pub(crate) fn terminal_f64_probe(
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
     terminal: u8,
-    max_items: usize,
+    max_items: usize
 ) -> PyResult<(bool, Option<f64>)> {
     if !(5..=7).contains(&terminal) {
-        return Err(kernel_error(KernelError::InvalidProgram(
-            "container probes require first, any, or all",
-        )));
+        return Err(
+            kernel_error(KernelError::InvalidProgram("container probes require first, any, or all"))
+        );
     }
     let allow_integers = source_allows_integer_conversion(&program);
     let (items, exhausted) = snapshot_exact_container_prefix(values, max_items)?;
@@ -237,10 +239,7 @@ pub(crate) fn terminal_f64_probe(
         7 => Some(1.0),
         _ => unreachable!(),
     };
-    if stages
-        .iter()
-        .any(|stage| stage.kind == 3 && stage.remaining == 0)
-    {
+    if stages.iter().any(|stage| stage.kind == 3 && stage.remaining == 0) {
         return Ok((true, result));
     }
 
@@ -264,15 +263,12 @@ pub(crate) fn terminal_f64_probe(
                 6 | 7 => false,
                 _ => unreachable!(),
             };
-            Ok(if stop {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            })
+            Ok(if stop { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
         };
-        if process_f64_value(&mut stages, value, &mut stack, &mut emit)
-            .map_err(kernel_error)?
-            .is_break()
+        if
+            process_f64_value(&mut stages, value, &mut stack, &mut emit)
+                .map_err(kernel_error)?
+                .is_break()
         {
             return Ok((true, result));
         }
@@ -287,7 +283,7 @@ pub(crate) fn terminal_f64_range(
     stop: i64,
     step: i64,
     program: FloatProgram,
-    terminal: u8,
+    terminal: u8
 ) -> PyResult<Option<f64>> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -298,7 +294,11 @@ pub(crate) fn terminal_f64_range(
         step,
     };
     run_interruptible_range(py, values, move |values| {
-        run_f64_terminal(values.map(|value| value as f64), program, terminal)
+        run_f64_terminal(
+            values.map(|value| value as f64),
+            program,
+            terminal
+        )
     })
 }
 
@@ -306,12 +306,11 @@ pub(crate) fn terminal_f64_range(
 pub(crate) fn statistics_f64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<(u64, f64, f64)> {
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    py.detach(move || run_f64_statistics(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_statistics(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -320,7 +319,7 @@ pub(crate) fn statistics_f64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<(u64, f64, f64)> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -331,7 +330,10 @@ pub(crate) fn statistics_f64_range(
         step,
     };
     run_interruptible_range(py, values, move |values| {
-        run_f64_statistics(values.map(|value| value as f64), program)
+        run_f64_statistics(
+            values.map(|value| value as f64),
+            program
+        )
     })
 }
 
@@ -339,32 +341,28 @@ pub(crate) fn statistics_f64_range(
 pub(crate) fn mean_f64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Option<f64>> {
     if program.is_empty() {
         return mean_f64_container(values);
     }
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    py.detach(move || run_f64_mean(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_mean(values, program)).map_err(kernel_error)
 }
 
 /// Reduce a validated external f64 buffer through the compensated mean state.
-#[pyfunction]
-pub(crate) fn mean_f64_buffer_v1(
+#[cfg(any(test, Py_GIL_DISABLED))]
+pub(crate) fn mean_f64_buffer_snapshot(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Option<f64>> {
     let values = extract_f64_buffer(values)?;
     if program.is_empty() {
-        return py
-            .detach(move || run_f64_identity_mean(values))
-            .map_err(kernel_error);
+        return py.detach(move || run_f64_identity_mean(values)).map_err(kernel_error);
     }
-    py.detach(move || run_f64_mean(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_mean(values, program)).map_err(kernel_error)
 }
 
 /// Reduce an f64 buffer directly through its live export on GIL-enabled builds.
@@ -376,12 +374,13 @@ pub(crate) fn mean_f64_buffer_v1(
 fn mean_f64_staged_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Option<f64>> {
     let result = match acquire_f64_buffer(values)? {
         Some(buffer) => {
-            let slice =
-                crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(|| {
+            let slice = crate::common
+                ::contiguous_buffer_values(Some(&buffer), py)
+                .ok_or_else(|| {
                     PyTypeError::new_err("native f64 buffers require one C-contiguous dimension")
                 })?;
             run_f64_mean(slice, program)
@@ -393,20 +392,21 @@ fn mean_f64_staged_buffer(
 }
 
 #[pyfunction]
-pub(crate) fn mean_f64_buffer_v2(
+pub(crate) fn mean_f64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Option<f64>> {
     #[cfg(not(Py_GIL_DISABLED))]
     {
         if program.is_empty() {
             let result = match acquire_f64_buffer(values)? {
                 Some(buffer) => {
-                    let slice = crate::common::contiguous_buffer_values(Some(&buffer), py)
+                    let slice = crate::common
+                        ::contiguous_buffer_values(Some(&buffer), py)
                         .ok_or_else(|| {
                             PyTypeError::new_err(
-                                "native f64 buffers require one C-contiguous dimension",
+                                "native f64 buffers require one C-contiguous dimension"
                             )
                         })?;
                     run_f64_identity_mean(slice)
@@ -420,7 +420,7 @@ pub(crate) fn mean_f64_buffer_v2(
     }
     #[cfg(Py_GIL_DISABLED)]
     {
-        mean_f64_buffer_v1(py, values, program)
+        mean_f64_buffer_snapshot(py, values, program)
     }
 }
 
@@ -430,7 +430,7 @@ pub(crate) fn mean_f64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<Option<f64>> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -441,7 +441,10 @@ pub(crate) fn mean_f64_range(
         step,
     };
     run_interruptible_range(py, values, move |values| {
-        run_f64_mean(values.map(|value| value as f64), program)
+        run_f64_mean(
+            values.map(|value| value as f64),
+            program
+        )
     })
 }
 
@@ -449,12 +452,11 @@ pub(crate) fn mean_f64_range(
 pub(crate) fn aggregate_f64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<F64AggregateSnapshot> {
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    py.detach(move || run_f64_aggregate(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_aggregate(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -463,7 +465,7 @@ pub(crate) fn aggregate_f64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<F64AggregateSnapshot> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -474,7 +476,10 @@ pub(crate) fn aggregate_f64_range(
         step,
     };
     run_interruptible_range(py, values, move |values| {
-        run_f64_aggregate(values.map(|value| value as f64), program)
+        run_f64_aggregate(
+            values.map(|value| value as f64),
+            program
+        )
     })
 }
 
@@ -484,24 +489,22 @@ pub(crate) fn aggregate_f64_masked(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    mask: u8,
+    mask: u8
 ) -> PyResult<F64AggregateSnapshot> {
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    py.detach(move || run_f64_aggregate_masked(values, program, mask))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_aggregate_masked(values, program, mask)).map_err(kernel_error)
 }
 
 /// Reduce a validated external f64 buffer into only the requested aggregate fields.
 ///
 /// The exporter is snapshotted before detaching so Python callbacks can never invalidate a borrowed
 /// buffer while native reduction is in progress.
-#[pyfunction]
-pub(crate) fn aggregate_f64_buffer_masked_v1(
+pub(crate) fn aggregate_f64_buffer_masked_snapshot(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    mask: u8,
+    mask: u8
 ) -> PyResult<F64AggregateSnapshot> {
     let values = extract_f64_buffer(values)?;
     if program.is_empty() {
@@ -509,29 +512,28 @@ pub(crate) fn aggregate_f64_buffer_masked_v1(
             .detach(move || run_f64_identity_aggregate_masked(values, mask))
             .map_err(kernel_error);
     }
-    py.detach(move || run_f64_aggregate_masked(values, program, mask))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_aggregate_masked(values, program, mask)).map_err(kernel_error)
 }
 
 /// Reduce an identity f64 buffer directly through its live export on GIL-enabled builds.
 #[pyfunction]
-pub(crate) fn aggregate_f64_buffer_masked_v2(
+pub(crate) fn aggregate_f64_buffer_masked(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: FloatProgram,
-    mask: u8,
+    mask: u8
 ) -> PyResult<F64AggregateSnapshot> {
     #[cfg(not(Py_GIL_DISABLED))]
     if program.is_empty() {
         let result = match acquire_f64_buffer(values)? {
             Some(buffer) => {
-                let slice = crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(
-                    || {
+                let slice = crate::common
+                    ::contiguous_buffer_values(Some(&buffer), py)
+                    .ok_or_else(|| {
                         PyTypeError::new_err(
-                            "native f64 buffers require one C-contiguous dimension",
+                            "native f64 buffers require one C-contiguous dimension"
                         )
-                    },
-                )?;
+                    })?;
                 run_f64_identity_aggregate_masked(slice, mask)
             }
             None => run_f64_identity_aggregate_masked(std::iter::empty(), mask),
@@ -539,7 +541,7 @@ pub(crate) fn aggregate_f64_buffer_masked_v2(
         py.check_signals()?;
         return result.map_err(kernel_error);
     }
-    aggregate_f64_buffer_masked_v1(py, values, program, mask)
+    aggregate_f64_buffer_masked_snapshot(py, values, program, mask)
 }
 
 /// Range-specialized counterpart of ``aggregate_f64_masked``.
@@ -550,7 +552,7 @@ pub(crate) fn aggregate_f64_range_masked(
     stop: i64,
     step: i64,
     program: FloatProgram,
-    mask: u8,
+    mask: u8
 ) -> PyResult<F64AggregateSnapshot> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -561,7 +563,11 @@ pub(crate) fn aggregate_f64_range_masked(
         step,
     };
     run_interruptible_range(py, values, move |values| {
-        run_f64_aggregate_masked(values.map(|value| value as f64), program, mask)
+        run_f64_aggregate_masked(
+            values.map(|value| value as f64),
+            program,
+            mask
+        )
     })
 }
 
@@ -569,12 +575,11 @@ pub(crate) fn aggregate_f64_range_masked(
 pub(crate) fn count_f64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<u64> {
     let allow_integers = source_allows_integer_conversion(&program);
     let values = extract_f64_container(values, allow_integers)?;
-    py.detach(move || run_f64_count(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_f64_count(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -583,7 +588,7 @@ pub(crate) fn count_f64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> PyResult<u64> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -594,6 +599,9 @@ pub(crate) fn count_f64_range(
         step,
     };
     run_interruptible_range(py, values, move |values| {
-        run_f64_count(values.map(|value| value as f64), program)
+        run_f64_count(
+            values.map(|value| value as f64),
+            program
+        )
     })
 }

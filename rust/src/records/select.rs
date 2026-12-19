@@ -2,7 +2,9 @@
 
 #[cfg(not(Py_GIL_DISABLED))]
 use crate::common::{
-    KernelError, direct_field_selection_error, exact_dict_has_only_string_keys_up_to,
+    KernelError,
+    direct_field_selection_error,
+    exact_dict_has_only_string_keys_up_to,
     is_exact_sequence_iterator,
 };
 use crate::integer::Instruction;
@@ -10,11 +12,7 @@ use crate::integer::Instruction;
 use crate::integer::prepare_expression;
 use pyo3::prelude::*;
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::{
-    exceptions::{PyAttributeError, PyKeyError, PyStopIteration, PyTypeError},
-    ffi,
-    types::{PyList, PyTuple},
-};
+use pyo3::{ exceptions::{ PyKeyError, PyStopIteration }, ffi, types::{ PyList, PyTuple } };
 
 type SelectPrefix = (Option<Py<PyAny>>, bool);
 
@@ -37,7 +35,7 @@ fn validate_select_plan(
     source: &Bound<'_, PyAny>,
     output_names: &Bound<'_, PyAny>,
     input_fields: &Bound<'_, PyAny>,
-    selection_error_type: &Bound<'_, PyAny>,
+    selection_error_type: &Bound<'_, PyAny>
 ) -> PyResult<Option<ffi::Py_ssize_t>> {
     if output.cast_exact::<PyList>().is_err() || !selection_error_type.is_callable() {
         return Ok(None);
@@ -61,8 +59,9 @@ fn validate_select_plan(
         if output_name.is_null() || input_field.is_null() {
             return Err(PyErr::fetch(output.py()));
         }
-        if unsafe { ffi::PyUnicode_CheckExact(output_name) } == 0
-            || unsafe { ffi::PyUnicode_CheckExact(input_field) } == 0
+        if
+            (unsafe { ffi::PyUnicode_CheckExact(output_name) }) == 0 ||
+            (unsafe { ffi::PyUnicode_CheckExact(input_field) }) == 0
         {
             return Ok(None);
         }
@@ -75,15 +74,15 @@ fn validate_select_plan(
 fn select_exact_dict_row(
     py: Python<'_>,
     row: *mut ffi::PyObject,
-    plan: &ExactSelectPlan,
+    plan: &ExactSelectPlan
 ) -> PyResult<Option<Py<PyAny>>> {
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // SAFETY: PyDict_New returns one owned exact dictionary or sets an exception.
     let record = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyDict_New())? };
     for index in 0..plan.field_count {
-        if index != 0 && index & 4095 == 0 {
+        if index != 0 && (index & 4095) == 0 {
             py.check_signals()?;
         }
         // SAFETY: index is within both live exact tuples' fixed lengths.
@@ -98,9 +97,9 @@ fn select_exact_dict_row(
         // avoids one redundant incref/decref pair before PyDict_SetItem retains the value.
         let selected = unsafe { ffi::PyDict_GetItemWithError(row, input_field) };
         if selected.is_null() {
-            let error = if unsafe { ffi::PyErr_Occurred().is_null() } {
+            let error = if (unsafe { ffi::PyErr_Occurred().is_null() }) {
                 // SAFETY: input_field remains live through the plan tuple.
-                let field = unsafe { Borrowed::from_ptr(py, input_field) }.to_owned();
+                let field = (unsafe { Borrowed::from_ptr(py, input_field) }).to_owned();
                 PyKeyError::new_err(field.unbind())
             } else {
                 PyErr::fetch(py)
@@ -108,15 +107,13 @@ fn select_exact_dict_row(
             // SAFETY: both pointers remain owned by their plan tuples for this call.
             let field = unsafe { Borrowed::from_ptr(py, input_field) };
             let selection_error_type = unsafe { Borrowed::from_ptr(py, plan.selection_error_type) };
-            return Err(direct_field_selection_error(
-                field.as_any(),
-                selection_error_type.as_any(),
-                error,
-            )?);
+            return Err(
+                direct_field_selection_error(field.as_any(), selection_error_type.as_any(), error)?
+            );
         }
         // SAFETY: record is private; output_name is owned by the plan tuple, and the borrowed
         // selected value remains live through row while PyDict_SetItem retains its own reference.
-        if unsafe { ffi::PyDict_SetItem(record.as_ptr(), output_name, selected) } != 0 {
+        if (unsafe { ffi::PyDict_SetItem(record.as_ptr(), output_name, selected) }) != 0 {
             return Err(PyErr::fetch(py));
         }
     }
@@ -125,42 +122,12 @@ fn select_exact_dict_row(
 
 #[cfg(not(Py_GIL_DISABLED))]
 #[inline]
-fn exact_dict_field_is_not_none(
-    py: Python<'_>,
-    row: *mut ffi::PyObject,
-    field: *mut ffi::PyObject,
-) -> PyResult<Option<bool>> {
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
-        return Ok(None);
-    }
-    // SAFETY: this helper is reachable only from the GIL-held kernel below, row remains live,
-    // and field is a live exact string. The borrowed value is inspected before either can drop.
-    let selected = unsafe { ffi::PyDict_GetItemWithError(row, field) };
-    if selected.is_null() {
-        if unsafe { ffi::PyErr_Occurred().is_null() } {
-            return Ok(Some(false));
-        }
-        let error = PyErr::fetch(py);
-        if error.is_instance_of::<PyAttributeError>(py)
-            || error.is_instance_of::<PyKeyError>(py)
-            || error.is_instance_of::<PyTypeError>(py)
-        {
-            return Ok(Some(false));
-        }
-        return Err(error);
-    }
-    // SAFETY: selected is a borrowed value owned by the still-live exact row dictionary.
-    Ok(Some(selected != unsafe { ffi::Py_None() }))
-}
-
-#[cfg(not(Py_GIL_DISABLED))]
-#[inline]
 fn exact_dict_i64_field(
     py: Python<'_>,
     row: *mut ffi::PyObject,
-    field: *mut ffi::PyObject,
+    field: *mut ffi::PyObject
 ) -> PyResult<Option<i64>> {
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // A custom key could run equality during lookup. Decline before that observable protocol so
@@ -172,13 +139,13 @@ fn exact_dict_i64_field(
     // and field is a live exact string. The borrowed value is consumed before either can drop.
     let selected = unsafe { ffi::PyDict_GetItemWithError(row, field) };
     if selected.is_null() {
-        return if unsafe { ffi::PyErr_Occurred().is_null() } {
+        return if (unsafe { ffi::PyErr_Occurred().is_null() }) {
             Ok(None)
         } else {
             Err(PyErr::fetch(py))
         };
     }
-    if unsafe { ffi::PyLong_CheckExact(selected) } == 0 {
+    if (unsafe { ffi::PyLong_CheckExact(selected) }) == 0 {
         return Ok(None);
     }
     let mut overflow = 0;
@@ -187,7 +154,7 @@ fn exact_dict_i64_field(
     if overflow != 0 {
         return Ok(None);
     }
-    if value == -1 && unsafe { !ffi::PyErr_Occurred().is_null() } {
+    if value == -1 && (unsafe { !ffi::PyErr_Occurred().is_null() }) {
         return Err(PyErr::fetch(py));
     }
     Ok(Some(value))
@@ -199,12 +166,12 @@ fn exact_dict_i64_field(
 /// untouched. The caller can then replay that boundary and the remaining iterator through the
 /// canonical generated Rows sink.
 #[pyfunction]
-pub(crate) fn filter_i64_expr_exact_dict_prefix_v1(
+pub(crate) fn filter_i64_expr_exact_dict_prefix(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
     field: &Bound<'_, PyAny>,
     instructions: Vec<Instruction>,
-    negate: bool,
+    negate: bool
 ) -> PyResult<Option<SelectPrefix>> {
     #[cfg(Py_GIL_DISABLED)]
     {
@@ -214,9 +181,10 @@ pub(crate) fn filter_i64_expr_exact_dict_prefix_v1(
 
     #[cfg(not(Py_GIL_DISABLED))]
     {
-        if output.cast_exact::<PyList>().is_err()
-            || unsafe { ffi::PyUnicode_CheckExact(field.as_ptr()) } == 0
-            || !is_exact_sequence_iterator(output.py(), source)?
+        if
+            output.cast_exact::<PyList>().is_err() ||
+            (unsafe { ffi::PyUnicode_CheckExact(field.as_ptr()) }) == 0 ||
+            !is_exact_sequence_iterator(output.py(), source)?
         {
             return Ok(None);
         }
@@ -234,7 +202,7 @@ pub(crate) fn filter_i64_expr_exact_dict_prefix_v1(
             // target lifetime for both accepted and rejected rows.
             let row = unsafe { ffi::PyIter_Next(source.as_ptr()) };
             if row.is_null() {
-                if unsafe { !ffi::PyErr_Occurred().is_null() } {
+                if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
                     return Err(PyErr::fetch(py));
                 }
                 drop(previous);
@@ -250,77 +218,18 @@ pub(crate) fn filter_i64_expr_exact_dict_prefix_v1(
             let accepted = match expression.evaluate(value, &mut stack) {
                 Ok(result) => result != 0,
                 Err(
-                    KernelError::DivisionByZero
+                    | KernelError::DivisionByZero
                     | KernelError::InvalidProgram(_)
                     | KernelError::Overflow,
-                ) => return Ok(Some((Some(row.unbind()), false))),
+                ) => {
+                    return Ok(Some((Some(row.unbind()), false)));
+                }
             };
-            if accepted != negate
-                && unsafe { ffi::PyList_Append(output.as_ptr(), row.as_ptr()) } != 0
+            if
+                accepted != negate &&
+                (unsafe { ffi::PyList_Append(output.as_ptr(), row.as_ptr()) }) != 0
             {
                 return Err(PyErr::fetch(py));
-            }
-            previous = Some(row.unbind());
-            rows_since_signal_check = rows_since_signal_check.wrapping_add(1) & 4095;
-        }
-    }
-}
-
-/// Append an exact-dictionary prefix whose selected field is not None.
-///
-/// Missing fields and the lookup failures suppressed by Rows.drop_nulls are treated as null. A
-/// non-exact dictionary row is returned untouched so Python can resume the canonical Mapping and
-/// selector protocols for it and the remaining suffix.
-#[pyfunction]
-pub(crate) fn drop_nulls_exact_dict_prefix_v1(
-    output: &Bound<'_, PyAny>,
-    source: &Bound<'_, PyAny>,
-    field: &Bound<'_, PyAny>,
-) -> PyResult<Option<SelectPrefix>> {
-    #[cfg(Py_GIL_DISABLED)]
-    {
-        let _ = (output, source, field);
-        Ok(None)
-    }
-
-    #[cfg(not(Py_GIL_DISABLED))]
-    {
-        if output.cast_exact::<PyList>().is_err()
-            || unsafe { ffi::PyUnicode_CheckExact(field.as_ptr()) } == 0
-            || !is_exact_sequence_iterator(output.py(), source)?
-        {
-            return Ok(None);
-        }
-        let py = output.py();
-        let mut previous: Option<Py<PyAny>> = None;
-        let mut rows_since_signal_check = 0_u16;
-
-        loop {
-            if rows_since_signal_check == 0 {
-                py.check_signals()?;
-            }
-            // Keep the previous target live until the next pull, matching Python's for-loop
-            // lifetime even for a dropped row.
-            let row = unsafe { ffi::PyIter_Next(source.as_ptr()) };
-            if row.is_null() {
-                if unsafe { !ffi::PyErr_Occurred().is_null() } {
-                    return Err(PyErr::fetch(py));
-                }
-                drop(previous);
-                return Ok(Some((None, true)));
-            }
-            // SAFETY: PyIter_Next returned one owned reference.
-            let row = unsafe { Bound::from_owned_ptr(py, row) };
-            drop(previous.take());
-
-            let Some(keep) = exact_dict_field_is_not_none(py, row.as_ptr(), field.as_ptr())? else {
-                return Ok(Some((Some(row.unbind()), false)));
-            };
-            if keep {
-                // SAFETY: output is an exact list and PyList_Append retains the original row.
-                if unsafe { ffi::PyList_Append(output.as_ptr(), row.as_ptr()) } != 0 {
-                    return Err(PyErr::fetch(py));
-                }
             }
             previous = Some(row.unbind());
             rows_since_signal_check = rows_since_signal_check.wrapping_add(1) & 4095;
@@ -334,22 +243,16 @@ pub(crate) fn drop_nulls_exact_dict_prefix_v1(
 /// returned untouched so Python can resume its canonical Mapping/attribute behavior; missing
 /// exact-dictionary fields raise the canonical SelectionError immediately.
 #[pyfunction]
-pub(crate) fn select_exact_dict_prefix_v1(
+pub(crate) fn select_exact_dict_prefix(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
     output_names: &Bound<'_, PyAny>,
     input_fields: &Bound<'_, PyAny>,
-    selection_error_type: &Bound<'_, PyAny>,
+    selection_error_type: &Bound<'_, PyAny>
 ) -> PyResult<Option<SelectPrefix>> {
     #[cfg(Py_GIL_DISABLED)]
     {
-        let _ = (
-            output,
-            source,
-            output_names,
-            input_fields,
-            selection_error_type,
-        );
+        let _ = (output, source, output_names, input_fields, selection_error_type);
         Ok(None)
     }
 
@@ -360,9 +263,8 @@ pub(crate) fn select_exact_dict_prefix_v1(
             source,
             output_names,
             input_fields,
-            selection_error_type,
-        )?
-        else {
+            selection_error_type
+        )? else {
             return Ok(None);
         };
         let py = output.py();
@@ -384,7 +286,7 @@ pub(crate) fn select_exact_dict_prefix_v1(
             // Python for-loop used by the canonical Rows fusion path.
             let row = unsafe { ffi::PyIter_Next(source.as_ptr()) };
             if row.is_null() {
-                if unsafe { !ffi::PyErr_Occurred().is_null() } {
+                if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
                     return Err(PyErr::fetch(py));
                 }
                 drop(previous);
@@ -396,16 +298,20 @@ pub(crate) fn select_exact_dict_prefix_v1(
 
             let record = match select_exact_dict_row(py, row.as_ptr(), &plan) {
                 Ok(Some(record)) => record,
-                Ok(None) => return Ok(Some((Some(row.unbind()), false))),
+                Ok(None) => {
+                    return Ok(Some((Some(row.unbind()), false)));
+                }
                 Err(error) if error.is_instance_of::<PyStopIteration>(py) => {
                     drop(row);
                     drop(previous);
                     return Ok(Some((None, true)));
                 }
-                Err(error) => return Err(error),
+                Err(error) => {
+                    return Err(error);
+                }
             };
             // SAFETY: output is a live exact list and PyList_Append retains its own reference.
-            if unsafe { ffi::PyList_Append(plan.output, record.bind(py).as_ptr()) } != 0 {
+            if (unsafe { ffi::PyList_Append(plan.output, record.bind(py).as_ptr()) }) != 0 {
                 return Err(PyErr::fetch(py));
             }
             previous = Some(row.unbind());
@@ -417,10 +323,11 @@ pub(crate) fn select_exact_dict_prefix_v1(
 #[cfg(all(test, not(Py_GIL_DISABLED)))]
 mod tests {
     use super::*;
-    use pyo3::types::{PyDict, PyDictMethods, PyListMethods, PyString};
+    use pyo3::types::{ PyDict, PyDictMethods, PyListMethods };
 
     fn selection_error<'py>(py: Python<'py>) -> Bound<'py, PyAny> {
-        let package_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let package_root = std::path::Path
+            ::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
             .join("src");
@@ -430,10 +337,7 @@ mod tests {
             .unwrap()
             .call_method1("insert", (0, package_root.to_str().unwrap()))
             .unwrap();
-        PyModule::import(py, "fpstreams.errors")
-            .unwrap()
-            .getattr("SelectionError")
-            .unwrap()
+        PyModule::import(py, "fpstreams.errors").unwrap().getattr("SelectionError").unwrap()
     }
 
     #[test]
@@ -452,27 +356,21 @@ mod tests {
             let outputs = PyTuple::new(py, ["key", "amount"]).unwrap();
             let inputs = PyTuple::new(py, ["id", "value"]).unwrap();
 
-            let result = select_exact_dict_prefix_v1(
+            let result = select_exact_dict_prefix(
                 output.as_any(),
                 &source,
                 outputs.as_any(),
                 inputs.as_any(),
-                &selection_error(py),
+                &selection_error(py)
             )
-            .unwrap()
-            .unwrap();
+                .unwrap()
+                .unwrap();
 
             assert!(result.1);
             assert!(result.0.is_none());
             assert_eq!(output.len(), 2);
             assert_eq!(
-                output
-                    .get_item(1)
-                    .unwrap()
-                    .get_item("amount")
-                    .unwrap()
-                    .extract::<i32>()
-                    .unwrap(),
+                output.get_item(1).unwrap().get_item("amount").unwrap().extract::<i32>().unwrap(),
                 4
             );
             assert_eq!(first.len(), 2);
@@ -489,21 +387,24 @@ mod tests {
             let boundary = PyList::new(py, [2]).unwrap();
             let tail = PyDict::new(py);
             tail.set_item("id", 3).unwrap();
-            let rows =
-                PyList::new(py, [&first.as_any(), &boundary.as_any(), &tail.as_any()]).unwrap();
+            let rows = PyList::new(py, [
+                &first.as_any(),
+                &boundary.as_any(),
+                &tail.as_any(),
+            ]).unwrap();
             let source = rows.as_any().call_method0("__iter__").unwrap();
             let output = PyList::empty(py);
             let names = PyTuple::new(py, ["id"]).unwrap();
 
-            let (returned, completed) = select_exact_dict_prefix_v1(
+            let (returned, completed) = select_exact_dict_prefix(
                 output.as_any(),
                 &source,
                 names.as_any(),
                 names.as_any(),
-                &selection_error(py),
+                &selection_error(py)
             )
-            .unwrap()
-            .unwrap();
+                .unwrap()
+                .unwrap();
 
             assert!(!completed);
             assert!(returned.unwrap().bind(py).is(&boundary));
@@ -513,131 +414,15 @@ mod tests {
             let missing = PyDict::new(py);
             let rows = PyList::new(py, [&missing]).unwrap();
             let source = rows.as_any().call_method0("__iter__").unwrap();
-            let error = select_exact_dict_prefix_v1(
+            let error = select_exact_dict_prefix(
                 PyList::empty(py).as_any(),
                 &source,
                 names.as_any(),
                 names.as_any(),
-                &selection_error(py),
-            )
-            .unwrap_err();
+                &selection_error(py)
+            ).unwrap_err();
             assert!(error.is_instance(py, &selection_error(py)));
             assert!(error.cause(py).unwrap().is_instance_of::<PyKeyError>(py));
-        });
-    }
-
-    #[test]
-    fn drop_nulls_filters_missing_and_none_while_preserving_rows() {
-        Python::initialize();
-        Python::attach(|py| {
-            let first = PyDict::new(py);
-            first.set_item("nullable", 1).unwrap();
-            let null = PyDict::new(py);
-            null.set_item("nullable", py.None()).unwrap();
-            let missing = PyDict::new(py);
-            let last = PyDict::new(py);
-            last.set_item("nullable", 2).unwrap();
-            let rows = PyTuple::new(py, [&first, &null, &missing, &last]).unwrap();
-            let source = rows.as_any().call_method0("__iter__").unwrap();
-            let output = PyList::empty(py);
-
-            let (boundary, completed) = drop_nulls_exact_dict_prefix_v1(
-                output.as_any(),
-                &source,
-                PyString::new(py, "nullable").as_any(),
-            )
-            .unwrap()
-            .unwrap();
-
-            assert!(completed);
-            assert!(boundary.is_none());
-            assert_eq!(output.len(), 2);
-            assert!(output.get_item(0).unwrap().is(&first));
-            assert!(output.get_item(1).unwrap().is(&last));
-        });
-    }
-
-    #[test]
-    fn drop_nulls_returns_the_first_non_dict_boundary() {
-        Python::initialize();
-        Python::attach(|py| {
-            let first = PyDict::new(py);
-            first.set_item("nullable", 1).unwrap();
-            let boundary = PyList::new(py, [2]).unwrap();
-            let tail = PyDict::new(py);
-            tail.set_item("nullable", 3).unwrap();
-            let rows =
-                PyList::new(py, [&first.as_any(), &boundary.as_any(), &tail.as_any()]).unwrap();
-            let source = rows.as_any().call_method0("__iter__").unwrap();
-            let output = PyList::empty(py);
-
-            let (returned, completed) = drop_nulls_exact_dict_prefix_v1(
-                output.as_any(),
-                &source,
-                PyString::new(py, "nullable").as_any(),
-            )
-            .unwrap()
-            .unwrap();
-
-            assert!(!completed);
-            assert!(returned.unwrap().bind(py).is(&boundary));
-            assert!(source.call_method0("__next__").unwrap().is(&tail));
-            assert_eq!(output.len(), 1);
-            assert!(output.get_item(0).unwrap().is(&first));
-        });
-    }
-
-    #[test]
-    fn drop_nulls_matches_lookup_exception_boundaries() {
-        Python::initialize();
-        Python::attach(|py| {
-            let fixture = PyModule::from_code(
-                py,
-                c"class Trap:\n    def __init__(self, error):\n        self.error = error\n    def __hash__(self):\n        return hash('nullable')\n    def __eq__(self, other):\n        raise self.error('lookup failed')\n",
-                c"drop_nulls_lookup.py",
-                c"drop_nulls_lookup",
-            )
-            .unwrap();
-            let trap_type = fixture.getattr("Trap").unwrap();
-            let field = PyString::new(py, "nullable");
-
-            for name in ["AttributeError", "KeyError", "TypeError"] {
-                let exception = PyModule::import(py, "builtins")
-                    .unwrap()
-                    .getattr(name)
-                    .unwrap();
-                let row = PyDict::new(py);
-                row.set_item(trap_type.call1((exception,)).unwrap(), 1)
-                    .unwrap();
-                let rows = PyList::new(py, [&row]).unwrap();
-                let source = rows.as_any().call_method0("__iter__").unwrap();
-                let output = PyList::empty(py);
-                let result =
-                    drop_nulls_exact_dict_prefix_v1(output.as_any(), &source, field.as_any())
-                        .unwrap()
-                        .unwrap();
-                assert!(result.1);
-                assert!(output.is_empty());
-            }
-
-            for name in ["StopIteration", "ValueError"] {
-                let exception = PyModule::import(py, "builtins")
-                    .unwrap()
-                    .getattr(name)
-                    .unwrap();
-                let row = PyDict::new(py);
-                row.set_item(trap_type.call1((exception,)).unwrap(), 1)
-                    .unwrap();
-                let rows = PyList::new(py, [&row]).unwrap();
-                let source = rows.as_any().call_method0("__iter__").unwrap();
-                let error = drop_nulls_exact_dict_prefix_v1(
-                    PyList::empty(py).as_any(),
-                    &source,
-                    field.as_any(),
-                )
-                .unwrap_err();
-                assert_eq!(error.get_type(py).name().unwrap(), name);
-            }
         });
     }
 }

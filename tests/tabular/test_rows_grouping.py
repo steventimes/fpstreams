@@ -387,8 +387,8 @@ def test_rows_min_max_fixed_lane_preserves_protocol_order() -> None:
 
     first_key = Key("k1")
     equal_key = Key("k2")
-    first_value = Value("v1", 5)
-    second_value = Value("v2", 3)
+    first_value = Value("first", 5)
+    second_value = Value("second", 3)
     result = (
         fpstreams.rows(
             [
@@ -418,9 +418,9 @@ def test_rows_min_max_fixed_lane_preserves_protocol_order() -> None:
         "hash:k2",
         "eq:k1:k2",
         "get:r2:value",
-        "lt:v2:v1",
+        "lt:second:first",
         "get:r2:value",
-        "gt:v2:v1",
+        "gt:second:first",
     ]
 
 
@@ -937,7 +937,7 @@ def test_selected_tuple_group_sum_rejects_nonexact_index_selectors_before_native
     def unexpected_native(*_arguments: object) -> object:
         raise AssertionError("a nonexact selector entered fixed-index native grouping")
 
-    monkeypatch.setattr(_native, "group_sum_i64_rows_v1", unexpected_native)
+    monkeypatch.setattr(_native, "group_sum_i64_rows", unexpected_native)
     candidates = (
         (True, 0, [{"key": 1, "total": 30}]),
         (Index(0), Index(1), [{"key": 10, "total": 1}, {"key": 20, "total": 1}]),
@@ -1432,7 +1432,7 @@ def test_native_multi_global_aggregate_abi_preserves_closed_lane_semantics() -> 
         (2, "low", "low"),
         (3, "high", "high"),
     )
-    dict_result = _native.global_multi_i64_dict_rows_v1(
+    dict_result = _native.global_multi_i64_dict_rows(
         [
             {"amount": maximum, "low": first_low, "high": -5},
             {"amount": maximum, "low": equal_low, "high": 8},
@@ -1446,7 +1446,7 @@ def test_native_multi_global_aggregate_abi_preserves_closed_lane_semantics() -> 
         "high": 8,
     }
     assert dict_result["low"] is first_low
-    assert _native.global_multi_i64_dict_rows_v1([], dict_lanes) == {
+    assert _native.global_multi_i64_dict_rows([], dict_lanes) == {
         "rows": 0,
         "total": 0,
         "low": None,
@@ -1459,13 +1459,13 @@ def test_native_multi_global_aggregate_abi_preserves_closed_lane_semantics() -> 
         (2, -1, "low"),
         (3, 0, "high"),
     )
-    assert _native.global_multi_i64_rows_v1([(2, 9), (3, -4), (-1, 7)], tuple_lanes) == {
+    assert _native.global_multi_i64_rows([(2, 9), (3, -4), (-1, 7)], tuple_lanes) == {
         "rows": 3,
         "total": 4,
         "low": -4,
         "high": 3,
     }
-    assert _native.global_multi_i64_rows_v1((), tuple_lanes) == {
+    assert _native.global_multi_i64_rows((), tuple_lanes) == {
         "rows": 0,
         "total": 0,
         "low": None,
@@ -1492,7 +1492,7 @@ def test_native_multi_global_aggregate_abi_declines_without_protocol_dispatch() 
 
     dict_lanes = ((0, None, "rows"), (1, "value", "total"))
     trap = Trap()
-    assert _native.global_multi_i64_dict_rows_v1([{trap: 1}], dict_lanes) is None
+    assert _native.global_multi_i64_dict_rows([{trap: 1}], dict_lanes) is None
     assert Trap.calls == 0
     for source in (
         [{"value": True}],
@@ -1500,14 +1500,14 @@ def test_native_multi_global_aggregate_abi_declines_without_protocol_dispatch() 
         [{"missing": 1}],
         [Record(value=1)],
     ):
-        assert _native.global_multi_i64_dict_rows_v1(source, dict_lanes) is None
+        assert _native.global_multi_i64_dict_rows(source, dict_lanes) is None
 
     class Integer(int):
         pass
 
     tuple_lanes = ((0, None, "rows"), (1, 0, "total"))
     for source in ([(True,)], [(2**100,)], [(Integer(1),)], [object()]):
-        assert _native.global_multi_i64_rows_v1(source, tuple_lanes) is None
+        assert _native.global_multi_i64_rows(source, tuple_lanes) is None
 
 
 def test_native_multi_global_aggregate_decline_reopens_one_canonical_scan(
@@ -1525,7 +1525,7 @@ def test_native_multi_global_aggregate_decline_reopens_one_canonical_scan(
 
     monkeypatch.setattr(
         _native,
-        "global_multi_i64_dict_rows_v1",
+        "global_multi_i64_dict_rows",
         decline,
         raising=False,
     )
@@ -1547,7 +1547,7 @@ def test_native_multi_global_aggregate_keeps_the_single_sum_abi(
 
     records = [{"value": 2}, {"value": 3}]
     calls: list[object] = []
-    old_kernel = _native.global_sum_i64_dict_rows_v1
+    old_kernel = _native.global_sum_i64_dict_rows
 
     def tracked_single(source: object, field: str) -> int | None:
         calls.append(source)
@@ -1556,10 +1556,10 @@ def test_native_multi_global_aggregate_keeps_the_single_sum_abi(
     def unexpected_multi(_source: object, _lanes: object) -> object:
         raise AssertionError("single sum reached the generic global aggregate kernel")
 
-    monkeypatch.setattr(_native, "global_sum_i64_dict_rows_v1", tracked_single)
+    monkeypatch.setattr(_native, "global_sum_i64_dict_rows", tracked_single)
     monkeypatch.setattr(
         _native,
-        "global_multi_i64_dict_rows_v1",
+        "global_multi_i64_dict_rows",
         unexpected_multi,
         raising=False,
     )
@@ -1599,7 +1599,7 @@ def test_native_multi_global_aggregate_revalidates_live_collectors(
         raise AssertionError("a stale global aggregate reached native execution")
 
     monkeypatch.setattr(total.step, "__code__", step_factory().__code__)
-    monkeypatch.setattr(_native, "global_multi_i64_dict_rows_v1", unexpected_kernel)
+    monkeypatch.setattr(_native, "global_multi_i64_dict_rows", unexpected_kernel)
 
     assert list(execute_physical(physical)) == [{"rows": 128, "total": 2_880}]
 
@@ -1677,7 +1677,7 @@ def test_native_multi_global_aggregate_preserves_failpoint_observation(
     def unexpected_kernel(_source: object, _lanes: object) -> object:
         raise AssertionError("an instrumented global aggregate reached native execution")
 
-    monkeypatch.setattr(_native, "global_multi_i64_dict_rows_v1", unexpected_kernel)
+    monkeypatch.setattr(_native, "global_multi_i64_dict_rows", unexpected_kernel)
     aggregated = fpstreams.rows([{"value": 2}, {"value": 3}] * 64).aggregate(
         rows=fpstreams.agg.count(),
         total=fpstreams.agg.sum("value"),
@@ -2031,7 +2031,7 @@ def test_native_record_global_sum_decline_reopens_canonical_rows(
         return None
 
     records = [{"value": True}, {"value": 2**100}]
-    monkeypatch.setattr(_native, "global_sum_i64_dict_rows_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "global_sum_i64_dict_rows", decline, raising=False)
 
     assert fpstreams.rows(records).aggregate(total=fpstreams.agg.sum("value")).to_list() == [
         {"total": 1 + 2**100}
@@ -2069,7 +2069,7 @@ def test_native_record_global_sum_abi_declines_protocol_sensitive_values() -> No
             type(self).calls += 1
             raise AssertionError("speculative lookup touched custom equality")
 
-    kernel = _native.global_sum_i64_dict_rows_v1
+    kernel = _native.global_sum_i64_dict_rows
     maximum = 2**63 - 1
     assert kernel([{"value": 2}, {"value": 3}, {"value": -1}], "value") == 4
     assert kernel(({"value": maximum}, {"value": maximum}), "value") == maximum * 2
@@ -2114,14 +2114,14 @@ def test_native_record_global_sum_fallback_runs_mapping_protocols_once(
         def __len__(self) -> int:
             return 1
 
-    kernel = _native.global_sum_i64_dict_rows_v1
+    kernel = _native.global_sum_i64_dict_rows
     kernel_calls: list[object] = []
 
     def tracked_kernel(source: object, field: str) -> int | None:
         kernel_calls.append(source)
         return kernel(source, field)
 
-    monkeypatch.setattr(_native, "global_sum_i64_dict_rows_v1", tracked_kernel)
+    monkeypatch.setattr(_native, "global_sum_i64_dict_rows", tracked_kernel)
     dict_records = [Record(value=2)]
     mapping_records = [RecordMapping()]
 
@@ -2145,7 +2145,7 @@ def test_native_record_global_sum_declines_one_shot_and_instrumented_sources(
     def unexpected_kernel(_source: object, _field: str) -> int | None:
         raise AssertionError("protocol-sensitive source reached the native global sum")
 
-    monkeypatch.setattr(_native, "global_sum_i64_dict_rows_v1", unexpected_kernel)
+    monkeypatch.setattr(_native, "global_sum_i64_dict_rows", unexpected_kernel)
     one_shot = fpstreams.rows(iter(({"value": 2}, {"value": 3}))).aggregate(
         total=fpstreams.agg.sum("value")
     )

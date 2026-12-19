@@ -6,7 +6,11 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from fpstreams.core.collecting._collector_base import Collector, CollectorItems, _never_done
+from fpstreams.core.collecting._collector_base import (
+    Collector,
+    CollectorItems,
+    _never_done,
+)
 
 _COLLECTOR_PROGRAM_TRUST_TOKEN = object()
 
@@ -90,7 +94,9 @@ class CollectorProgram:
         A user combiner may mutate its arguments; those mutations cannot be rolled back if a
         later callback fails. Recheck each live combiner when its turn arrives.
         """
-        for name, collector in zip(self.layout.names, self.layout.collectors, strict=True):
+        for name, collector in zip(
+            self.layout.names, self.layout.collectors, strict=True
+        ):
             if collector.combine is None:
                 raise ValueError(f"collector {name!r} is not mergeable")
         merged: list[Any] = []
@@ -157,7 +163,9 @@ def compile_collectors(items: CollectorItems) -> CollectorProgram:
 
 def collector_lifecycle_revisions(program: CollectorProgram) -> tuple[int, ...]:
     """Snapshot the observable lifecycle revision of every retained collector."""
-    return tuple(collector._lifecycle_revision for collector in program.layout.collectors)
+    return tuple(
+        collector._lifecycle_revision for collector in program.layout.collectors
+    )
 
 
 def collector_lifecycle_is_current(

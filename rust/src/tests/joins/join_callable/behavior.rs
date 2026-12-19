@@ -15,7 +15,7 @@ fn callable_unique_join_preserves_live_callback_order_snapshots_and_suffixes() {
         .unwrap();
         let shared = PyFrozenSet::empty(py).unwrap();
 
-        let joined = join_hashable_unique_records_v1(
+        let joined = join_hashable_unique_exact_dict_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("left_key").unwrap(),
@@ -130,7 +130,7 @@ fn callable_many_join_preserves_order_snapshots_independence_and_suffix_identity
         let shared = PyFrozenSet::empty(py).unwrap();
         let suffix = PyString::new(py, "__noninterned_right_suffix__");
 
-        let joined = join_hashable_many_records_v1(
+        let joined = join_hashable_many_exact_dict_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("left_key").unwrap(),
@@ -248,7 +248,7 @@ fn callable_joins_restore_canonical_record_protocol_after_live_replacement() {
         for many in [false, true] {
             fixture.call_method1("reset", ("pairs",)).unwrap();
             let error = if many {
-                join_hashable_many_records_v1(
+                join_hashable_many_exact_dict_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     &fixture.getattr("left_key").unwrap(),
@@ -260,7 +260,7 @@ fn callable_joins_restore_canonical_record_protocol_after_live_replacement() {
                 )
                 .unwrap_err()
             } else {
-                join_hashable_unique_records_v1(
+                join_hashable_unique_exact_dict_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     &fixture.getattr("left_key").unwrap(),
@@ -285,7 +285,7 @@ fn callable_joins_restore_canonical_record_protocol_after_live_replacement() {
 
             fixture.call_method1("reset", ("attributes",)).unwrap();
             let joined = if many {
-                join_hashable_many_records_v1(
+                join_hashable_many_exact_dict_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     &fixture.getattr("left_key").unwrap(),
@@ -298,7 +298,7 @@ fn callable_joins_restore_canonical_record_protocol_after_live_replacement() {
                 .unwrap()
                 .unwrap()
             } else {
-                join_hashable_unique_records_v1(
+                join_hashable_unique_exact_dict_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     &fixture.getattr("left_key").unwrap(),
@@ -363,7 +363,7 @@ fn direct_joins_restore_canonical_record_and_selector_protocols_after_live_repla
         for many in [false, true] {
             fixture.call_method1("reset", ("pairs",)).unwrap();
             let error = if many {
-                join_hashable_many_direct_records_v1(
+                join_hashable_many_direct_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     field.as_any(),
@@ -375,7 +375,7 @@ fn direct_joins_restore_canonical_record_and_selector_protocols_after_live_repla
                 )
                 .unwrap_err()
             } else {
-                join_hashable_unique_direct_records_v1(
+                join_hashable_unique_direct_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     field.as_any(),
@@ -403,7 +403,7 @@ fn direct_joins_restore_canonical_record_and_selector_protocols_after_live_repla
 
             fixture.call_method1("reset", ("attributes",)).unwrap();
             let joined = if many {
-                join_hashable_many_direct_records_v1(
+                join_hashable_many_direct_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     field.as_any(),
@@ -416,7 +416,7 @@ fn direct_joins_restore_canonical_record_and_selector_protocols_after_live_repla
                 .unwrap()
                 .unwrap()
             } else {
-                join_hashable_unique_direct_records_v1(
+                join_hashable_unique_direct_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     field.as_any(),
@@ -509,7 +509,7 @@ fn mapping_joins_recheck_same_type_mro_before_each_snapshot_and_selector() {
                         )
                         .unwrap();
                         if many {
-                            join_hashable_many_direct_records_v1(
+                            join_hashable_many_direct_records(
                                 &fixture.getattr("left").unwrap(),
                                 &fixture.getattr("right").unwrap(),
                                 field.as_any(),
@@ -522,7 +522,7 @@ fn mapping_joins_recheck_same_type_mro_before_each_snapshot_and_selector() {
                             .unwrap()
                             .unwrap()
                         } else {
-                            join_hashable_unique_direct_records_v1(
+                            join_hashable_unique_direct_records(
                                 &fixture.getattr("left").unwrap(),
                                 &fixture.getattr("right").unwrap(),
                                 field.as_any(),
@@ -536,7 +536,7 @@ fn mapping_joins_recheck_same_type_mro_before_each_snapshot_and_selector() {
                             .unwrap()
                         }
                     } else if many {
-                        crate::relational::join_hashable_many_records_v2(
+                        crate::relational::join_hashable_many_records(
                             &fixture.getattr("left").unwrap(),
                             &fixture.getattr("right").unwrap(),
                             &fixture.getattr("select").unwrap(),
@@ -550,7 +550,7 @@ fn mapping_joins_recheck_same_type_mro_before_each_snapshot_and_selector() {
                         .unwrap()
                         .unwrap()
                     } else {
-                        join_hashable_unique_records_v2(
+                        join_hashable_unique_records(
                             &fixture.getattr("left").unwrap(),
                             &fixture.getattr("right").unwrap(),
                             &fixture.getattr("select").unwrap(),
@@ -608,7 +608,7 @@ fn callable_many_join_preserves_python_hash_and_equality_trace() {
         .unwrap();
         let shared = PyFrozenSet::empty(py).unwrap();
 
-        let joined = join_hashable_many_records_v1(
+        let joined = join_hashable_many_exact_dict_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -656,7 +656,7 @@ fn callable_unique_join_preserves_python_hash_and_equality_trace() {
         .unwrap();
         let shared = PyFrozenSet::empty(py).unwrap();
 
-        let joined = join_hashable_unique_records_v1(
+        let joined = join_hashable_unique_exact_dict_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -702,7 +702,7 @@ fn callable_unique_join_mints_empty_name_suffix_keys_per_cached_output() {
         let shared = PyFrozenSet::empty(py).unwrap();
         let suffix = PyString::new(py, "__noninterned_right_suffix__");
 
-        let joined = join_hashable_unique_records_v1(
+        let joined = join_hashable_unique_exact_dict_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("left_key").unwrap(),
@@ -739,7 +739,7 @@ fn callable_unique_join_preserves_surrogates_in_duplicate_key_repr() {
         let shared = PyFrozenSet::empty(py).unwrap();
         let left = PyTuple::empty(py);
 
-        let error = join_hashable_unique_records_v1(
+        let error = join_hashable_unique_exact_dict_records(
             left.as_any(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -777,7 +777,7 @@ fn callable_unique_join_declines_only_before_callbacks_and_raises_duplicates_dir
         let empty = PyTuple::empty(py);
 
         assert!(
-            join_hashable_unique_records_v1(
+            join_hashable_unique_exact_dict_records(
                 invalid_left.as_any(),
                 empty.as_any(),
                 &fixture.getattr("select").unwrap(),
@@ -807,7 +807,7 @@ fn callable_unique_join_declines_only_before_callbacks_and_raises_duplicates_dir
         let later = PyDict::new(py);
         later.set_item("id", 2_i64).unwrap();
         let right = PyList::new(py, [&first, &second, &later]).unwrap();
-        let error = join_hashable_unique_records_v1(
+        let error = join_hashable_unique_exact_dict_records(
             left.as_any(),
             right.as_any(),
             &fixture.getattr("select").unwrap(),

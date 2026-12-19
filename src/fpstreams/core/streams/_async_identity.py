@@ -30,7 +30,10 @@ async def _consume_retained_identity_terminal(
 ) -> Any:
     """Open once, then answer one retained identity terminal when the source is unchanged."""
     from fpstreams.engine.runtime.failpoints import has_active_failpoints
-    from fpstreams.engine.runtime.report import _record_async_plan, _record_direct_strategy
+    from fpstreams.engine.runtime.report import (
+        _record_async_plan,
+        _record_direct_strategy,
+    )
 
     iterator = source.open()
     direct = False
@@ -75,7 +78,11 @@ def try_retained_identity_terminal(
 ) -> Awaitable[Any] | None:
     """Return deferred direct work for an exact retained synchronous sequence."""
     plan = flow._logical_plan
-    if type(plan) is not AsyncLogicalPlan or type(plan.operations) is not tuple or plan.operations:
+    if (
+        type(plan) is not AsyncLogicalPlan
+        or type(plan.operations) is not tuple
+        or plan.operations
+    ):
         return None
     source = plan.source
     if type(source) is not _AsyncSource:
@@ -83,7 +90,9 @@ def try_retained_identity_terminal(
     retained = source._retained_sequence
     retained_type = type(retained)
     if source._opener is not source._retained_opener or (
-        retained_type is not list and retained_type is not tuple and retained_type is not range
+        retained_type is not list
+        and retained_type is not tuple
+        and retained_type is not range
     ):
         return None
     if terminal not in {"count", "list", "tuple"}:

@@ -8,7 +8,6 @@ from typing import Any
 
 from fpstreams.data.tabular.adapters.numpy import _validate_retained_numpy_iteration
 from fpstreams.engine.physical.plan import (
-    BackendPayload,
     CompiledExpressionPhysicalNode,
     PhysicalPlan,
     RowPhysicalNode,
@@ -161,7 +160,9 @@ def _compare_integer_column(column: Any, spec: NumpyFilterSpec) -> Any:
 
 def _computed_source_fields(expression: NumpyComputedSpec) -> tuple[str, ...]:
     """Return resolved source dependencies in the expression's encounter order."""
-    return _BUILTIN_TUPLE(source for _logical, source in expression.fields if source is not None)
+    return _BUILTIN_TUPLE(
+        source for _logical, source in expression.fields if source is not None
+    )
 
 
 def _stage_source_fields(stage: object) -> tuple[str, ...]:
@@ -192,7 +193,9 @@ def _required_source_fields(prefix: NumpyPrefixPlan) -> tuple[str, ...]:
         if type(output_source) is _BUILTIN_STR:
             required.setdefault(output_source, None)
         elif isinstance(output_source, NumpyComputedSpec):
-            required.update(_BUILTIN_DICT.fromkeys(_computed_source_fields(output_source)))
+            required.update(
+                _BUILTIN_DICT.fromkeys(_computed_source_fields(output_source))
+            )
     return _BUILTIN_TUPLE(required)
 
 
@@ -285,7 +288,9 @@ def _evaluate_computed_program(
             case "neg" | "abs":
                 values.append(_computed_unary(kind, values.pop()))
             case _:  # pragma: no cover - planner owns this vocabulary
-                raise _BUILTIN_RUNTIME_ERROR(f"unsupported NumPy computed operation: {kind}")
+                raise _BUILTIN_RUNTIME_ERROR(
+                    f"unsupported NumPy computed operation: {kind}"
+                )
     if _BUILTIN_LEN(values) != 1:  # pragma: no cover - planner owns stack shape
         raise _BUILTIN_RUNTIME_ERROR("invalid NumPy computed program")
     return values[0]
@@ -314,7 +319,11 @@ def _evaluate_computed_column(
     if type(result) is array_type:
         converted: list[Any] = result.tolist()
         return converted
-    row_count = _BUILTIN_INT(selected.shape[1]) if active is None else _BUILTIN_INT(active.sum())
+    row_count = (
+        _BUILTIN_INT(selected.shape[1])
+        if active is None
+        else _BUILTIN_INT(active.sum())
+    )
     if _BUILTIN_LEN(expression.program) == 1 and expression.program[0][0] == "literal":
         return [result] * row_count
     values = [result]
@@ -415,7 +424,9 @@ def _records_from_columns(
         case (first, second, third):
             return [
                 {first: first_value, second: second_value, third: third_value}
-                for first_value, second_value, third_value in _BUILTIN_ZIP(*columns, strict=True)
+                for first_value, second_value, third_value in _BUILTIN_ZIP(
+                    *columns, strict=True
+                )
             ]
         case (first, second, third, fourth):
             return [
@@ -501,7 +512,9 @@ def _numpy_prefix_batches(
             break
         if not _trimmed_survivors(active, scanned_rows):
             names = _BUILTIN_TUPLE(name for name, _field in prefix.output_fields)
-            columns: tuple[list[Any], ...] = _BUILTIN_TUPLE([] for _field in prefix.output_fields)
+            columns: tuple[list[Any], ...] = _BUILTIN_TUPLE(
+                [] for _field in prefix.output_fields
+            )
         else:
             names, columns = _materialized_columns(selected, positions, prefix, active)
 
@@ -534,8 +547,12 @@ def numpy_prefix_rows(
         chunk_rows=chunk_rows,
         expected_dtype=expected_dtype,
     ):
-        records = record_assembler(names, columns) if record_assembler is not None else None
-        output.extend(_records_from_columns(names, columns) if records is None else records)
+        records = (
+            record_assembler(names, columns) if record_assembler is not None else None
+        )
+        output.extend(
+            _records_from_columns(names, columns) if records is None else records
+        )
     return output
 
 
@@ -556,7 +573,8 @@ def numpy_prefix_columns(
     ):
         if not output:
             output = {
-                name: values.copy() for name, values in _BUILTIN_ZIP(names, columns, strict=True)
+                name: values.copy()
+                for name, values in _BUILTIN_ZIP(names, columns, strict=True)
             }
             continue
         for name, values in _BUILTIN_ZIP(names, columns, strict=True):
@@ -613,7 +631,9 @@ def _opened_numpy_python_values(
     from fpstreams.engine.execution.pipelines.sync import execute_operations
     from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 
-    iterator = execute_operations(_numpy_records(source.array, source.columns), pipeline.operations)
+    iterator = execute_operations(
+        _numpy_records(source.array, source.columns), pipeline.operations
+    )
     with closing_iterators((iterator,)):
         yield iterator
 
@@ -632,7 +652,7 @@ def try_numpy_prefix_list(
         or physical.root is not None
         or physical.parallel is not None
         or pipeline is None
-        or not isinstance(payload, BackendPayload)
+        or payload is None
     ):
         return False, None
     prefix = payload.numpy_prefix
@@ -646,7 +666,10 @@ def try_numpy_prefix_list(
     guarded = _guarded_numpy_prefix_source(pipeline, prefix)
     if guarded is None:
         return False, None
-    from fpstreams.data.tabular.adapters.numpy import NumpyRowSource, _exact_native_record_assembler
+    from fpstreams.data.tabular.adapters.numpy import (
+        NumpyRowSource,
+        _exact_native_record_assembler,
+    )
     from fpstreams.engine.runtime.failpoints import hit
     from fpstreams.engine.runtime.report import _record_direct_strategy
 
@@ -655,7 +678,9 @@ def try_numpy_prefix_list(
     hit("source.open.after")
     if not _numpy_prefix_is_live(pipeline, prefix):
         _record_direct_strategy(
-            physical, "python_direct", "NumPy row prefix changed while opening its source"
+            physical,
+            "python_direct",
+            "NumPy row prefix changed while opening its source",
         )
         with _opened_numpy_python_values(pipeline, opened) as iterator:
             return True, list(iterator)

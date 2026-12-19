@@ -26,8 +26,16 @@ from fpstreams.data.tabular.adapters.arrow import (
     write_parquet_rows,
 )
 from fpstreams.data.tabular.adapters.polars import polars_from_arrow, polars_module
-from fpstreams.data.tabular.io.database import ConnectionFactory, write_db_rows, write_sqlite_rows
-from fpstreams.data.tabular.records import _as_record, _record_view, _require_unique_names
+from fpstreams.data.tabular.io.database import (
+    ConnectionFactory,
+    write_db_rows,
+    write_sqlite_rows,
+)
+from fpstreams.data.tabular.records import (
+    _as_record,
+    _record_view,
+    _require_unique_names,
+)
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.errors import SelectionError
 
@@ -194,7 +202,9 @@ class RowsIOMixin(Generic[T]):
         from fpstreams.data.tabular.rows import Rows, _row_iteration_is_current
 
         direct_flow = (
-            type(self) is Rows and type(self._flow) is Flow and _row_iteration_is_current()
+            type(self) is Rows
+            and type(self._flow) is Flow
+            and _row_iteration_is_current()
         )
         if not direct_flow:
             iterator = iter(self)
@@ -211,7 +221,9 @@ class RowsIOMixin(Generic[T]):
         except TypeError:
             pipeline = None
         if pipeline is not None:
-            from fpstreams.engine.execution.arrays.numpy_prefix import try_numpy_prefix_columns
+            from fpstreams.engine.execution.arrays.numpy_prefix import (
+                try_numpy_prefix_columns,
+            )
 
             handled, numpy_columns = try_numpy_prefix_columns(pipeline)
             if handled:
@@ -351,7 +363,9 @@ class RowsIOMixin(Generic[T]):
             return array.reshape((row_count, width, *array.shape[1:]))
         return array
 
-    def arrow_batches(self, *, batch_size: int = 65_536, schema: Any = None) -> Flow[Any]:
+    def arrow_batches(
+        self, *, batch_size: int = 65_536, schema: Any = None
+    ) -> Flow[Any]:
         """Return a lazy Flow of bounded PyArrow RecordBatch objects.
 
         Args:
@@ -372,7 +386,11 @@ class RowsIOMixin(Generic[T]):
         def batches() -> Iterator[Any]:
             from fpstreams.data.tabular.rows import Rows, _row_iteration_is_current
 
-            if type(self) is Rows and type(self._flow) is Flow and _row_iteration_is_current():
+            if (
+                type(self) is Rows
+                and type(self._flow) is Flow
+                and _row_iteration_is_current()
+            ):
                 try:
                     pipeline = self._flow._pipeline
                 except TypeError:
@@ -380,7 +398,9 @@ class RowsIOMixin(Generic[T]):
                 if pipeline is not None:
                     from fpstreams.engine.execution.arrow import try_arrow_batch_factory
 
-                    factory = try_arrow_batch_factory(pipeline, batch_size=size, schema=schema)
+                    factory = try_arrow_batch_factory(
+                        pipeline, batch_size=size, schema=schema
+                    )
                     if factory is not None:
                         yield from factory()
                         return
@@ -483,7 +503,9 @@ class RowsIOMixin(Generic[T]):
                     finally:
                         _close(opened)
 
-                reader = pa.RecordBatchReader.from_batches(descriptor.schema_hint, batches())
+                reader = pa.RecordBatchReader.from_batches(
+                    descriptor.schema_hint, batches()
+                )
                 try:
                     return reader.__arrow_c_stream__(requested_schema)
                 except BaseException:
@@ -521,7 +543,9 @@ class RowsIOMixin(Generic[T]):
                     raise
         return self.to_arrow().__arrow_c_stream__(requested_schema)
 
-    def polars_batches(self, *, batch_size: int = 65_536, schema: Any = None) -> Flow[Any]:
+    def polars_batches(
+        self, *, batch_size: int = 65_536, schema: Any = None
+    ) -> Flow[Any]:
         """Return a lazy Flow of Polars DataFrames converted from bounded Arrow batches.
 
         Args:
@@ -640,14 +664,20 @@ class RowsIOMixin(Generic[T]):
                     else:
                         writer.writeheader()
                 writer.writerow(
-                    {name: spreadsheet_safe_cell(value) for name, value in first.items()}
+                    {
+                        name: spreadsheet_safe_cell(value)
+                        for name, value in first.items()
+                    }
                     if spreadsheet_safe
                     else first
                 )
                 for row in iterator:
                     record = _as_record(row)
                     writer.writerow(
-                        {name: spreadsheet_safe_cell(value) for name, value in record.items()}
+                        {
+                            name: spreadsheet_safe_cell(value)
+                            for name, value in record.items()
+                        }
                         if spreadsheet_safe
                         else record
                     )
@@ -689,10 +719,17 @@ class RowsIOMixin(Generic[T]):
             iterator = iter(self)
             with (
                 closing_iterators((iterator,)),
-                _closing_output_writer(open(destination, "w", encoding=encoding)) as handle,
+                _closing_output_writer(
+                    open(destination, "w", encoding=encoding)
+                ) as handle,
             ):
                 for row in iterator:
-                    json.dump(_as_record(row), handle, ensure_ascii=ensure_ascii, default=default)
+                    json.dump(
+                        _as_record(row),
+                        handle,
+                        ensure_ascii=ensure_ascii,
+                        default=default,
+                    )
                     handle.write("\n")
 
     def to_parquet(

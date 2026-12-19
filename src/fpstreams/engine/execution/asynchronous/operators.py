@@ -15,8 +15,11 @@ from typing import Any, cast
 from fpstreams.core.collecting._collector_base import Collector, _never_done
 from fpstreams.core.collecting.program import compile_collectors
 from fpstreams.engine.execution.window_reduce import WindowReducer
-from fpstreams.engine.planning.async_utils import _resolve, closing_async_iterators
-from fpstreams.engine.planning.async_utils import close_async_iterators as close_async_iterators
+from fpstreams.engine.planning.async_utils import (
+    _resolve,
+    close_async_iterators as close_async_iterators,
+    closing_async_iterators,
+)
 from fpstreams.engine.planning.model.async_ import (
     AsyncOperation,
     _Append,
@@ -52,7 +55,10 @@ from fpstreams.engine.planning.model.async_ import (
     _ZipLongest,
 )
 from fpstreams.engine.runtime._distinct import DistinctKey, HashFailure
-from fpstreams.engine.runtime.ownership.iterators import _IteratorIdentities, closing_iterators
+from fpstreams.engine.runtime.ownership.iterators import (
+    _IteratorIdentities,
+    closing_iterators,
+)
 from fpstreams.errors import BufferLimitError
 
 
@@ -72,7 +78,9 @@ async def _tap(source: AsyncIterator[Any], operation: _Tap) -> AsyncIterator[Any
             yield item
 
 
-async def _filter_map(source: AsyncIterator[Any], operation: _FilterMap) -> AsyncIterator[Any]:
+async def _filter_map(
+    source: AsyncIterator[Any], operation: _FilterMap
+) -> AsyncIterator[Any]:
     """Map and await one item at a time, retaining every result except ``None``."""
     async with closing_async_iterators((source,)):
         async for item in source:
@@ -81,7 +89,9 @@ async def _filter_map(source: AsyncIterator[Any], operation: _FilterMap) -> Asyn
                 yield result
 
 
-async def _flat_map(source: AsyncIterator[Any], operation: _FlatMap) -> AsyncIterator[Any]:
+async def _flat_map(
+    source: AsyncIterator[Any], operation: _FlatMap
+) -> AsyncIterator[Any]:
     """Flatten each possibly awaitable mapped iterable in source order.
 
     Async nested iterators are awaited and closed with async cleanup; synchronous
@@ -127,7 +137,9 @@ async def _drop(source: AsyncIterator[Any], operation: _Drop) -> AsyncIterator[A
             yield item
 
 
-async def _take_while(source: AsyncIterator[Any], operation: _TakeWhile) -> AsyncIterator[Any]:
+async def _take_while(
+    source: AsyncIterator[Any], operation: _TakeWhile
+) -> AsyncIterator[Any]:
     """Yield the leading truthy-predicate run, consuming but omitting its first failure."""
     async with closing_async_iterators((source,)):
         async for item in source:
@@ -147,7 +159,9 @@ async def _take_while_inclusive(
                 return
 
 
-async def _drop_while(source: AsyncIterator[Any], operation: _DropWhile) -> AsyncIterator[Any]:
+async def _drop_while(
+    source: AsyncIterator[Any], operation: _DropWhile
+) -> AsyncIterator[Any]:
     """Discard the leading truthy-predicate run, then yield all remaining items.
 
     The predicate is no longer called after the first false result.
@@ -177,7 +191,9 @@ async def _chunk(source: AsyncIterator[Any], operation: _Chunk) -> AsyncIterator
             yield tuple(batch)
 
 
-async def _batch_by_size(source: AsyncIterator[Any], operation: _BatchBySize) -> AsyncIterator[Any]:
+async def _batch_by_size(
+    source: AsyncIterator[Any], operation: _BatchBySize
+) -> AsyncIterator[Any]:
     """Pack items into tuples bounded by cumulative size and optional item count.
 
     The possibly awaitable size callback must resolve to a non-negative integer.
@@ -197,10 +213,14 @@ async def _batch_by_size(source: AsyncIterator[Any], operation: _BatchBySize) ->
             if item_size < 0:
                 raise ValueError("item sizes must be non-negative")
             if operation.strict and item_size > operation.max_size:
-                raise ValueError(f"item size {item_size} exceeds max_size {operation.max_size}")
+                raise ValueError(
+                    f"item size {item_size} exceeds max_size {operation.max_size}"
+                )
 
             size_exceeded = batch_size + item_size > operation.max_size
-            count_reached = operation.max_count is not None and len(batch) >= operation.max_count
+            count_reached = (
+                operation.max_count is not None and len(batch) >= operation.max_count
+            )
             if batch and (size_exceeded or count_reached):
                 yield tuple(batch)
                 batch.clear()
@@ -286,7 +306,9 @@ async def _pairwise(source: AsyncIterator[Any]) -> AsyncIterator[Any]:
             previous = item
 
 
-async def _group_runs(source: AsyncIterator[Any], operation: _GroupRuns) -> AsyncIterator[Any]:
+async def _group_runs(
+    source: AsyncIterator[Any], operation: _GroupRuns
+) -> AsyncIterator[Any]:
     """Group consecutive items with equal possibly awaitable keys into tuples."""
     async with closing_async_iterators((source,)):
         try:
@@ -357,7 +379,9 @@ async def _unique(source: AsyncIterator[Any], operation: _Unique) -> AsyncIterat
             yield item
 
 
-async def _enumerate(source: AsyncIterator[Any], operation: _Enumerate) -> AsyncIterator[Any]:
+async def _enumerate(
+    source: AsyncIterator[Any], operation: _Enumerate
+) -> AsyncIterator[Any]:
     """Pair each item with consecutive integers beginning at operation.start."""
     position = operation.start
     async with closing_async_iterators((source,)):
@@ -385,18 +409,24 @@ async def _zip(source: AsyncIterator[Any], operation: _Zip) -> AsyncIterator[Any
                         await anext(other)
                     except StopAsyncIteration:
                         return
-                    raise ValueError("zip() argument 2 is longer than argument 1") from None
+                    raise ValueError(
+                        "zip() argument 2 is longer than argument 1"
+                    ) from None
 
                 try:
                     right = await anext(other)
                 except StopAsyncIteration:
                     if operation.strict:
-                        raise ValueError("zip() argument 2 is shorter than argument 1") from None
+                        raise ValueError(
+                            "zip() argument 2 is shorter than argument 1"
+                        ) from None
                     return
                 yield left, right
 
 
-async def _zip_longest(source: AsyncIterator[Any], operation: _ZipLongest) -> AsyncIterator[Any]:
+async def _zip_longest(
+    source: AsyncIterator[Any], operation: _ZipLongest
+) -> AsyncIterator[Any]:
     """Pair inputs to the longer length, substituting fillvalue on the exhausted side.
 
     The operator opens and owns the right iterator and closes both inputs on exit.
@@ -428,7 +458,9 @@ async def _zip_longest(source: AsyncIterator[Any], operation: _ZipLongest) -> As
                     yield left, right
 
 
-async def _intersperse(source: AsyncIterator[Any], operation: _Intersperse) -> AsyncIterator[Any]:
+async def _intersperse(
+    source: AsyncIterator[Any], operation: _Intersperse
+) -> AsyncIterator[Any]:
     """Insert one separator between adjacent items, with none at either boundary."""
     async with closing_async_iterators((source,)):
         try:
@@ -516,7 +548,9 @@ async def _scan(source: AsyncIterator[Any], operation: _Scan) -> AsyncIterator[A
             yield state
 
 
-async def _scan_right(source: AsyncIterator[Any], operation: _ScanRight) -> AsyncIterator[Any]:
+async def _scan_right(
+    source: AsyncIterator[Any], operation: _ScanRight
+) -> AsyncIterator[Any]:
     """Buffer the source, accumulate from right to left, then emit in source order.
 
     The callback receives (item, state); the initial state is not emitted.
@@ -526,7 +560,9 @@ async def _scan_right(source: AsyncIterator[Any], operation: _ScanRight) -> Asyn
     async with closing_async_iterators((source,)):
         async for item in source:
             if operation.max_items is not None and len(values) >= operation.max_items:
-                raise BufferLimitError(f"scan_right() exceeded max_items={operation.max_items}")
+                raise BufferLimitError(
+                    f"scan_right() exceeded max_items={operation.max_items}"
+                )
             values.append(item)
         state = operation.initial
         for index in range(len(values) - 1, -1, -1):
@@ -536,7 +572,9 @@ async def _scan_right(source: AsyncIterator[Any], operation: _ScanRight) -> Asyn
             yield value
 
 
-async def _prepend(source: AsyncIterator[Any], operation: _Prepend) -> AsyncIterator[Any]:
+async def _prepend(
+    source: AsyncIterator[Any], operation: _Prepend
+) -> AsyncIterator[Any]:
     """Yield configured values before pulling and forwarding the source."""
     async with closing_async_iterators((source,)):
         for item in operation.values:
@@ -554,7 +592,9 @@ async def _append(source: AsyncIterator[Any], operation: _Append) -> AsyncIterat
             yield item
 
 
-async def _map_first(source: AsyncIterator[Any], operation: _MapFirst) -> AsyncIterator[Any]:
+async def _map_first(
+    source: AsyncIterator[Any], operation: _MapFirst
+) -> AsyncIterator[Any]:
     """Map only the first item, awaiting its result, and pass later items unchanged."""
     async with closing_async_iterators((source,)):
         try:
@@ -566,7 +606,9 @@ async def _map_first(source: AsyncIterator[Any], operation: _MapFirst) -> AsyncI
             yield item
 
 
-async def _map_last(source: AsyncIterator[Any], operation: _MapLast) -> AsyncIterator[Any]:
+async def _map_last(
+    source: AsyncIterator[Any], operation: _MapLast
+) -> AsyncIterator[Any]:
     """Pass all but the final item unchanged, then emit its resolved mapped value.
 
     One item is held pending so an empty source remains empty.
@@ -582,7 +624,9 @@ async def _map_last(source: AsyncIterator[Any], operation: _MapLast) -> AsyncIte
         yield await _resolve(operation.function(pending))
 
 
-async def _collapse(source: AsyncIterator[Any], operation: _Collapse) -> AsyncIterator[Any]:
+async def _collapse(
+    source: AsyncIterator[Any], operation: _Collapse
+) -> AsyncIterator[Any]:
     """Merge adjacent collapsible runs and emit one aggregate per run.
 
     Collapsibility is tested on neighboring original items, while merger combines
@@ -629,7 +673,9 @@ async def _collapse(source: AsyncIterator[Any], operation: _Collapse) -> AsyncIt
         yield aggregate
 
 
-def _pairwise_operation(source: AsyncIterator[Any], _operation: _Pairwise) -> AsyncIterator[Any]:
+def _pairwise_operation(
+    source: AsyncIterator[Any], _operation: _Pairwise
+) -> AsyncIterator[Any]:
     """Adapt the argument-free pairwise iterator to the operation-handler signature."""
     return _pairwise(source)
 
@@ -667,7 +713,9 @@ ASYNC_OPERATION_HANDLERS: dict[type[object], AsyncOperationHandler] = {
     _MapLast: _map_last,
     _Collapse: _collapse,
 }
-SUPPORTED_ASYNC_OPERATION_TYPES: tuple[type[object], ...] = tuple(ASYNC_OPERATION_HANDLERS)
+SUPPORTED_ASYNC_OPERATION_TYPES: tuple[type[object], ...] = tuple(
+    ASYNC_OPERATION_HANDLERS
+)
 
 
 def apply_async_operation(
@@ -684,7 +732,9 @@ def apply_async_operation(
     """
     handler = ASYNC_OPERATION_HANDLERS.get(type(operation))
     if handler is None:
-        raise TypeError(f"unsupported asynchronous operation: {type(operation).__name__}")
+        raise TypeError(
+            f"unsupported asynchronous operation: {type(operation).__name__}"
+        )
     if handler is _concat:
         return _concat(
             source,

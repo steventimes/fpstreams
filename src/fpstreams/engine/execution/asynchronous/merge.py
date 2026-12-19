@@ -12,7 +12,12 @@ from fpstreams.engine.physical.async_plan import (
     AsyncMergeNode,
     AsyncSwitchMapNode,
 )
-from fpstreams.engine.planning.async_utils import _MISSING, _pull, _resolve, close_async_iterators
+from fpstreams.engine.planning.async_utils import (
+    _MISSING,
+    _pull,
+    _resolve,
+    close_async_iterators,
+)
 from fpstreams.engine.planning.model.async_ import _to_async_iterator
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.engine.runtime.ownership.resources import run_async_cleanup
@@ -36,11 +41,14 @@ async def execute_merge(
             done, _ = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
             ordered_done = sorted(done, key=pending.__getitem__)
             for task in ordered_done:
-                failure = task.exception() if not task.cancelled() else asyncio.CancelledError()
+                failure = (
+                    task.exception()
+                    if not task.cancelled()
+                    else asyncio.CancelledError()
+                )
                 if failure is not None and not isinstance(failure, StopAsyncIteration):
                     pending.pop(task)
                     await scope.take_result(task)
-                    raise AssertionError("unreachable")
             for task in ordered_done:
                 position = pending.pop(task)
                 iterator = active[position]
@@ -51,7 +59,9 @@ async def execute_merge(
                     await close_async_iterators((iterator,))
                     continue
                 yield item
-                pending[scope.create_task(_pull(iterator), role=TaskRole.SOURCE)] = position
+                pending[scope.create_task(_pull(iterator), role=TaskRole.SOURCE)] = (
+                    position
+                )
     except BaseException as error:
         active_error = error
         raise
@@ -89,11 +99,14 @@ async def execute_combine_latest(
             # completed in the same scheduler turn must be observed first. Otherwise
             # set iteration order can silently discard a concurrent source failure.
             for task in ordered_done:
-                failure = task.exception() if not task.cancelled() else asyncio.CancelledError()
+                failure = (
+                    task.exception()
+                    if not task.cancelled()
+                    else asyncio.CancelledError()
+                )
                 if failure is not None and not isinstance(failure, StopAsyncIteration):
                     pending.pop(task)
                     await scope.take_result(task)
-                    raise AssertionError("unreachable")
 
             impossible = False
             reschedule: list[tuple[int, AsyncIterator[Any]]] = []
@@ -118,7 +131,9 @@ async def execute_combine_latest(
             if impossible:
                 return
             for position, iterator in reschedule:
-                pending[scope.create_task(_pull(iterator), role=TaskRole.SOURCE)] = position
+                pending[scope.create_task(_pull(iterator), role=TaskRole.SOURCE)] = (
+                    position
+                )
     except BaseException as error:
         active_error = error
         raise
@@ -129,7 +144,9 @@ async def execute_combine_latest(
         )
 
 
-async def _open_inner(operation: Any, item: Any, runtime: QueryRuntime) -> AsyncIterator[Any]:
+async def _open_inner(
+    operation: Any, item: Any, runtime: QueryRuntime
+) -> AsyncIterator[Any]:
     """Call a mapper once, normalize its result, and register its inner immediately."""
     mapped = await _resolve(operation.function(item))
     inner = _to_async_iterator(mapped)
@@ -152,7 +169,9 @@ async def _release_inners(
     """Retire registered inners without letting one close failure skip later owners."""
     first_cleanup_error: BaseException | None = None
     for inner in inners:
-        cleanup_primary = active_error if active_error is not None else first_cleanup_error
+        cleanup_primary = (
+            active_error if active_error is not None else first_cleanup_error
+        )
         try:
             await runtime.resources.arelease(
                 inner,
@@ -207,7 +226,11 @@ async def execute_merge_map(
     try:
         while True:
             occupied = len(mappings) + len(inners)
-            if outer_pull is None and not outer_done and occupied < node.operation.concurrency:
+            if (
+                outer_pull is None
+                and not outer_done
+                and occupied < node.operation.concurrency
+            ):
                 outer_pull = scope.create_task(_pull(source), role=TaskRole.SOURCE)
 
             waiting: set[asyncio.Task[Any]] = set(mappings)
@@ -223,19 +246,24 @@ async def execute_merge_map(
                 key=lambda task: (
                     (0, 0)
                     if task is outer_pull
-                    else (1, mappings[task])
-                    if task in mappings
-                    else (2, inner_pulls[task])
+                    else (
+                        (1, mappings[task])
+                        if task in mappings
+                        else (2, inner_pulls[task])
+                    )
                 ),
             )
             for task in ordered_done:
-                failure = task.exception() if not task.cancelled() else asyncio.CancelledError()
+                failure = (
+                    task.exception()
+                    if not task.cancelled()
+                    else asyncio.CancelledError()
+                )
                 stop_is_end = task is outer_pull or task in inner_pulls
                 if failure is not None and (
                     not stop_is_end or not isinstance(failure, StopAsyncIteration)
                 ):
                     await scope.take_result(task)
-                    raise AssertionError("unreachable")
 
             for task in ordered_done:
                 if task is outer_pull:
@@ -260,7 +288,9 @@ async def execute_merge_map(
                     position = next_inner_id
                     next_inner_id += 1
                     inners[position] = nested
-                    inner_pulls[scope.create_task(_pull(nested), role=TaskRole.SOURCE)] = position
+                    inner_pulls[
+                        scope.create_task(_pull(nested), role=TaskRole.SOURCE)
+                    ] = position
                     continue
 
                 position = inner_pulls.pop(task)
@@ -272,7 +302,9 @@ async def execute_merge_map(
                     await _release_inners(runtime, (nested,))
                     continue
                 yield item
-                inner_pulls[scope.create_task(_pull(nested), role=TaskRole.SOURCE)] = position
+                inner_pulls[scope.create_task(_pull(nested), role=TaskRole.SOURCE)] = (
+                    position
+                )
     except BaseException as error:
         active_error = error
         raise
@@ -331,7 +363,9 @@ async def execute_switch_map(  # noqa: C901
     try:
         outer_pull = scope.create_task(_pull(source), role=TaskRole.SOURCE)
         while True:
-            waiting = {task for task in (outer_pull, mapping, inner_pull) if task is not None}
+            waiting = {
+                task for task in (outer_pull, mapping, inner_pull) if task is not None
+            }
             if not waiting:
                 return
             done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
@@ -383,7 +417,9 @@ async def execute_switch_map(  # noqa: C901
                 else:
                     yield item
                     if inner is not None:
-                        inner_pull = scope.create_task(_pull(inner), role=TaskRole.SOURCE)
+                        inner_pull = scope.create_task(
+                            _pull(inner), role=TaskRole.SOURCE
+                        )
     except BaseException as error:
         active_error = error
         raise

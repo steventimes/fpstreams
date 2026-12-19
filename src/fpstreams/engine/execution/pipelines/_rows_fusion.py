@@ -23,7 +23,10 @@ from fpstreams.core.expressions.row_ir import (
     Unary,
 )
 from fpstreams.core.expressions.scalar import _OPCODES as _SCALAR_OPCODES
-from fpstreams.engine.planning.backends.arrow import RowStageDescriptor, _row_stage_descriptor
+from fpstreams.engine.planning.backends.arrow import (
+    RowStageDescriptor,
+    _row_stage_descriptor,
+)
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp
 from fpstreams.errors import SelectionError
 
@@ -204,7 +207,9 @@ def compile_rows_fusion(operations: tuple[RowsOperation, ...]) -> RowsLoop | Non
         return None
 
 
-def _filter_sink_descriptors(operation: FilterOp) -> tuple[RowStageDescriptor, ...] | None:
+def _filter_sink_descriptors(
+    operation: FilterOp,
+) -> tuple[RowStageDescriptor, ...] | None:
     """Return the one closed filter descriptor accepted by the eager Rows sink."""
     descriptors = _descriptors((operation,))
     if descriptors is None:
@@ -316,7 +321,9 @@ def _descriptors(
     """Recover exact structured descriptors without invoking an operation callback."""
     descriptors: list[RowStageDescriptor] = []
     for operation in operations:
-        candidate = operation.function if isinstance(operation, MapOp) else operation.predicate
+        candidate = (
+            operation.function if isinstance(operation, MapOp) else operation.predicate
+        )
         descriptor = _row_stage_descriptor(candidate)
         if descriptor is None:
             if isinstance(operation, FilterOp) and isinstance(candidate, RowExpr):
@@ -343,13 +350,16 @@ def _eligible_descriptors(descriptors: tuple[RowStageDescriptor, ...]) -> bool:
         if descriptor.kind in {"with_columns", "select"}:
             has_map = True
             if any(
-                not _eligible_map_selector(selector) for _name, selector in descriptor.selectors
+                not _eligible_map_selector(selector)
+                for _name, selector in descriptor.selectors
             ):
                 return False
             continue
         if descriptor.kind == "cast":
             has_map = True
-            if any(not callable(converter) for _name, converter in descriptor.selectors):
+            if any(
+                not callable(converter) for _name, converter in descriptor.selectors
+            ):
                 return False
             continue
         if descriptor.kind == "fill_nulls":
@@ -461,7 +471,9 @@ class _RowsLoopBuilder:
 
     def compile_filter_sink(self) -> RowsFilterSink:
         """Compile one eager appender that stops before the first non-exact dictionary."""
-        if len(self._operations) != 1 or not isinstance(operation := self._operations[0], FilterOp):
+        if len(self._operations) != 1 or not isinstance(
+            operation := self._operations[0], FilterOp
+        ):
             raise ValueError("a direct Rows filter sink requires one filter operation")
         descriptor = self._descriptors[0]
         exact_body: list[ast.stmt] = [
@@ -482,7 +494,13 @@ class _RowsLoopBuilder:
                         [ast.IsNot()],
                         [dict_type],
                     ),
-                    [ast.Return(ast.Tuple([self._name("_row"), ast.Constant(False)], ast.Load()))],
+                    [
+                        ast.Return(
+                            ast.Tuple(
+                                [self._name("_row"), ast.Constant(False)], ast.Load()
+                            )
+                        )
+                    ],
                     [],
                 ),
                 ast.Try(
@@ -541,7 +559,10 @@ class _RowsLoopBuilder:
             name=name,
             arguments=ast.arguments(
                 posonlyargs=[],
-                args=[*(ast.arg(arg=argument) for argument in arguments), *slot_arguments],
+                args=[
+                    *(ast.arg(arg=argument) for argument in arguments),
+                    *slot_arguments,
+                ],
                 vararg=None,
                 kwonlyargs=[],
                 kw_defaults=[],
@@ -597,7 +618,9 @@ class _RowsLoopBuilder:
                         [
                             ast.Expr(
                                 ast.Yield(
-                                    ast.Subscript(fallback_value, ast.Constant(1), ast.Load())
+                                    ast.Subscript(
+                                        fallback_value, ast.Constant(1), ast.Load()
+                                    )
                                 )
                             )
                         ],
@@ -611,14 +634,21 @@ class _RowsLoopBuilder:
         exact_body: list[ast.stmt] = [
             ast.Assign([ast.Name(id="_current", ctx=ast.Store())], self._name("_row")),
         ]
-        for operation, descriptor in zip(self._operations, self._descriptors, strict=True):
-            if isinstance(operation, MapOp) and descriptor.kind in {"select", "with_columns"}:
+        for operation, descriptor in zip(
+            self._operations, self._descriptors, strict=True
+        ):
+            if isinstance(operation, MapOp) and descriptor.kind in {
+                "select",
+                "with_columns",
+            }:
                 # The compiled accessors can change while the source is being consumed.
                 # Calling the original transform also keeps sibling selector ordering intact.
                 exact_body.append(
                     ast.Assign(
                         [ast.Name(id="_current", ctx=ast.Store())],
-                        ast.Call(self._slot(operation.function), [self._name("_current")], []),
+                        ast.Call(
+                            self._slot(operation.function), [self._name("_current")], []
+                        ),
                     )
                 )
             elif isinstance(operation, MapOp):
@@ -740,11 +770,17 @@ class _RowsLoopBuilder:
         )
         return statements
 
-    def _filter_stage(self, operation: FilterOp, descriptor: RowStageDescriptor) -> list[ast.stmt]:
+    def _filter_stage(
+        self, operation: FilterOp, descriptor: RowStageDescriptor
+    ) -> list[ast.stmt]:
         """Lower one pure predicate; equality/callback mixtures remain canonical barriers."""
         if descriptor.equalities or descriptor.predicate is None:
-            raise ValueError("structured equality filters use the canonical callback path")
-        statements, predicate = self._selector(descriptor.predicate, self._name("_current"))
+            raise ValueError(
+                "structured equality filters use the canonical callback path"
+            )
+        statements, predicate = self._selector(
+            descriptor.predicate, self._name("_current")
+        )
         rejected = predicate if operation.negate else ast.UnaryOp(ast.Not(), predicate)
         statements.append(
             ast.If(
@@ -755,7 +791,9 @@ class _RowsLoopBuilder:
         )
         return statements
 
-    def _selector(self, selector: object, row: ast.expr) -> tuple[list[ast.stmt], ast.expr]:
+    def _selector(
+        self, selector: object, row: ast.expr
+    ) -> tuple[list[ast.stmt], ast.expr]:
         """Lower top-level string selectors and safe RowExpr roots only."""
         if isinstance(selector, RowExpr):
             root = selector._node
@@ -778,7 +816,9 @@ class _RowsLoopBuilder:
             raise ValueError("selector is not in the exact-dict closed subset")
         return self._expression(root, row)
 
-    def _expression(self, node: object, row: ast.expr) -> tuple[list[ast.stmt], ast.expr]:
+    def _expression(
+        self, node: object, row: ast.expr
+    ) -> tuple[list[ast.stmt], ast.expr]:
         """Linearize one IR occurrence so lookup and operator exception order is unchanged."""
         if isinstance(node, InputRow):
             return [], row
@@ -847,7 +887,9 @@ class _RowsLoopBuilder:
                     name=error_name,
                     body=[
                         ast.Raise(
-                            ast.Call(self._slot(SelectionError), [ast.Constant(message)], []),
+                            ast.Call(
+                                self._slot(SelectionError), [ast.Constant(message)], []
+                            ),
                             ast.Name(id=error_name, ctx=ast.Load()),
                         )
                     ],
@@ -906,7 +948,9 @@ class _RowsLoopBuilder:
             statements.extend(argument_statements)
             arguments.append(value)
         if node.kind in {"lower", "upper", "strip"} and len(arguments) == 1:
-            result: ast.expr = ast.Call(ast.Attribute(arguments[0], node.kind, ast.Load()), [], [])
+            result: ast.expr = ast.Call(
+                ast.Attribute(arguments[0], node.kind, ast.Load()), [], []
+            )
         elif node.kind == "contains" and len(arguments) == 2:
             result = ast.Compare(arguments[1], [ast.In()], [arguments[0]])
         elif node.kind == "isin" and len(arguments) == 2:
@@ -915,16 +959,22 @@ class _RowsLoopBuilder:
             raise ValueError(f"unsupported row call {node.kind!r}")
         return statements, self._assign_value(statements, result)
 
-    def _coalesce(self, node: Coalesce, row: ast.expr) -> tuple[list[ast.stmt], ast.expr]:
+    def _coalesce(
+        self, node: Coalesce, row: ast.expr
+    ) -> tuple[list[ast.stmt], ast.expr]:
         """Evaluate later candidates only while the retained value is exactly None."""
         if not node.values:
             raise ValueError("empty coalesce graph")
         statements, first = self._expression(node.values[0], row)
         result_name = self._temp("coalesce")
-        statements.append(ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], first))
+        statements.append(
+            ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], first)
+        )
         for child in node.values[1:]:
             child_statements, value = self._expression(child, row)
-            child_statements.append(ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], value))
+            child_statements.append(
+                ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], value)
+            )
             statements.append(
                 ast.If(
                     ast.Compare(
@@ -944,8 +994,12 @@ class _RowsLoopBuilder:
         yes_statements, yes = self._expression(node.yes, row)
         no_statements, no = self._expression(node.no, row)
         result_name = self._temp("conditional")
-        yes_statements.append(ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], yes))
-        no_statements.append(ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], no))
+        yes_statements.append(
+            ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], yes)
+        )
+        no_statements.append(
+            ast.Assign([ast.Name(id=result_name, ctx=ast.Store())], no)
+        )
         statements.append(
             ast.If(
                 ast.Call(self._slot(bool), [condition], []),
@@ -1006,7 +1060,11 @@ def _exact_children(node: object) -> tuple[object, ...] | None:
             return (node.left, node.right)
         return (node.left, node.right) if node.kind in {"and", "or"} else None
     if isinstance(node, Cast):
-        return (node.value,) if any(node.target is target for target in _EXACT_CASTS) else None
+        return (
+            (node.value,)
+            if any(node.target is target for target in _EXACT_CASTS)
+            else None
+        )
     if isinstance(node, IsNull):
         return (node.value,)
     if isinstance(node, Coalesce):

@@ -1,4 +1,4 @@
-"""Static consumer assertions; checked by mypy and Pyright, never executed."""
+"""Static consumer assertions; checked by mypy, never executed."""
 
 from asyncio import Future
 from collections import deque

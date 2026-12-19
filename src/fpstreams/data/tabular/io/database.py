@@ -26,7 +26,9 @@ def _close(resource: Any) -> None:
         close()
 
 
-def _close_resources(resources: Iterable[Any], active_error: BaseException | None) -> None:
+def _close_resources(
+    resources: Iterable[Any], active_error: BaseException | None
+) -> None:
     """Attempt every close and attach failures to the active database error."""
     if isinstance(active_error, GeneratorExit):
         active_error = None
@@ -78,7 +80,9 @@ def _record_from_row(row: Any, names: tuple[str, ...]) -> dict[str, Any]:
         try:
             return {name: row[name] for name in names}
         except KeyError as error:
-            raise ValueError(f"database row is missing column {error.args[0]!r}") from None
+            raise ValueError(
+                f"database row is missing column {error.args[0]!r}"
+            ) from None
     values = tuple(row)
     if len(values) != len(names):
         raise ValueError(
@@ -247,7 +251,9 @@ RecordConverter: TypeAlias = Callable[[Any], Mapping[str, Any]]
 _SQLITE_TYPES = frozenset({"ANY", "BLOB", "INTEGER", "NUMERIC", "REAL", "TEXT"})
 _IF_EXISTS_MODES = frozenset({"append", "fail", "replace"})
 _CONFLICT_MODES = frozenset({"error", "ignore", "replace"})
-_IDENTIFIER_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+_IDENTIFIER_CASE = str.maketrans(
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
+)
 
 
 def _quote_identifier(name: str) -> str:
@@ -345,8 +351,12 @@ def _validate_append_columns(
 ) -> None:
     """Ensure every requested append field exists in the destination table."""
     cursor.execute(f"PRAGMA table_info({quoted_table})")
-    existing = {str.translate(str(row[1]), _IDENTIFIER_CASE) for row in cursor.fetchall()}
-    missing = [name for name in names if str.translate(name, _IDENTIFIER_CASE) not in existing]
+    existing = {
+        str.translate(str(row[1]), _IDENTIFIER_CASE) for row in cursor.fetchall()
+    }
+    missing = [
+        name for name in names if str.translate(name, _IDENTIFIER_CASE) not in existing
+    ]
     if missing:
         raise ValueError(f"SQLite table {table!r} has no columns {missing!r}")
 
@@ -536,7 +546,8 @@ def write_sqlite_rows(
         placeholders = ", ".join("?" for _name in names)
         conflict_sql = "" if conflict == "error" else f" OR {conflict.upper()}"
         statement = (
-            f"INSERT{conflict_sql} INTO {quoted_table} ({quoted_columns}) VALUES ({placeholders})"
+            f"INSERT{conflict_sql} INTO {quoted_table} ({quoted_columns})"
+            f" VALUES ({placeholders})"
         )
         bindings = _bindings(
             first_record,

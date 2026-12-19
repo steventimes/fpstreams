@@ -9,20 +9,28 @@ from typing import Any, Protocol, cast
 
 from fpstreams.core.collecting.aggregate_program import (
     AggregationProgram,
-    NativeAggregateField,
-    NativeAggregateMask,
 )
-from fpstreams.core.collecting.aggregation import AggregationItems, finish_native_aggregations
+from fpstreams.core.collecting.aggregation import (
+    AggregationItems,
+    finish_native_aggregations,
+)
 from fpstreams.core.collecting.program import run_collector_program
 from fpstreams.engine.execution import execute
-from fpstreams.engine.physical.plan import BackendPayload, PhysicalPlan
+from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.native import EngineDecision
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import Source
-from fpstreams.engine.runtime._distinct import dict_get, dict_set, reraise_key_type_error
-from fpstreams.engine.runtime.ownership.iterators import close_iterators, closing_iterators
+from fpstreams.engine.runtime._distinct import (
+    dict_get,
+    dict_set,
+    reraise_key_type_error,
+)
+from fpstreams.engine.runtime.ownership.iterators import (
+    close_iterators,
+    closing_iterators,
+)
 from fpstreams.engine.runtime.report import _record_direct_strategy
-from fpstreams.errors import EmptyFlowError, NativeUnsupportedError
+from fpstreams.errors import EmptyFlowError
 
 
 class NumericHooks(Protocol):
@@ -144,7 +152,8 @@ def _run_opened_auto_numeric_mean(
     """Open the live source once, then use Rust only when that iterator proves retained data."""
     source_iterator = pipeline.source.open()
     native_safe = (
-        hooks._canonical_mean_source_boundaries_are_live() and not hooks.has_active_failpoints()
+        hooks._canonical_mean_source_boundaries_are_live()
+        and not hooks.has_active_failpoints()
     )
     if native_safe and type(pipeline.source) is Source:
         retained = pipeline.source.retained_sequence()
@@ -154,7 +163,9 @@ def _run_opened_auto_numeric_mean(
             retained_sequence = None
         retained_iterator_matches = (
             retained_sequence is not None
-            and hooks._iterator_starts_at_retained_sequence(source_iterator, retained_sequence)
+            and hooks._iterator_starts_at_retained_sequence(
+                source_iterator, retained_sequence
+            )
         )
         from fpstreams.data.tabular.adapters.numpy import (
             guarded_numpy_f64_column,
@@ -167,8 +178,14 @@ def _run_opened_auto_numeric_mean(
             else None
         )
         numpy_source_matches = retained_sequence is None and (
-            (native_kind == "i64" and guarded_numpy_i64_column(pipeline.source) is not None)
-            or (native_kind == "f64" and guarded_numpy_f64_column(pipeline.source) is not None)
+            (
+                native_kind == "i64"
+                and guarded_numpy_i64_column(pipeline.source) is not None
+            )
+            or (
+                native_kind == "f64"
+                and guarded_numpy_f64_column(pipeline.source) is not None
+            )
         )
         if (
             (retained_iterator_matches or numpy_source_matches)
@@ -176,7 +193,9 @@ def _run_opened_auto_numeric_mean(
             and hooks._auto_mean_fastpath_is_safe()
         ):
             try:
-                native, result = hooks.try_native_mean(pipeline, decision=native_decision)
+                native, result = hooks.try_native_mean(
+                    pipeline, decision=native_decision
+                )
             except BaseException as error:
                 close_iterators((source_iterator,), active_error=error)
                 raise
@@ -197,7 +216,9 @@ def _run_opened_auto_numeric_mean(
                 and hooks._auto_mean_fastpath_is_safe()
             ):
                 try:
-                    handled, result = try_arrow_numeric_field_mean(pipeline, arrow_prefix)
+                    handled, result = try_arrow_numeric_field_mean(
+                        pipeline, arrow_prefix
+                    )
                 except BaseException as error:
                     close_iterators((source_iterator,), active_error=error)
                     raise
@@ -210,7 +231,9 @@ def _run_opened_auto_numeric_mean(
                     )
 
     with hooks.open_operations(source_iterator, pipeline.operations) as iterator:
-        handled, result, hybrid = _try_direct_numeric_iterator_mean(pipeline, iterator, hooks=hooks)
+        handled, result, hybrid = _try_direct_numeric_iterator_mean(
+            pipeline, iterator, hooks=hooks
+        )
         if handled:
             return (
                 result,
@@ -269,7 +292,9 @@ def _run_statistics_aggregations(
         )
     # A rejected or failed statistics attempt may already have touched
     # conversion protocols. Do not observe user state through another ABI.
-    return run_collector_program(execute(pipeline, auto_native=False), program.collectors)
+    return run_collector_program(
+        execute(pipeline, auto_native=False), program.collectors
+    )
 
 
 def _run_mean_only_aggregations(
@@ -282,9 +307,13 @@ def _run_mean_only_aggregations(
     hooks: NumericHooks,
 ) -> dict[str, Any]:
     """Run repeated mean aggregators without bypassing automatic source-open semantics."""
-    if pipeline.engine == "auto" and physical.parallel is None and pipeline.parallel is None:
+    if (
+        pipeline.engine == "auto"
+        and physical.parallel is None
+        and pipeline.parallel is None
+    ):
         payload = physical.backend_payload
-        arrow_prefix = payload.arrow_prefix if isinstance(payload, BackendPayload) else None
+        arrow_prefix = payload.arrow_prefix if payload is not None else None
         result, strategy, reason = _run_opened_auto_numeric_mean(
             pipeline,
             native_decision,
@@ -297,39 +326,9 @@ def _run_mean_only_aggregations(
         native, result = hooks.try_native_mean(pipeline, decision=native_decision)
         if native:
             return {name: result for name, _aggregation in items}
-    return run_collector_program(execute(pipeline, auto_native=False), program.collectors)
-
-
-def _requires_sequential_f64_total(
-    mask: NativeAggregateMask | None,
-    decision: EngineDecision | None,
-) -> bool:
-    """Return whether an aggregate plan depends on the versioned float-total ABI."""
-    return (
-        mask is not None
-        and NativeAggregateField.TOTAL in mask.fields
-        and decision is not None
-        and decision.program is not None
-        and decision.program.kind == "f64"
+    return run_collector_program(
+        execute(pipeline, auto_native=False), program.collectors
     )
-
-
-def _f64_total_compatibility_fallback(
-    pipeline: Pipeline,
-    program: AggregationProgram,
-    decision: EngineDecision | None,
-) -> dict[str, Any] | None:
-    """Fall back or reject when an older wheel cannot preserve aggregate sum order."""
-    if not _requires_sequential_f64_total(program.native_mask, decision):
-        return None
-    from fpstreams.engine.execution.native import sequential_f64_aggregate_total_available
-
-    if sequential_f64_aggregate_total_available():
-        return None
-    reason = "native extension lacks sequential f64 aggregate total support"
-    if pipeline.engine == "native":
-        raise NativeUnsupportedError(reason)
-    return run_collector_program(execute(pipeline, auto_native=False), program.collectors)
 
 
 def _minmax_python_values(iterator: Iterator[Any]) -> tuple[Any, Any]:
@@ -349,7 +348,9 @@ def _minmax_python_values(iterator: Iterator[Any]) -> tuple[Any, Any]:
 class FrequencyHooks(Protocol):
     """Keep terminal iterator selection visible at its original owner."""
 
-    _open_python_pipeline_values: Callable[[Pipeline], AbstractContextManager[Iterator[Any]]]
+    _open_python_pipeline_values: Callable[
+        [Pipeline], AbstractContextManager[Iterator[Any]]
+    ]
     _open_terminal_values: Callable[
         [PhysicalPlan | None, Pipeline | None], AbstractContextManager[Iterator[Any]]
     ]
@@ -390,7 +391,7 @@ def _open_frequency_values(
         physical.root is None
         and physical.parallel is None
         and pipeline is not None
-        and isinstance(payload, BackendPayload)
+        and payload is not None
         and payload.arrow_prefix is None
         and payload.native_decision is not None
         and payload.native_decision.engine == "python"
@@ -441,7 +442,7 @@ def _try_native_identity_frequencies(
     except ImportError:
         return False, None
 
-    kernel = getattr(_native, "frequencies_i64_exact_v1", None)
+    kernel = getattr(_native, "frequencies_i64_exact", None)
     if kernel is None:
         return False, None
     result = kernel(source)
@@ -453,7 +454,7 @@ def _try_native_identity_frequencies(
         )
         return True, result
     counts, remainder = cast(tuple[dict[Any, int], Iterator[Any]], result)
-    continue_native = getattr(_native, "frequencies_exact_prefix_v1", None)
+    continue_native = getattr(_native, "frequencies_exact_prefix", None)
     if continue_native is not None:
         outcome = continue_native(counts, remainder)
         if outcome is not None:
@@ -469,7 +470,9 @@ def _try_native_identity_frequencies(
             del boundary, outcome
     counts = _update_identity_frequency_counts(remainder, counts)
     _record_direct_strategy(
-        physical, "python_frequency", "Python counting completed after the native frequency prefix"
+        physical,
+        "python_frequency",
+        "Python counting completed after the native frequency prefix",
     )
     return True, counts
 
@@ -496,7 +499,7 @@ def _try_numpy_frequency_iterator(
         or pipeline.operations
         or physical.root is not None
         or physical.parallel is not None
-        or not isinstance(payload, BackendPayload)
+        or payload is None
         or payload.arrow_prefix is not None
         or payload.native_decision is None
         or payload.native_decision.engine != "native"
@@ -511,7 +514,7 @@ def _try_numpy_frequency_iterator(
         from fpstreams import _native
     except ImportError:
         return None
-    kernel = getattr(_native, "frequencies_iter_prefix_v1", None)
+    kernel = getattr(_native, "frequencies_iter_prefix", None)
     if kernel is None or (outcome := kernel(iterator)) is None:
         return None
     counts, boundary, exhausted = outcome
@@ -526,6 +529,8 @@ def _try_numpy_frequency_iterator(
     del boundary, outcome
     counts = _update_identity_frequency_counts(remainder, counts)
     _record_direct_strategy(
-        physical, "python_frequency", "Python counting completed after the native iterator prefix"
+        physical,
+        "python_frequency",
+        "Python counting completed after the native iterator prefix",
     )
     return counts

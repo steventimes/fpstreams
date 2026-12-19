@@ -33,7 +33,8 @@ _NON_CLOSING_ITERTOOLS_TYPES = frozenset(
     and not hasattr(value, "aclose")
 )
 _NON_CLOSING_TYPE_IDENTITIES = {
-    id(kind): kind for kind in (*_NON_CLOSING_BUILTIN_ITERATORS, *_NON_CLOSING_ITERTOOLS_TYPES)
+    id(kind): kind
+    for kind in (*_NON_CLOSING_BUILTIN_ITERATORS, *_NON_CLOSING_ITERTOOLS_TYPES)
 }
 
 
@@ -108,7 +109,9 @@ def close_iterators(
 
 
 @contextmanager
-def closing_iterators(iterators: Iterable[Iterator[Any]]) -> Generator[None, None, None]:
+def closing_iterators(
+    iterators: Iterable[Iterator[Any]],
+) -> Generator[None, None, None]:
     """Own iterators for one block and distinguish its error from ambient handlers."""
     try:
         yield

@@ -8,7 +8,11 @@ from typing import Any
 from fpstreams.core.collecting.aggregate_program import native_mean_only
 from fpstreams.core.expressions.program import ExprProgram, compile_expression
 from fpstreams.core.expressions.selectors import _direct_field
-from fpstreams.core.expressions.typed_ir import Effect, ExpressionSource, lower_expression
+from fpstreams.core.expressions.typed_ir import (
+    Effect,
+    ExpressionSource,
+    lower_expression,
+)
 from fpstreams.engine.physical.compiled import ProgramFingerprint
 from fpstreams.engine.physical.kernel_cache import KernelCache
 from fpstreams.engine.physical.plan import (
@@ -86,7 +90,9 @@ _PHYSICAL_TEMPLATE_CACHE: PlanCache[
         BackendPayload,
     ]
 ] = PlanCache()
-_STREAMING_ITERATION_REASON = "streaming iteration uses low-latency Python row execution"
+_STREAMING_ITERATION_REASON = (
+    "streaming iteration uses low-latency Python row execution"
+)
 _ITERATE_TERMINAL = TerminalSpec("iterate")
 
 
@@ -103,7 +109,9 @@ def _compile_streaming_iteration(logical: LogicalPlan) -> PhysicalPlan | None:
         source.source,
         tuple(
             RowPhysicalNode(
-                (index,), "python-row", operation_for_engine(node.operation, logical.engine)
+                (index,),
+                "python-row",
+                operation_for_engine(node.operation, logical.engine),
             )
             for index, node in enumerate(unary_nodes)
         ),
@@ -147,20 +155,25 @@ def compile_query(query: Query) -> PhysicalPlan:
     pipeline = linear_pipeline(query.logical)
     terminal = query.terminal.name
     native_terminal = (
-        "mean" if terminal == "aggregate" and native_mean_only(query.terminal.options) else terminal
+        "mean"
+        if terminal == "aggregate" and native_mean_only(query.terminal.options)
+        else terminal
     )
     arrow_reduction_allowed = terminal in _ARROW_REDUCTION_TERMINALS and (
         terminal != "sum"
-        or (len(query.terminal.arguments) == 1 and type(query.terminal.arguments[0]) is int)
+        or (
+            len(query.terminal.arguments) == 1
+            and type(query.terminal.arguments[0]) is int
+        )
     )
     arrow_prefix = (
         plan_arrow_prefix(pipeline)
         if terminal in _ARROW_PREFIX_TERMINALS
-        else plan_arrow_reduction_prefix(pipeline)
-        if arrow_reduction_allowed
-        else plan_arrow_first_prefix(pipeline)
-        if terminal == "first"
-        else None
+        else (
+            plan_arrow_reduction_prefix(pipeline)
+            if arrow_reduction_allowed
+            else plan_arrow_first_prefix(pipeline) if terminal == "first" else None
+        )
     )
     numpy_prefix = plan_numpy_prefix(pipeline) if terminal == "list" else None
     native_decision = (
@@ -235,7 +248,9 @@ def compile_query(query: Query) -> PhysicalPlan:
 
 
 def _select_direct_arrow_sort(
-    nodes: tuple[RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...],
+    nodes: tuple[
+        RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...
+    ],
     source: Source[Any],
     query: Query,
 ) -> tuple[RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...]:
@@ -270,13 +285,20 @@ def _select_direct_arrow_sort(
 
 def _physical_cache_key(
     query: Query,
-    compiled_nodes: tuple[RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...],
-    physical_nodes: tuple[RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...],
+    compiled_nodes: tuple[
+        RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...
+    ],
+    physical_nodes: tuple[
+        RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...
+    ],
     decision: PlanDecision,
     payload: BackendPayload,
 ) -> tuple[PlanCacheKey | None, str]:
     """Return a source-free cache key only for structurally fingerprintable Python templates."""
-    if payload.native_decision is not None and payload.native_decision.program is not None:
+    if (
+        payload.native_decision is not None
+        and payload.native_decision.program is not None
+    ):
         return None, "native program retains source data"
     node_descriptors: list[str] = []
     for node in compiled_nodes:
@@ -318,14 +340,12 @@ def _physical_cache_key(
         else (
             31
             if exact_size <= 31
-            else 255
-            if exact_size <= 255
-            else 4095
-            if exact_size <= 4095
-            else 4096
+            else 255 if exact_size <= 255 else 4095 if exact_size <= 4095 else 4096
         )
     )
-    physical_shape = ",".join(f"{type(node).__name__}:{node.engine}" for node in physical_nodes)
+    physical_shape = ",".join(
+        f"{type(node).__name__}:{node.engine}" for node in physical_nodes
+    )
     decision_signature = (
         f"decision_engine:{decision.selected_engine}",
         f"decision_reason:{decision.reason}",
@@ -398,7 +418,9 @@ def _compile_node(
     from fpstreams.engine.runtime.failpoints import hit
 
     if isinstance(operation, (MapOp, FilterOp)):
-        candidate = operation.function if isinstance(operation, MapOp) else operation.predicate
+        candidate = (
+            operation.function if isinstance(operation, MapOp) else operation.predicate
+        )
         try:
             hit("expression.guard.before")
             expression = lower_expression(candidate)

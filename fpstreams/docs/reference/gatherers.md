@@ -3,20 +3,20 @@
 A `Gatherer` is a stateful intermediate operation. Unlike a `Collector`, it can
 emit zero or more values while the rest of the pipeline is still running.
 
-Use the regular constructor for the iterable-returning interface:
+The integrator pushes each result to the downstream and returns whether to continue:
 
 ~~~python
 from fpstreams import Gatherer, flow
 
 pairs = Gatherer(
     initializer=lambda: None,
-    integrator=lambda _state, value: (value, -value),
+    integrator=lambda _state, value, downstream: downstream.push(value) and downstream.push(-value),
 )
 
 assert flow([1, 2]).gather(pairs).to_list() == [1, -1, 2, -2]
 ~~~
 
-`Gatherer.of()` uses a push interface. Its integrator receives the current state,
+The integrator receives the current state,
 the input item, and a `Downstream`. Return `False` to stop reading the source.
 `Gatherer.of_sequential()` declares that its state cannot be combined in parallel.
 `and_then()` composes two gatherers without collecting the intermediate output.

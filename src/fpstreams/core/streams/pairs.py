@@ -62,7 +62,9 @@ _CANONICAL_FINISH_COLLECTORS = cast(
 _CANONICAL_INITIALIZE_COLLECTORS = cast(
     FunctionType, initialize_aggregations.__globals__["initialize_collectors"]
 )
-_CANONICAL_STEP_COLLECTORS = cast(FunctionType, step_aggregations.__globals__["step_collectors"])
+_CANONICAL_STEP_COLLECTORS = cast(
+    FunctionType, step_aggregations.__globals__["step_collectors"]
+)
 _CANONICAL_FINISH_COLLECTORS_CODE = _CANONICAL_FINISH_COLLECTORS.__code__
 _CANONICAL_INITIALIZE_COLLECTORS_CODE = _CANONICAL_INITIALIZE_COLLECTORS.__code__
 _CANONICAL_STEP_COLLECTORS_CODE = _CANONICAL_STEP_COLLECTORS.__code__
@@ -74,10 +76,12 @@ def _aggregation_helpers_are_live() -> bool:
     return bool(
         namespace.get("initialize_aggregations") is _CANONICAL_INITIALIZE_AGGREGATIONS
         and type(_CANONICAL_INITIALIZE_AGGREGATIONS) is FunctionType
-        and _CANONICAL_INITIALIZE_AGGREGATIONS.__code__ is _CANONICAL_INITIALIZE_AGGREGATIONS_CODE
+        and _CANONICAL_INITIALIZE_AGGREGATIONS.__code__
+        is _CANONICAL_INITIALIZE_AGGREGATIONS_CODE
         and _CANONICAL_INITIALIZE_AGGREGATIONS.__globals__.get("initialize_collectors")
         is _CANONICAL_INITIALIZE_COLLECTORS
-        and _CANONICAL_INITIALIZE_COLLECTORS.__code__ is _CANONICAL_INITIALIZE_COLLECTORS_CODE
+        and _CANONICAL_INITIALIZE_COLLECTORS.__code__
+        is _CANONICAL_INITIALIZE_COLLECTORS_CODE
         and namespace.get("step_aggregations") is _CANONICAL_STEP_AGGREGATIONS
         and type(_CANONICAL_STEP_AGGREGATIONS) is FunctionType
         and _CANONICAL_STEP_AGGREGATIONS.__code__ is _CANONICAL_STEP_AGGREGATIONS_CODE
@@ -86,7 +90,8 @@ def _aggregation_helpers_are_live() -> bool:
         and _CANONICAL_STEP_COLLECTORS.__code__ is _CANONICAL_STEP_COLLECTORS_CODE
         and namespace.get("finish_aggregations") is _CANONICAL_FINISH_AGGREGATIONS
         and type(_CANONICAL_FINISH_AGGREGATIONS) is FunctionType
-        and _CANONICAL_FINISH_AGGREGATIONS.__code__ is _CANONICAL_FINISH_AGGREGATIONS_CODE
+        and _CANONICAL_FINISH_AGGREGATIONS.__code__
+        is _CANONICAL_FINISH_AGGREGATIONS_CODE
         and _CANONICAL_FINISH_AGGREGATIONS.__globals__.get("finish_collectors")
         is _CANONICAL_FINISH_COLLECTORS
         and _CANONICAL_FINISH_COLLECTORS.__code__ is _CANONICAL_FINISH_COLLECTORS_CODE
@@ -165,10 +170,17 @@ class Pairs(Generic[K, V]):
         Raises:
             ValueError: If the name is not a reportable pair terminal.
         """
-        if terminal not in {"to_dict", "group_values", "collect_values", "aggregate_values"}:
+        if terminal not in {
+            "to_dict",
+            "group_values",
+            "collect_values",
+            "aggregate_values",
+        }:
             raise ValueError(f"{terminal!r} is not a reportable eager Pairs terminal")
         method = getattr(self, terminal)
-        recorder, token = _start_recording(terminal, str(self._flow._logical_plan.engine))
+        recorder, token = _start_recording(
+            terminal, str(self._flow._logical_plan.engine)
+        )
         started = perf_counter_ns()
         try:
             value = method(*args, **kwargs)
@@ -210,7 +222,9 @@ class Pairs(Generic[K, V]):
         """
         return Pairs(self._flow.map(PairMapDescriptor("pair", function)))
 
-    def flat_map_pairs(self, function: Callable[[K, V], Iterable[tuple[R, U]]]) -> Pairs[R, U]:
+    def flat_map_pairs(
+        self, function: Callable[[K, V], Iterable[tuple[R, U]]]
+    ) -> Pairs[R, U]:
         """Transform each pair into zero or more pairs.
 
         Args:
@@ -232,7 +246,9 @@ class Pairs(Generic[K, V]):
         Returns:
             A lazy pair pipeline containing only pairs with truthy predicate results.
         """
-        target: Literal["row", "pair"] = "row" if isinstance(predicate, RowExpr) else "pair"
+        target: Literal["row", "pair"] = (
+            "row" if isinstance(predicate, RowExpr) else "pair"
+        )
         return Pairs(self._flow.filter(PairFilterDescriptor(target, predicate)))
 
     def tap(self, action: Callable[[K, V], object]) -> Pairs[K, V]:
@@ -442,7 +458,9 @@ class Pairs(Generic[K, V]):
         if not callable(collector):
             raise TypeError("collector must be a Collector or callable")
 
-        def consume_groups(iterator: Iterator[tuple[K, V]]) -> dict[DistinctKey, list[V]]:
+        def consume_groups(
+            iterator: Iterator[tuple[K, V]],
+        ) -> dict[DistinctKey, list[V]]:
             # Wrap every intermediate key, so equality always receives raw values.
             # setdefault keeps its single hash and single collision lookup.
             groups: dict[DistinctKey, list[V]] = {}
@@ -467,7 +485,9 @@ class Pairs(Generic[K, V]):
             dict_set(finished, wrapped_key.value, collector(values))
         return finished
 
-    def aggregate_values(self, **aggregations: Collector[Any, Any, Any]) -> dict[K, dict[str, Any]]:
+    def aggregate_values(
+        self, **aggregations: Collector[Any, Any, Any]
+    ) -> dict[K, dict[str, Any]]:
         """Run named collectors independently for every key.
 
         Args:
@@ -487,10 +507,14 @@ class Pairs(Generic[K, V]):
         from fpstreams.engine.execution.pairs import compile_closed_pair_aggregations
 
         closed = (
-            compile_closed_pair_aggregations(items) if direct and canonical_helpers_live else None
+            compile_closed_pair_aggregations(items)
+            if direct and canonical_helpers_live
+            else None
         )
         if closed is not None and closed.is_live():
-            from fpstreams.engine.execution.relational import try_native_pair_aggregations
+            from fpstreams.engine.execution.relational import (
+                try_native_pair_aggregations,
+            )
 
             native = try_native_pair_aggregations(
                 self._flow._logical_plan,
@@ -499,7 +523,9 @@ class Pairs(Generic[K, V]):
             )
             if native is not None:
                 _record_direct_strategy(
-                    None, "rust_direct", "guarded native pair aggregation returned the result"
+                    None,
+                    "rust_direct",
+                    "guarded native pair aggregation returned the result",
                 )
                 return cast(dict[K, dict[str, Any]], native)
 

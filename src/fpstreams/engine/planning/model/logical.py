@@ -172,7 +172,9 @@ def _join_plan(
 ) -> LogicalPlan:
     """Compose validated join inputs while retaining the left execution preferences."""
     operation = "join" if row_limits is None else "join_sorted"
-    joined = left.with_engine(merge_engine_requests(left.engine, right.engine, operation=operation))
+    joined = left.with_engine(
+        merge_engine_requests(left.engine, right.engine, operation=operation)
+    )
     root: LogicalNode
     if row_limits is None:
         root = JoinNode(left.root, right.root, spec)
@@ -248,7 +250,13 @@ def walk_logical(root: LogicalNode) -> tuple[LogicalNode, ...]:
         node = pending.pop()
         result.append(node)
         if isinstance(
-            node, (UnaryNode, GroupAggregateNode, SortedGroupAggregateNode, GlobalAggregateNode)
+            node,
+            (
+                UnaryNode,
+                GroupAggregateNode,
+                SortedGroupAggregateNode,
+                GlobalAggregateNode,
+            ),
         ):
             pending.append(node.input)
         elif isinstance(node, (JoinNode, MergeSortedNode, SortedJoinNode)):

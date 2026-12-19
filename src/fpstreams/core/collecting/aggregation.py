@@ -19,7 +19,7 @@ from fpstreams.core.collecting.collector import (
     run_collectors,
     step_collectors,
 )
-from fpstreams.core.collecting.reducer import COUNT_LAWS, ReducerAggregator
+from fpstreams.core.collecting.reducer import COUNT_LAWS, LIST_LAWS, ReducerAggregator
 from fpstreams.core.collecting.statistics import (
     OnlineStatistics,
     mean_from,
@@ -51,7 +51,9 @@ _CANONICAL_ONLINE_COUNT_DESCRIPTOR = OnlineStatistics.__dict__["count"]
 _CANONICAL_ONLINE_TOTAL_DESCRIPTOR = OnlineStatistics.__dict__["total"]
 _CANONICAL_ONLINE_COMPENSATION_DESCRIPTOR = OnlineStatistics.__dict__["compensation"]
 _CANONICAL_ONLINE_ROLLING_MEAN_DESCRIPTOR = OnlineStatistics.__dict__["rolling_mean"]
-_CANONICAL_ONLINE_SQUARED_DEVIATIONS_DESCRIPTOR = OnlineStatistics.__dict__["squared_deviations"]
+_CANONICAL_ONLINE_SQUARED_DEVIATIONS_DESCRIPTOR = OnlineStatistics.__dict__[
+    "squared_deviations"
+]
 _CANONICAL_ONLINE_ORIGIN_DESCRIPTOR = OnlineStatistics.__dict__["_origin"]
 _CANONICAL_MEAN_FROM = mean_from
 _CANONICAL_MEAN_FROM_CODE = mean_from.__code__
@@ -192,7 +194,9 @@ _MISSING_GLOBAL = object()
 _GROUP_STEP_KINDS: MappingProxyType[CodeType, NativeGroupAggregationKind]
 _CANONICAL_GROUP_STEP_KINDS: MappingProxyType[CodeType, NativeGroupAggregationKind]
 _GENERATED_SELECTOR_KINDS: MappingProxyType[CodeType, Literal["index", "field", "path"]]
-_CANONICAL_GENERATED_SELECTOR_KINDS: MappingProxyType[CodeType, Literal["index", "field", "path"]]
+_CANONICAL_GENERATED_SELECTOR_KINDS: MappingProxyType[
+    CodeType, Literal["index", "field", "path"]
+]
 
 
 def _closure_values(function: Callable[..., Any]) -> tuple[Any, ...]:
@@ -209,11 +213,17 @@ def _closure_values(function: Callable[..., Any]) -> tuple[Any, ...]:
 def _global_values(function: FunctionType) -> tuple[tuple[str, Any], ...]:
     """Snapshot effective identities for names that the function code may resolve globally."""
     namespace = function.__globals__
-    builtins_namespace = cast(dict[str, Any], _BUILTIN_GETATTR(function, "__builtins__"))
+    builtins_namespace = cast(
+        dict[str, Any], _BUILTIN_GETATTR(function, "__builtins__")
+    )
     return tuple(
         (
             name,
-            namespace[name] if name in namespace else builtins_namespace.get(name, _MISSING_GLOBAL),
+            (
+                namespace[name]
+                if name in namespace
+                else builtins_namespace.get(name, _MISSING_GLOBAL)
+            ),
         )
         for name in function.__code__.co_names
     )
@@ -225,10 +235,14 @@ def _matches_global_values(
 ) -> bool:
     """Compare effective globals without invoking user equality protocols."""
     namespace = function.__globals__
-    builtins_namespace = cast(dict[str, Any], _BUILTIN_GETATTR(function, "__builtins__"))
+    builtins_namespace = cast(
+        dict[str, Any], _BUILTIN_GETATTR(function, "__builtins__")
+    )
     for name, value in expected:
         live = (
-            namespace[name] if name in namespace else builtins_namespace.get(name, _MISSING_GLOBAL)
+            namespace[name]
+            if name in namespace
+            else builtins_namespace.get(name, _MISSING_GLOBAL)
         )
         if live is not value:
             return False
@@ -245,13 +259,15 @@ def _function_provenance(function: Any) -> _FunctionProvenance | None:
         closure,
         _global_values(function),
         tuple(
-            _DirectFunctionProvenance(
-                value.__code__,
-                _closure_values(value),
-                _global_values(value),
+            (
+                _DirectFunctionProvenance(
+                    value.__code__,
+                    _closure_values(value),
+                    _global_values(value),
+                )
+                if _BUILTIN_TYPE(value) is FunctionType
+                else None
             )
-            if _BUILTIN_TYPE(value) is FunctionType
-            else None
             for value in closure
         ),
     )
@@ -341,14 +357,22 @@ _PROJECT_COUNT_LIFECYCLE = (
     _count_merge,
     _collector_base._never_done,
 )
-_PROJECT_COUNT_LIFECYCLE_CODES = tuple(function.__code__ for function in _PROJECT_COUNT_LIFECYCLE)
+_PROJECT_COUNT_LIFECYCLE_CODES = tuple(
+    function.__code__ for function in _PROJECT_COUNT_LIFECYCLE
+)
 
 
 def _native_support_is_canonical(native: NativeAggregation) -> bool:
     """Require the project functions whose semantics a fused snapshot replaces."""
-    if _identity is not _CANONICAL_IDENTITY or _identity.__code__ is not _CANONICAL_IDENTITY_CODE:
+    if (
+        _identity is not _CANONICAL_IDENTITY
+        or _identity.__code__ is not _CANONICAL_IDENTITY_CODE
+    ):
         return False
-    if native.kind in {"min", "max", "first", "last"} and _MISSING is not _CANONICAL_MISSING:
+    if (
+        native.kind in {"min", "max", "first", "last"}
+        and _MISSING is not _CANONICAL_MISSING
+    ):
         return False
     if native.kind not in {"mean", "variance", "std"}:
         return True
@@ -369,14 +393,16 @@ def _native_support_is_canonical(native: NativeAggregation) -> bool:
         is _CANONICAL_ONLINE_ROLLING_MEAN_DESCRIPTOR
         and OnlineStatistics.__dict__.get("squared_deviations")
         is _CANONICAL_ONLINE_SQUARED_DEVIATIONS_DESCRIPTOR
-        and OnlineStatistics.__dict__.get("_origin") is _CANONICAL_ONLINE_ORIGIN_DESCRIPTOR
+        and OnlineStatistics.__dict__.get("_origin")
+        is _CANONICAL_ONLINE_ORIGIN_DESCRIPTOR
         and OnlineStatistics.__dict__.get("accept") is _CANONICAL_ONLINE_ACCEPT
         and _CANONICAL_ONLINE_ACCEPT.__code__ is _CANONICAL_ONLINE_ACCEPT_CODE
         and _matches_function_provenance(
             _CANONICAL_ONLINE_ACCEPT,
             _CANONICAL_ONLINE_ACCEPT_PROVENANCE,
         )
-        and _BUILTIN_GETATTR(_CANONICAL_ONLINE_MATH, "isfinite", None) is _CANONICAL_ONLINE_ISFINITE
+        and _BUILTIN_GETATTR(_CANONICAL_ONLINE_MATH, "isfinite", None)
+        is _CANONICAL_ONLINE_ISFINITE
         and OnlineStatistics.__dict__.get("snapshot") is _CANONICAL_ONLINE_SNAPSHOT
         and _CANONICAL_ONLINE_SNAPSHOT.__code__ is _CANONICAL_ONLINE_SNAPSHOT_CODE
         and _matches_function_provenance(
@@ -410,7 +436,9 @@ def _mark_group_aggregation(
             _identity is not _CANONICAL_IDENTITY
             or _identity.__code__ is not _CANONICAL_IDENTITY_CODE
         )
-    ) or (kind in {"min", "max", "first", "last"} and _MISSING is not _CANONICAL_MISSING):
+    ) or (
+        kind in {"min", "max", "first", "last"} and _MISSING is not _CANONICAL_MISSING
+    ):
         return aggregation
     if kind == "mean" and not _native_support_is_canonical(NativeAggregation("mean")):
         return aggregation
@@ -441,7 +469,9 @@ def _mark_group_aggregation(
 def _mark_native_aggregation(aggregation: Aggregator) -> Aggregator:
     """Brand one canonical whole-value factory result for fused linear execution."""
     native = aggregation.native
-    if _BUILTIN_TYPE(native) is not NativeAggregation or not _native_support_is_canonical(native):
+    if _BUILTIN_TYPE(
+        native
+    ) is not NativeAggregation or not _native_support_is_canonical(native):
         return aggregation
     lifecycle = (
         aggregation.initializer,
@@ -531,7 +561,9 @@ def _generated_selector_matches_hint(
 
 
 _CANONICAL_GENERATED_SELECTOR_MATCHES_HINT = _generated_selector_matches_hint
-_CANONICAL_GENERATED_SELECTOR_MATCHES_HINT_CODE = _generated_selector_matches_hint.__code__
+_CANONICAL_GENERATED_SELECTOR_MATCHES_HINT_CODE = (
+    _generated_selector_matches_hint.__code__
+)
 
 
 def _group_selector_matches_step(
@@ -541,7 +573,8 @@ def _group_selector_matches_step(
     """Bind planner selector metadata to the canonical selector captured by ``step``."""
     if (
         _GENERATED_SELECTOR_KINDS is not _CANONICAL_GENERATED_SELECTOR_KINDS
-        or _generated_selector_matches_hint is not _CANONICAL_GENERATED_SELECTOR_MATCHES_HINT
+        or _generated_selector_matches_hint
+        is not _CANONICAL_GENERATED_SELECTOR_MATCHES_HINT
         or _CANONICAL_GENERATED_SELECTOR_MATCHES_HINT.__code__
         is not _CANONICAL_GENERATED_SELECTOR_MATCHES_HINT_CODE
         or _BUILTIN_TYPE(step) is not FunctionType
@@ -712,13 +745,18 @@ class _DistinctState:
 
     def add(self, value: Any) -> None:
         """Add a value once, falling back to equality-based list membership if unhashable."""
-        wrapped = value if type(value) is int or type(value) is str else DistinctKey(value)
+        wrapped = (
+            value if type(value) is int or type(value) is str else DistinctKey(value)
+        )
         if self.unhashable:
             if isinstance(wrapped, DistinctKey):
                 try:
                     hash_value = wrapped.__hash__()
                 except HashFailure:
-                    if value not in self.unhashable and value not in self.hashable_order:
+                    if (
+                        value not in self.unhashable
+                        and value not in self.hashable_order
+                    ):
                         self.unhashable.append(value)
                     return
                 wrapped = DistinctKey(value, hash_value)
@@ -766,12 +804,16 @@ def initialize_aggregations(items: AggregationItems) -> dict[str, Any]:
     return initialize_collectors(items)
 
 
-def step_aggregations(states: dict[str, Any], items: AggregationItems, value: Any) -> None:
+def step_aggregations(
+    states: dict[str, Any], items: AggregationItems, value: Any
+) -> None:
     """Offer one input value to every named aggregator that is not complete."""
     step_collectors(states, items, value)
 
 
-def finish_aggregations(states: Mapping[str, Any], items: AggregationItems) -> dict[str, Any]:
+def finish_aggregations(
+    states: Mapping[str, Any], items: AggregationItems
+) -> dict[str, Any]:
     """Finish named aggregation states into an insertion-ordered result dictionary."""
     return finish_collectors(states, items)
 
@@ -783,7 +825,10 @@ def run_aggregations(values: Iterable[Any], items: AggregationItems) -> dict[str
 
 def native_aggregation_items(items: AggregationItems) -> bool:
     """Return whether every aggregator carries fused-native metadata."""
-    return all(isinstance(aggregation.native, NativeAggregation) for _name, aggregation in items)
+    return all(
+        isinstance(aggregation.native, NativeAggregation)
+        for _name, aggregation in items
+    )
 
 
 def native_first_only(items: AggregationItems) -> str | None:
@@ -792,7 +837,11 @@ def native_first_only(items: AggregationItems) -> str | None:
         return None
     name, aggregation = items[0]
     native = aggregation.native
-    return name if isinstance(native, NativeAggregation) and native.kind == "first" else None
+    return (
+        name
+        if isinstance(native, NativeAggregation) and native.kind == "first"
+        else None
+    )
 
 
 def finish_native_aggregations(
@@ -888,7 +937,9 @@ def _ranked(count: int, key: Selector | None, *, largest: bool) -> Aggregator:
             if worst.key is selected or worst.key == selected:
                 return state
             if worst.key < selected if largest else selected < worst.key:
-                heapq.heapreplace(state.heap, _RankedItem(selected, index, row, largest))
+                heapq.heapreplace(
+                    state.heap, _RankedItem(selected, index, row, largest)
+                )
         return state
 
     return Aggregator(
@@ -1023,7 +1074,9 @@ class _AggFactory:
             selector,
         )
 
-    def variance(self, selector: Selector | None = None, *, ddof: int = 1) -> Aggregator:
+    def variance(
+        self, selector: Selector | None = None, *, ddof: int = 1
+    ) -> Aggregator:
         """Build an aggregator for one-pass variance with divisor `count - ddof`.
 
         The default computes sample variance. Results are `None` when `count <= ddof`.
@@ -1058,7 +1111,9 @@ class _AggFactory:
         """
         return self._variance(selector, ddof=ddof, square_root=True)
 
-    def _variance(self, selector: Selector | None, *, ddof: int, square_root: bool) -> Aggregator:
+    def _variance(
+        self, selector: Selector | None, *, ddof: int, square_root: bool
+    ) -> Aggregator:
         """Construct the shared online state machine for variance or standard deviation."""
         if ddof < 0:
             raise ValueError("ddof must be non-negative")
@@ -1072,7 +1127,11 @@ class _AggFactory:
         def finish(state: OnlineStatistics) -> float | None:
             """Finish the state as variance or its square root under the captured `ddof`."""
             snapshot = state.snapshot()
-            return std_from(snapshot, ddof) if square_root else variance_from(snapshot, ddof)
+            return (
+                std_from(snapshot, ddof)
+                if square_root
+                else variance_from(snapshot, ddof)
+            )
 
         kind: Literal["std", "variance"] = "std" if square_root else "variance"
         return _mark_native_aggregation(
@@ -1314,8 +1373,6 @@ class _AggFactory:
             """Append one selected value and preserve the mutable list state."""
             values.append(select(row))
             return values
-
-        from fpstreams.core.collecting.reducer import LIST_LAWS, ReducerAggregator
 
         if into in (list, tuple):
             return ReducerAggregator(

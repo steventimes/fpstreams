@@ -26,7 +26,9 @@ class ArrowBatchSource:
     """Record a batch opener, source kind, sizing/schema hints, and replay metadata."""
 
     opener: Callable[[], Iterator[Any]]
-    kind: Literal["table", "record_batch", "reader", "csv", "parquet", "dataframe", "polars"]
+    kind: Literal[
+        "table", "record_batch", "reader", "csv", "parquet", "dataframe", "polars"
+    ]
     batch_size: int
     schema_hint: Any | None = None
     reiterable: bool = True
@@ -53,7 +55,10 @@ class ArrowBatchSource:
     ) -> Iterator[Any]:
         """Open batches, passing only explicitly supported source-level scan hints."""
         if self.request_opener is not None and (
-            columns is not None or equality is not None or first_only or range_predicate is not None
+            columns is not None
+            or equality is not None
+            or first_only
+            or range_predicate is not None
         ):
             return self.request_opener(
                 ArrowScanRequest(

@@ -45,10 +45,10 @@ fn exact_dict_sort_guard_accepts_only_exact_list_and_dict_types_without_protocol
         let tuple = PyTuple::new(py, [&first]).unwrap();
         let dict_subclass = PyList::new(py, [fixture.getattr("record").unwrap()]).unwrap();
 
-        assert!(all_exact_dict_rows_v1(exact.as_any()).unwrap());
-        assert!(!all_exact_dict_rows_v1(tuple.as_any()).unwrap());
-        assert!(!all_exact_dict_rows_v1(dict_subclass.as_any()).unwrap());
-        assert!(!all_exact_dict_rows_v1(&fixture.getattr("record_list").unwrap()).unwrap());
+        assert!(all_exact_dict_rows(exact.as_any()).unwrap());
+        assert!(!all_exact_dict_rows(tuple.as_any()).unwrap());
+        assert!(!all_exact_dict_rows(dict_subclass.as_any()).unwrap());
+        assert!(!all_exact_dict_rows(&fixture.getattr("record_list").unwrap()).unwrap());
         assert_eq!(
             fixture
                 .getattr("Record")
@@ -99,7 +99,7 @@ fn standard_namedtuple_adapter_snapshots_two_types_and_preserves_zip_truncation(
             .setattr("_RECORD_CONTINUATIONS", &record_continuations)
             .unwrap();
         let record_globals = fixture.getattr("__dict__").unwrap();
-        let adapter = standard_namedtuple_record_adapter_v1(
+        let adapter = standard_namedtuple_record_adapter(
             record_types.as_any(),
             &fallback,
             &fixture.getattr("get_cache_token").unwrap(),
@@ -234,7 +234,7 @@ fn standard_namedtuple_adapter_declines_noncanonical_factory_inputs() {
         let list = PyList::new(py, [&a]).unwrap();
         for invalid in [empty.as_any(), three.as_any(), list.as_any()] {
             assert!(
-                standard_namedtuple_record_adapter_v1(
+                standard_namedtuple_record_adapter(
                     invalid,
                     &fallback,
                     &get_cache_token,
@@ -251,7 +251,7 @@ fn standard_namedtuple_adapter_declines_noncanonical_factory_inputs() {
         }
         let one = PyTuple::new(py, [&a]).unwrap();
         assert!(
-            standard_namedtuple_record_adapter_v1(
+            standard_namedtuple_record_adapter(
                 one.as_any(),
                 &fallback,
                 &get_cache_token,
@@ -274,7 +274,7 @@ fn standard_namedtuple_adapter_declines_noncanonical_factory_inputs() {
         let registered_token = get_cache_token.call0().unwrap();
         let registered = PyTuple::new(py, [&b]).unwrap();
         assert!(
-            standard_namedtuple_record_adapter_v1(
+            standard_namedtuple_record_adapter(
                 registered.as_any(),
                 &fallback,
                 &get_cache_token,
@@ -292,7 +292,7 @@ fn standard_namedtuple_adapter_declines_noncanonical_factory_inputs() {
         a.setattr("__iter__", fixture.getattr("fallback").unwrap())
             .unwrap();
         assert!(
-            standard_namedtuple_record_adapter_v1(
+            standard_namedtuple_record_adapter(
                 one.as_any(),
                 &fallback,
                 &get_cache_token,
@@ -356,7 +356,7 @@ fn standard_namedtuple_adapter_guard_drift_falls_back_once_on_the_same_row() {
                 .setattr("_RECORD_CONTINUATIONS", &record_continuations)
                 .unwrap();
             let record_globals = fixture.getattr("__dict__").unwrap();
-            let adapter = standard_namedtuple_record_adapter_v1(
+            let adapter = standard_namedtuple_record_adapter(
                 record_types.as_any(),
                 &fallback,
                 &fixture.getattr("get_cache_token").unwrap(),
@@ -420,7 +420,7 @@ fn callable_join_namedtuple_snapshot_falls_back_once_after_live_list_replacement
             .setattr("_RECORD_CONTINUATIONS", &record_continuations)
             .unwrap();
         let record_globals = fixture.getattr("__dict__").unwrap();
-        let adapter = standard_namedtuple_record_adapter_v1(
+        let adapter = standard_namedtuple_record_adapter(
             record_types.as_any(),
             &fallback,
             &fixture.getattr("stable_cache_token").unwrap(),
@@ -437,7 +437,7 @@ fn callable_join_namedtuple_snapshot_falls_back_once_after_live_list_replacement
         .unwrap()
         .expect("the live-list replacement fixture should admit its canonical NamedTuple");
         let shared = PyFrozenSet::empty(py).unwrap();
-        let joined = join_hashable_unique_records_v2(
+        let joined = join_hashable_unique_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("left_key").unwrap(),

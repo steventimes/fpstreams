@@ -9,9 +9,17 @@ from typing import cast
 from fpstreams.core.expressions._row_codegen import _ExpressionBuilder
 from fpstreams.core.expressions.program import ExprEvaluator
 from fpstreams.core.expressions.row import RowExpr
-from fpstreams.core.expressions.row_eval import LazyRowEvaluator, RowProgram, cached_row_program
-from fpstreams.core.expressions.row_ir import Binary, Index, Unary
-from fpstreams.core.expressions.row_ir import Literal as RowLiteral
+from fpstreams.core.expressions.row_eval import (
+    LazyRowEvaluator,
+    RowProgram,
+    cached_row_program,
+)
+from fpstreams.core.expressions.row_ir import (
+    Binary,
+    Index,
+    Literal as RowLiteral,
+    Unary,
+)
 from fpstreams.core.expressions.scalar import _OPCODES
 from fpstreams.core.expressions.selectors import _call_row_selector, compile_selector
 from fpstreams.core.provenance import (
@@ -173,7 +181,9 @@ _GROUP_COMPUTED_KEY_OPCODES = _BUILTIN_FROZENSET(
 _CANONICAL_ROW_EXPR_CALL = RowExpr.__call__
 _CANONICAL_ROW_EXPR_CALL_CODE = RowExpr.__call__.__code__
 _ROW_EXPR_CALL_ENV = function_environment_snapshot(cast(FunctionType, RowExpr.__call__))
-_ROW_SELECTOR_ENV = function_environment_snapshot(cast(FunctionType, _call_row_selector))
+_ROW_SELECTOR_ENV = function_environment_snapshot(
+    cast(FunctionType, _call_row_selector)
+)
 _CODEGEN_GLOBALS = _ExpressionBuilder.build.__globals__
 _INTERPRETER_GLOBALS = ExprEvaluator.__call__.__globals__
 _CANONICAL_ROW_EXPR_GETATTRIBUTE = RowExpr.__getattribute__
@@ -233,7 +243,10 @@ def _cached_pair_manifest(
             return None
         attribute_map: dict[str, object] = {}
         for attribute in attributes:
-            if _BUILTIN_TYPE(attribute) is not _BUILTIN_TUPLE or _BUILTIN_LEN(attribute) != 2:
+            if (
+                _BUILTIN_TYPE(attribute) is not _BUILTIN_TUPLE
+                or _BUILTIN_LEN(attribute) != 2
+            ):
                 return None
             name, value = attribute
             if _BUILTIN_TYPE(name) is not _BUILTIN_STR:
@@ -294,7 +307,8 @@ def _cached_pair_program_matches_ir(program: RowProgram) -> bool:  # noqa: C901
         if kind == 2:
             if (
                 value is not expected_value
-                or cast(FunctionType, value).__code__ is not _CANONICAL_ROW_SELECTOR_CODE
+                or cast(FunctionType, value).__code__
+                is not _CANONICAL_ROW_SELECTOR_CODE
             ):
                 return False
             continue
@@ -307,7 +321,8 @@ def _cached_pair_program_matches_ir(program: RowProgram) -> bool:  # noqa: C901
             _BUILTIN_TYPE(value) is not FunctionType
             or value.__code__ is not _CANONICAL_INDEX_SELECTOR_CODE
             or value.__globals__ is not _CANONICAL_SELECTOR_GLOBALS
-            or _BUILTIN_GETATTR(value, "__builtins__", None) is not _CANONICAL_SELECTOR_BUILTINS
+            or _BUILTIN_GETATTR(value, "__builtins__", None)
+            is not _CANONICAL_SELECTOR_BUILTINS
             or value.__defaults__ is not None
             or value.__kwdefaults__ is not None
             or value.__code__.co_freevars != ("selector",)
@@ -325,7 +340,9 @@ def _cached_pair_program_matches_ir(program: RowProgram) -> bool:  # noqa: C901
 
 
 _CANONICAL_CACHED_PAIR_PROGRAM_MATCHES_IR = _cached_pair_program_matches_ir
-_CANONICAL_CACHED_PAIR_PROGRAM_MATCHES_IR_CODE = _cached_pair_program_matches_ir.__code__
+_CANONICAL_CACHED_PAIR_PROGRAM_MATCHES_IR_CODE = (
+    _cached_pair_program_matches_ir.__code__
+)
 
 
 def _cached_row_program_is_canonical(evaluator: LazyRowEvaluator) -> bool:
@@ -355,7 +372,8 @@ def _canonical_row_evaluator(expression: object) -> LazyRowEvaluator | None:
         or _INTERPRETER_GLOBALS.get("_call_row_selector") is not _CANONICAL_ROW_SELECTOR
         or _BUILTIN_TYPE(expression) is not RowExpr
         or RowExpr.__getattribute__ is not _CANONICAL_ROW_EXPR_GETATTRIBUTE
-        or LazyRowEvaluator.__getattribute__ is not _CANONICAL_LAZY_ROW_EVALUATOR_GETATTRIBUTE
+        or LazyRowEvaluator.__getattribute__
+        is not _CANONICAL_LAZY_ROW_EVALUATOR_GETATTRIBUTE
     ):
         return None
     row_expression = expression
@@ -365,8 +383,10 @@ def _canonical_row_evaluator(expression: object) -> LazyRowEvaluator | None:
         and _CANONICAL_ROW_EXPR_CALL.__code__ is _CANONICAL_ROW_EXPR_CALL_CODE
         and _BUILTIN_TYPE(evaluator) is LazyRowEvaluator
         and evaluator.node is row_expression._node
-        and LazyRowEvaluator.__dict__.get("__call__") is _CANONICAL_LAZY_ROW_EVALUATOR_CALL
-        and _CANONICAL_LAZY_ROW_EVALUATOR_CALL.__code__ is _CANONICAL_LAZY_ROW_EVALUATOR_CALL_CODE
+        and LazyRowEvaluator.__dict__.get("__call__")
+        is _CANONICAL_LAZY_ROW_EVALUATOR_CALL
+        and _CANONICAL_LAZY_ROW_EVALUATOR_CALL.__code__
+        is _CANONICAL_LAZY_ROW_EVALUATOR_CALL_CODE
     ):
         return None
     return evaluator
@@ -411,7 +431,11 @@ def _pair_node_view(
         return node_type, {"kind": unary.kind, "operand": unary.operand}
     if node_type is Binary:
         binary: Binary = node  # type: ignore[assignment]
-        return node_type, {"kind": binary.kind, "left": binary.left, "right": binary.right}
+        return node_type, {
+            "kind": binary.kind,
+            "left": binary.left,
+            "right": binary.right,
+        }
     return None
 
 
@@ -430,11 +454,17 @@ def _children(
     if node_type is RowLiteral:
         value = attributes.get("value")
         return (
-            () if _BUILTIN_TYPE(value) is _BUILTIN_INT and _I64_MIN <= value <= _I64_MAX else None
+            ()
+            if _BUILTIN_TYPE(value) is _BUILTIN_INT and _I64_MIN <= value <= _I64_MAX
+            else None
         )
     if node_type is Unary:
         kind = attributes.get("kind")
-        opcode = _CANONICAL_UNARY_OPCODE(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
+        opcode = (
+            _CANONICAL_UNARY_OPCODE(kind)
+            if _BUILTIN_TYPE(kind) is _BUILTIN_STR
+            else None
+        )
         return (
             (attributes.get("operand"),)
             if _BUILTIN_TYPE(kind) is _BUILTIN_STR and opcode is not None
@@ -442,7 +472,11 @@ def _children(
         )
     if node_type is Binary:
         kind = attributes.get("kind")
-        opcode = _CANONICAL_BINARY_OPCODE(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
+        opcode = (
+            _CANONICAL_BINARY_OPCODE(kind)
+            if _BUILTIN_TYPE(kind) is _BUILTIN_STR
+            else None
+        )
         if _BUILTIN_TYPE(kind) is _BUILTIN_STR and opcode is not None:
             return attributes.get("left"), attributes.get("right")
     return None
@@ -460,7 +494,8 @@ def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
     requirement that a program actually reference one of the two input columns.
     """
     if not (
-        _MODULE_GLOBALS.get("_pair_runtime_is_canonical") is _CANONICAL_PAIR_RUNTIME_IS_CANONICAL
+        _MODULE_GLOBALS.get("_pair_runtime_is_canonical")
+        is _CANONICAL_PAIR_RUNTIME_IS_CANONICAL
         and _CANONICAL_PAIR_RUNTIME_IS_CANONICAL.__code__
         is _CANONICAL_PAIR_RUNTIME_IS_CANONICAL_CODE
         and _CANONICAL_PAIR_RUNTIME_IS_CANONICAL()
@@ -480,11 +515,15 @@ def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
         return None
     row_expression: RowExpr = expression  # type: ignore[assignment]
 
-    cached_views: dict[int, tuple[object, type[object], dict[str, object]]] | None = None
+    cached_views: dict[int, tuple[object, type[object], dict[str, object]]] | None = (
+        None
+    )
     root = row_expression._node
     if allow_cached_program:
         evaluator = row_expression._evaluate
-        candidate = evaluator._program if _BUILTIN_TYPE(evaluator) is LazyRowEvaluator else None
+        candidate = (
+            evaluator._program if _BUILTIN_TYPE(evaluator) is LazyRowEvaluator else None
+        )
         if candidate is not None:
             trusted = _CANONICAL_CACHED_ROW_PROGRAM(evaluator)
             if trusted is not candidate:
@@ -508,7 +547,9 @@ def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
             if children is None:
                 return None
             pending.append((node, depth, True))
-            pending.extend((child, depth + 1, False) for child in _BUILTIN_REVERSED(children))
+            pending.extend(
+                (child, depth + 1, False) for child in _BUILTIN_REVERSED(children)
+            )
             continue
         view = _pair_node_view(node, cached_views)
         if view is None:  # pragma: no cover - validated on first visit
@@ -526,7 +567,9 @@ def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
         elif node_type is Unary:
             kind = attributes["kind"]
             unary_opcode = (
-                _CANONICAL_UNARY_OPCODE(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
+                _CANONICAL_UNARY_OPCODE(kind)
+                if _BUILTIN_TYPE(kind) is _BUILTIN_STR
+                else None
             )
             if unary_opcode is None:  # pragma: no cover - validated by _children
                 return None
@@ -534,7 +577,9 @@ def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
         else:
             kind = attributes["kind"]
             binary_opcode = (
-                _CANONICAL_BINARY_OPCODE(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
+                _CANONICAL_BINARY_OPCODE(kind)
+                if _BUILTIN_TYPE(kind) is _BUILTIN_STR
+                else None
             )
             if binary_opcode is None:  # pragma: no cover - validated by _children
                 return None

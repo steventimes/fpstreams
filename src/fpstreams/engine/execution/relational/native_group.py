@@ -1,4 +1,4 @@
-"""Guarded native grouped aggregation and optional wheel ABI compatibility."""
+"""Guarded native grouped aggregation."""
 
 from __future__ import annotations
 
@@ -38,9 +38,13 @@ class NativeGroupHooks:
 
     hash_replaced: Callable[[], bool]
     execution_unsafe: Callable[[], bool]
-    retained_source: Callable[[GroupAggregatePhysicalNode], list[Any] | tuple[Any, ...] | None]
+    retained_source: Callable[
+        [GroupAggregatePhysicalNode], list[Any] | tuple[Any, ...] | None
+    ]
     collector_lifecycle_is_static: Callable[[Collector[Any, Any, Any]], bool]
-    composite_keys_are_live: Callable[[GroupAggregatePhysicalNode, CompositeCountSumSpec], bool]
+    composite_keys_are_live: Callable[
+        [GroupAggregatePhysicalNode, CompositeCountSumSpec], bool
+    ]
     pair_environment_is_pristine: Callable[[], bool]
 
 
@@ -79,41 +83,26 @@ def _try_native_tuple_group_sum(
     spec: NativeGroupSumSpec,
     key_name: str,
 ) -> list[dict[str, Any]] | None:
-    """Dispatch one exact-tuple group scan across new and old native wheels."""
-    rows_kernel = getattr(native_module, "group_sum_i64_rows_v1", None)
-    if callable(rows_kernel):
-        try:
-            rows_result = rows_kernel(
-                source,
-                spec.key_index,
-                spec.value_index,
-                key_name,
-                spec.output_name,
-            )
-        except (OverflowError, TypeError):
-            return None
-        # A v1 rejection already consumed its one speculative scan. Re-enter canonical
-        # Python execution directly instead of retrying the older pair kernel.
-        if rows_result is None:
-            return None
-        is_final_rows, payload = rows_result
-        if is_final_rows:
-            return cast(list[dict[str, Any]], payload)
-        tuple_groups = cast(list[tuple[Any, int]], payload)
-    else:
-        # Older optional wheels expose only the pair ABI. Its None sentinel remains a clean
-        # request for canonical Python fallback because the source has not been opened.
-        try:
-            tuple_groups = native_module.group_sum_i64_pairs(
-                source,
-                spec.key_index,
-                spec.value_index,
-            )
-        except (OverflowError, TypeError):
-            return None
-    if tuple_groups is None:
+    """Dispatch one guarded native grouping scan."""
+    kernel = getattr(native_module, "group_sum_i64_rows", None)
+    if not callable(kernel):
         return None
-    return [{key_name: key, spec.output_name: total} for key, total in tuple_groups]
+    try:
+        rows_result = kernel(
+            source,
+            spec.key_index,
+            spec.value_index,
+            key_name,
+            spec.output_name,
+        )
+    except (OverflowError, TypeError):
+        return None
+    if rows_result is None:
+        return None
+    is_final_rows, payload = rows_result
+    if is_final_rows:
+        return cast(list[dict[str, Any]], payload)
+    return [{key_name: key, spec.output_name: total} for key, total in payload]
 
 
 def _try_native_record_group_sum(
@@ -122,36 +111,23 @@ def _try_native_record_group_sum(
     spec: NativeRecordGroupSumSpec,
     key_name: str,
 ) -> list[dict[str, Any]] | None:
-    """Dispatch one exact-record group scan across new and old native wheels."""
-    rows_kernel = getattr(native_module, "group_sum_i64_dict_rows_v1", None)
-    if callable(rows_kernel):
-        rows_result = rows_kernel(
-            source,
-            spec.key_field,
-            spec.value_field,
-            key_name,
-            spec.output_name,
-        )
-        # A v1 rejection already consumed its one speculative scan. Re-enter canonical
-        # Python execution directly instead of retrying the older pair kernel.
-        if rows_result is None:
-            return None
-        is_final_rows, payload = rows_result
-        if is_final_rows:
-            return cast(list[dict[str, Any]], payload)
-        record_groups = cast(list[tuple[Any, int]], payload)
-    else:
-        record_kernel = getattr(native_module, "group_sum_i64_dict_rows", None)
-        if not callable(record_kernel):
-            return None
-        record_groups = record_kernel(
-            source,
-            spec.key_field,
-            spec.value_field,
-        )
-    if record_groups is None:
+    """Dispatch one guarded native grouping scan."""
+    kernel = getattr(native_module, "group_sum_i64_dict_rows", None)
+    if not callable(kernel):
         return None
-    return [{key_name: key, spec.output_name: total} for key, total in record_groups]
+    rows_result = kernel(
+        source,
+        spec.key_field,
+        spec.value_field,
+        key_name,
+        spec.output_name,
+    )
+    if rows_result is None:
+        return None
+    is_final_rows, payload = rows_result
+    if is_final_rows:
+        return cast(list[dict[str, Any]], payload)
+    return [{key_name: key, spec.output_name: total} for key, total in payload]
 
 
 def _try_native_pair_i64_expr_group_sum(
@@ -178,7 +154,7 @@ def _try_native_pair_i64_expr_group_sum(
     value_program = lower_pair_i64_group_value(simple_sum.value_selector)
     if key_program != spec.key_program or value_program != spec.value_program:
         return None
-    raw_kernel = _BUILTIN_GETATTR(native_module, "group_sum_i64_pair_expr_rows_v1", None)
+    raw_kernel = _BUILTIN_GETATTR(native_module, "group_sum_i64_pair_expr_rows", None)
     if not _BUILTIN_CALLABLE(raw_kernel):
         return None
     kernel = cast(Callable[..., tuple[bool, object] | None], raw_kernel)
@@ -218,7 +194,8 @@ def _try_native_composite_group(
         return None
     indices = (*spec.key_selectors, spec.value_selector)
     if len(indices) != 3 or any(
-        _BUILTIN_TYPE(index) is not _BUILTIN_INT or not -_SYS_MAXSIZE - 1 <= index <= _SYS_MAXSIZE
+        _BUILTIN_TYPE(index) is not _BUILTIN_INT
+        or not -_SYS_MAXSIZE - 1 <= index <= _SYS_MAXSIZE
         for index in indices
     ):
         return None
@@ -228,7 +205,9 @@ def _try_native_composite_group(
         len(node.key_names) != 2
         or len(collectors) != 2
         or not collector_program_fast_path_is_live(program)
-        or not all(hooks.collector_lifecycle_is_static(collector) for collector in collectors)
+        or not all(
+            hooks.collector_lifecycle_is_static(collector) for collector in collectors
+        )
         or program.layout.names != (spec.count_name, spec.sum_name)
         or not project_count_aggregation(cast(Aggregator, collectors[0]))
         or not hooks.composite_keys_are_live(node, spec)
@@ -238,9 +217,12 @@ def _try_native_composite_group(
     if native_sum is None or native_sum.kind != "sum" or native_sum.selector is None:
         return None
     value_selector = _normalize_direct_row_selector(native_sum.selector)
-    if _BUILTIN_TYPE(value_selector) is not _BUILTIN_INT or value_selector != spec.value_selector:
+    if (
+        _BUILTIN_TYPE(value_selector) is not _BUILTIN_INT
+        or value_selector != spec.value_selector
+    ):
         return None
-    kernel = _BUILTIN_GETATTR(native_module, "group_count_sum_i64_two_key_rows_v1", None)
+    kernel = _BUILTIN_GETATTR(native_module, "group_count_sum_i64_two_key_rows", None)
     if not _BUILTIN_CALLABLE(kernel):
         return None
     return cast(
@@ -262,7 +244,10 @@ def _try_native_fixed_group(
             return None
         if spec.row_kind == "tuple":
             isize_min = -_SYS_MAXSIZE - 1
-            selectors = (spec.key_selector, *(lane.value_selector for lane in spec.lanes))
+            selectors = (
+                spec.key_selector,
+                *(lane.value_selector for lane in spec.lanes),
+            )
             if _BUILTIN_ANY(
                 selector is not None
                 and (
@@ -274,13 +259,11 @@ def _try_native_fixed_group(
             ):
                 return None
         kernel_name = (
-            "group_multi_i64_rows_v1"
+            "group_multi_i64_rows"
             if spec.row_kind == "tuple"
-            else "group_multi_i64_dict_rows_v1"
+            else "group_multi_i64_dict_rows"
         )
-        kernel = _BUILTIN_GETATTR(native_module, kernel_name, None)
-        if not _BUILTIN_CALLABLE(kernel):
-            return None
+        kernel = _BUILTIN_GETATTR(native_module, kernel_name)
         lanes: list[tuple[int, int | str | None, str]] = []
         for lane in spec.lanes:
             encoded = _encode_native_multi_group_lane(
@@ -297,11 +280,11 @@ def _try_native_fixed_group(
         )
 
     kernel_name = (
-        "group_fixed_i64_rows_v1" if spec.row_kind == "tuple" else "group_fixed_i64_dict_rows_v1"
+        "group_fixed_i64_rows"
+        if spec.row_kind == "tuple"
+        else "group_fixed_i64_dict_rows"
     )
-    kernel = getattr(native_module, kernel_name, None)
-    if not callable(kernel):
-        return None
+    kernel = getattr(native_module, kernel_name)
     try:
         result = kernel(
             source,
@@ -352,7 +335,13 @@ def _try_native_group_sum(  # noqa: C901 - guarded source and kernel dispatch
     record_spec = node.native_record_i64_sum
     if not _BUILTIN_ANY(
         spec is not None
-        for spec in (fixed_spec, composite_spec, pair_expr_spec, tuple_spec, record_spec)
+        for spec in (
+            fixed_spec,
+            composite_spec,
+            pair_expr_spec,
+            tuple_spec,
+            record_spec,
+        )
     ) or not isinstance(node.input, SourcePhysicalNode):
         return None
     if pair_expr_spec is not None or composite_spec is not None:
@@ -361,18 +350,7 @@ def _try_native_group_sum(  # noqa: C901 - guarded source and kernel dispatch
             return None
     else:
         source = node.input.source.native_data
-    exact_container = type(source) is list or type(source) is tuple
-    composite_eligible = composite_spec is not None and exact_container
-    fixed_eligible = fixed_spec is not None and exact_container
-    pair_expr_eligible = pair_expr_spec is not None and exact_container
-    tuple_eligible = tuple_spec is not None and exact_container
-    record_eligible = record_spec is not None and exact_container
-    fixed_record_eligible = (
-        fixed_eligible and fixed_spec is not None and fixed_spec.row_kind == "dict"
-    )
-    if not any(
-        (composite_eligible, pair_expr_eligible, tuple_eligible, record_eligible, fixed_eligible)
-    ):
+    if type(source) is not list and type(source) is not tuple:
         return None
 
     try:
@@ -382,28 +360,25 @@ def _try_native_group_sum(  # noqa: C901 - guarded source and kernel dispatch
         # so declining this speculative fast path preserves a clean Python run.
         return None
 
-    if composite_eligible:
-        assert composite_spec is not None
+    if composite_spec is not None:
         return _try_native_composite_group(_native, node, source, composite_spec, hooks)
 
-    if pair_expr_eligible:
-        assert pair_expr_spec is not None
+    if pair_expr_spec is not None:
         return _try_native_pair_i64_expr_group_sum(
             _native,
             node,
-            cast(list[Any] | tuple[Any, ...], source),
+            source,
             pair_expr_spec,
             hooks,
         )
 
     key_name = node.key_names[0]
-    if fixed_eligible and fixed_spec is not None and fixed_spec.row_kind == "tuple":
+    if fixed_spec is not None and fixed_spec.row_kind == "tuple":
         return _try_native_fixed_group(_native, source, fixed_spec, key_name, hooks)
-    if tuple_eligible:
-        assert tuple_spec is not None
+    if tuple_spec is not None:
         return _try_native_tuple_group_sum(_native, source, tuple_spec, key_name)
 
-    if not record_eligible and not fixed_record_eligible:
+    if record_spec is None and fixed_spec is None:
         return None
     max_fields = getattr(_native, "record_group_sum_max_fields", None)
     if type(max_fields) is not int or max_fields < 0:
@@ -419,8 +394,8 @@ def _try_native_group_sum(  # noqa: C901 - guarded source and kernel dispatch
         # Reject subclasses before len() so speculative preflight cannot call user code.
         if type(first_record) is not dict or len(first_record) > max_fields:
             return None
-    if fixed_record_eligible:
-        assert fixed_spec is not None
+    if fixed_spec is not None:
         return _try_native_fixed_group(_native, source, fixed_spec, key_name, hooks)
-    assert record_spec is not None
-    return _try_native_record_group_sum(_native, source, record_spec, key_name)
+    return _try_native_record_group_sum(
+        _native, source, cast(NativeRecordGroupSumSpec, record_spec), key_name
+    )

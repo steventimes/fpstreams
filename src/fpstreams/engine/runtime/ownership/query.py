@@ -8,7 +8,10 @@ from typing import Literal
 from fpstreams.engine.runtime.limits import QueryLimits
 from fpstreams.engine.runtime.metrics import QueryMetrics
 from fpstreams.engine.runtime.ownership.files import FileManager
-from fpstreams.engine.runtime.ownership.resources import ResourceRegistry, _add_cleanup_failure
+from fpstreams.engine.runtime.ownership.resources import (
+    ResourceRegistry,
+    _add_cleanup_failure,
+)
 from fpstreams.engine.runtime.ownership.tasks import (
     TaskRuntime,
     _await_cleanup_task,
@@ -60,8 +63,12 @@ class QueryRuntime:
         """Close synchronous ownership; active async tasks or scopes require ``aclose``."""
         if self._closed:
             return
-        if self.tasks.live_count or any(not scope._closed for scope in self.tasks._scopes):
-            _add_cleanup_failure(active_error, [RuntimeError("async tasks require aclose()")])
+        if self.tasks.live_count or any(
+            not scope._closed for scope in self.tasks._scopes
+        ):
+            _add_cleanup_failure(
+                active_error, [RuntimeError("async tasks require aclose()")]
+            )
             return
         self._closed = True
         try:

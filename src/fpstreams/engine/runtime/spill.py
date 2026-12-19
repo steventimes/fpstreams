@@ -24,7 +24,9 @@ class SpillFileRegistry:
             raise RuntimeError("query resource registry is closed")
         directory = Path(tempfile.mkdtemp(prefix="fpstreams-", dir=parent))
         try:
-            self._resources.own(directory, lambda value: shutil.rmtree(value, ignore_errors=True))
+            self._resources.own(
+                directory, lambda value: shutil.rmtree(value, ignore_errors=True)
+            )
         except BaseException:
             # The registry may close between the preflight check and registration.
             shutil.rmtree(directory, ignore_errors=True)
@@ -36,7 +38,10 @@ class SpillFileRegistry:
         """Validate that a spill file is below a directory this query created."""
         candidate = Path(path)
         resolved = candidate.resolve(strict=False)
-        if not any(resolved.is_relative_to(directory.resolve()) for directory in self._directories):
+        if not any(
+            resolved.is_relative_to(directory.resolve())
+            for directory in self._directories
+        ):
             raise ValueError("spill path must be below a query-owned spill directory")
         return candidate
 

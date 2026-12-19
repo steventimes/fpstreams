@@ -26,7 +26,9 @@ class SortRecord:
     position: int
     value: object
 
-    def __reduce_ex__(self, _protocol: SupportsIndex) -> tuple[object, tuple[object, ...]]:
+    def __reduce_ex__(
+        self, _protocol: SupportsIndex
+    ) -> tuple[object, tuple[object, ...]]:
         """Serialize constructor arguments without per-record dataclass reflection."""
         return type(self), (self.key, self.position, self.value)
 
@@ -38,7 +40,9 @@ class PositionRecord:
     position: int
     value: object
 
-    def __reduce_ex__(self, _protocol: SupportsIndex) -> tuple[object, tuple[object, ...]]:
+    def __reduce_ex__(
+        self, _protocol: SupportsIndex
+    ) -> tuple[object, tuple[object, ...]]:
         """Serialize constructor arguments without per-record dataclass reflection."""
         return type(self), (self.position, self.value)
 
@@ -305,7 +309,9 @@ def _collapse_sort_runs(
     while len(current.runs) > fan_in:
         generation += 1
         merged = [
-            store.write_run(generation, index, _merge_sort_runs(store, list(group), operation))
+            store.write_run(
+                generation, index, _merge_sort_runs(store, list(group), operation)
+            )
             for index, group in enumerate(
                 current.runs[offset : offset + fan_in]
                 for offset in range(0, len(current.runs), fan_in)
@@ -434,7 +440,9 @@ def _is_picklable(value: object) -> bool:
     return True
 
 
-def _can_fall_back_to_value_only_runs(failed: list[SortRecord], pending: SortRecord | None) -> bool:
+def _can_fall_back_to_value_only_runs(
+    failed: list[SortRecord], pending: SortRecord | None
+) -> bool:
     """Identify an actual cached-key serialization failure without normal-path probing."""
     values = [record.value for record in failed]
     if pending is not None:
@@ -506,7 +514,9 @@ def _continue_with_value_only_runs(
     )
     runs = _rewrite_keyed_runs_as_position_runs(store, completed_keyed_runs, generation)
     buffer = [PositionRecord(record.position, record.value) for record in failed_buffer]
-    deferred = None if pending is None else PositionRecord(pending.position, pending.value)
+    deferred = (
+        None if pending is None else PositionRecord(pending.position, pending.value)
+    )
     run_index = len(runs)
 
     def fill_buffer(limit: int) -> None:
@@ -545,7 +555,9 @@ def _continue_with_value_only_runs(
     )
     yield from (
         record.value
-        for record in _merge_position_runs(store, runs, key=key, reverse=operation.reverse)
+        for record in _merge_position_runs(
+            store, runs, key=key, reverse=operation.reverse
+        )
     )
 
 
@@ -616,7 +628,9 @@ def _external_identity_sort(
     parent = None if operation.tempdir is None else Path(operation.tempdir)
     with _sort_runtime(runtime) as active_runtime:
         fan_in = _sort_merge_fan_in(active_runtime)
-        store = SpillStore(active_runtime, parent=parent, operation="sort", durable=False)
+        store = SpillStore(
+            active_runtime, parent=parent, operation="sort", durable=False
+        )
         runs: list[SpillRun] = []
         buffer = raw_buffer
         pending = carry_value
@@ -720,7 +734,9 @@ def external_sort(
         fan_in = _sort_merge_fan_in(active_runtime)
         # Runs are query-temporary. They need flush/close visibility for merging,
         # not crash durability across process failure.
-        store = SpillStore(active_runtime, parent=parent, operation="sort", durable=False)
+        store = SpillStore(
+            active_runtime, parent=parent, operation="sort", durable=False
+        )
         runs: list[SpillRun] = []
         buffer = first
         run_index = 0
@@ -728,7 +744,9 @@ def external_sort(
         try:
             while buffer:
                 runs.append(
-                    store.write_run(0, run_index, sort_records(buffer, reverse=operation.reverse))
+                    store.write_run(
+                        0, run_index, sort_records(buffer, reverse=operation.reverse)
+                    )
                 )
                 hit("sort.run.flush.after")
                 buffer.clear()
@@ -738,7 +756,9 @@ def external_sort(
                 fill_buffer(buffer, buffer_size)
                 run_index += 1
             runs, _generation = _collapse_sort_runs(store, runs, operation, 0, fan_in)
-            yield from (record.value for record in _merge_sort_runs(store, runs, operation))
+            yield from (
+                record.value for record in _merge_sort_runs(store, runs, operation)
+            )
         except _CodecSerializationError as error:
             yield from _recover_from_keyed_spill_failure(
                 error,

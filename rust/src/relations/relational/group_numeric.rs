@@ -17,9 +17,7 @@ pub(crate) fn begin_i64_hash_probe_count() {
 #[cfg(test)]
 pub(crate) fn end_i64_hash_probe_count() -> usize {
     I64_HASH_PROBE_COUNT.with(|count| {
-        count
-            .replace(None)
-            .expect("hash probe counting must be started before it is ended")
+        count.replace(None).expect("hash probe counting must be started before it is ended")
     })
 }
 
@@ -68,7 +66,7 @@ impl SeededI64Hasher {
             }
         });
         let product = u128::from(value ^ self.seed_a) * u128::from(self.seed_b | 1);
-        self.state = product as u64 ^ (product >> 64) as u64;
+        self.state = (product as u64) ^ ((product >> 64) as u64);
     }
 }
 
@@ -121,7 +119,7 @@ type ObjectKeyGroups = Vec<(Py<PyAny>, i128)>;
 #[cfg(test)]
 pub(crate) fn group_sum_pairs(
     rows: Vec<(i64, i64)>,
-    key_bounds: Option<(i64, i64)>,
+    key_bounds: Option<(i64, i64)>
 ) -> Option<Vec<(i64, i128)>> {
     if let Some((minimum, maximum)) = key_bounds {
         if let Some(slot_count) = dense_slot_count(rows.len(), minimum, maximum) {
@@ -144,12 +142,11 @@ pub(crate) fn group_sum_pairs(
 /// Return a safe dense-index width, or select hashing for sparse integer keys.
 #[cfg(test)]
 fn dense_slot_count(row_count: usize, minimum: i64, maximum: i64) -> Option<usize> {
-    let span = i128::from(maximum)
-        .checked_sub(i128::from(minimum))?
-        .checked_add(1)?;
+    let span = i128::from(maximum).checked_sub(i128::from(minimum))?.checked_add(1)?;
     let slots = usize::try_from(span).ok()?;
-    (slots <= MAX_DENSE_GROUP_SLOTS && slots <= row_count.saturating_mul(MAX_DENSE_SLOTS_PER_ROW))
-        .then_some(slots)
+    (
+        slots <= MAX_DENSE_GROUP_SLOTS && slots <= row_count.saturating_mul(MAX_DENSE_SLOTS_PER_ROW)
+    ).then_some(slots)
 }
 
 /// Aggregate a compact integer key range through direct slots instead of hashing.
@@ -157,7 +154,7 @@ fn dense_slot_count(row_count: usize, minimum: i64, maximum: i64) -> Option<usiz
 fn group_sum_dense(
     rows: Vec<(i64, i64)>,
     minimum: i64,
-    slot_count: usize,
+    slot_count: usize
 ) -> Option<Vec<(i64, i128)>> {
     let mut positions = vec![usize::MAX; slot_count];
     let mut groups: Vec<(i64, i128)> = Vec::new();
@@ -177,47 +174,32 @@ fn group_sum_dense(
 /// Translate a Python-style positive or negative tuple index without invoking Python code.
 pub(crate) fn normalize_index(index: isize, width: usize) -> Option<usize> {
     let width = isize::try_from(width).ok()?;
-    let normalized = if index < 0 {
-        width.checked_add(index)?
-    } else {
-        index
-    };
-    (0..width)
-        .contains(&normalized)
-        .then_some(normalized as usize)
+    let normalized = if index < 0 { width.checked_add(index)? } else { index };
+    (0..width).contains(&normalized).then_some(normalized as usize)
 }
 
-#[pyfunction]
-/// Speculatively aggregate exact tuple rows in an exact list/tuple container.
-pub(crate) fn group_sum_i64_pairs(
-    source: &Bound<'_, PyAny>,
-    key_index: isize,
-    value_index: isize,
-) -> PyResult<Option<ObjectKeyGroups>> {
-    group_sum_i64_tuple_rows(source, key_index, value_index, None)
-}
-
-#[pyfunction]
 /// Speculatively aggregate exact two-item tuple rows in an exact list/tuple container.
-pub(crate) fn group_sum_i64_exact_pairs_v1(
-    source: &Bound<'_, PyAny>,
+pub(crate) fn group_sum_i64_exact_pair_payload(
+    source: &Bound<'_, PyAny>
 ) -> PyResult<Option<ObjectKeyGroups>> {
     group_sum_i64_tuple_rows(source, 0, 1, Some(2))
 }
 
 #[pyfunction]
 /// Aggregate exact pairs once, returning compact pairs or the final nested dictionary.
-pub(crate) fn group_sum_i64_exact_pairs_v2(
+pub(crate) fn group_sum_i64_exact_pairs(
     source: &Bound<'_, PyAny>,
-    output_name: &Bound<'_, PyAny>,
+    output_name: &Bound<'_, PyAny>
 ) -> PyResult<Option<(bool, Py<PyAny>)>> {
     // Validate the output key before scanning. Exact strings have side-effect-free hashing and
     // equality, so a declined native attempt cannot observe user code while materializing.
     let output_name = match output_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
-    let Some(groups) = group_sum_i64_tuple_rows(source, 0, 1, Some(2))? else {
+    let Some(groups) = group_sum_i64_exact_pair_payload(source)? else {
         return Ok(None);
     };
     let py = source.py();
@@ -236,11 +218,11 @@ pub(crate) fn group_sum_i64_exact_pairs_v2(
 }
 
 /// Aggregate exact tuple rows, optionally requiring one fixed row width.
-fn group_sum_i64_tuple_rows(
+pub(crate) fn group_sum_i64_tuple_rows(
     source: &Bound<'_, PyAny>,
     key_index: isize,
     value_index: isize,
-    required_width: Option<usize>,
+    required_width: Option<usize>
 ) -> PyResult<Option<ObjectKeyGroups>> {
     // A GIL build may borrow exact-list rows for the whole attached call. A free-threaded build
     // instead takes one locked snapshot of strong row references before scanning tuple contents.
@@ -252,11 +234,13 @@ fn group_sum_i64_tuple_rows(
             |index| {
                 // SAFETY: a GIL build cannot mutate the exact list while this native call stays
                 // attached to Python, and index is below the list's unchanged length.
-                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_index,
             value_index,
-            required_width,
+            required_width
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -267,7 +251,7 @@ fn group_sum_i64_tuple_rows(
                 |index| snapshot[index].bind(source.py()).as_ptr(),
                 key_index,
                 value_index,
-                required_width,
+                required_width
             );
         }
     }
@@ -277,11 +261,13 @@ fn group_sum_i64_tuple_rows(
             rows.len(),
             |index| {
                 // SAFETY: exact tuples are immutable and index is below their fixed length.
-                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_index,
             value_index,
-            required_width,
+            required_width
         );
     }
     Ok(None)
@@ -289,25 +275,27 @@ fn group_sum_i64_tuple_rows(
 
 #[pyfunction]
 /// Aggregate once, returning pairs for small outputs and final dictionaries for large outputs.
-pub(crate) fn group_sum_i64_rows_v1(
+pub(crate) fn group_sum_i64_rows(
     source: &Bound<'_, PyAny>,
     key_index: isize,
     value_index: isize,
     key_name: &Bound<'_, PyAny>,
-    output_name: &Bound<'_, PyAny>,
+    output_name: &Bound<'_, PyAny>
 ) -> PyResult<Option<(bool, Py<PyAny>)>> {
     // Validate both names before opening the speculative row scan. Exact strings have
     // side-effect-free hashing/equality when final dictionaries are materialized.
     let key_name = match key_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let output_name = match output_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
-    // Keep the scan local to this materializing wrapper. Calling through the legacy
-    // ``#[pyfunction]`` entry point prevents LLVM from specializing the fixed-index row loop.
     let Some(groups) = group_sum_i64_tuple_rows(source, key_index, value_index, None)? else {
         return Ok(None);
     };
@@ -318,8 +306,7 @@ pub(crate) fn group_sum_i64_rows_v1(
     }
 
     let mut rows = Vec::new();
-    rows.try_reserve(groups.len())
-        .map_err(group_allocation_error)?;
+    rows.try_reserve(groups.len()).map_err(group_allocation_error)?;
     for (key, total) in groups {
         let row = new_dict_fallible(py)?;
         row.set_item(key_name, key)?;
@@ -337,7 +324,7 @@ fn group_exact_tuple_sequence(
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_index: isize,
     value_index: isize,
-    required_width: Option<usize>,
+    required_width: Option<usize>
 ) -> PyResult<Option<ObjectKeyGroups>> {
     if key_index >= 0 && value_index >= 0 {
         let key_position = key_index as usize;
@@ -348,7 +335,7 @@ fn group_exact_tuple_sequence(
                 row_count,
                 get_row,
                 key_position,
-                value_position,
+                value_position
             );
         }
         if required_width.is_none() {
@@ -357,7 +344,7 @@ fn group_exact_tuple_sequence(
                 row_count,
                 get_row,
                 key_position,
-                value_position,
+                value_position
             );
         }
     }
@@ -369,16 +356,16 @@ fn group_exact_tuple_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_exact_tuple_row::<true>(
-            py,
-            row,
-            key_index,
-            value_index,
-            required_width,
-            &mut cached_layout,
-            &mut state,
-        )?
-        .is_none()
+        if
+            group_exact_tuple_row::<true>(
+                py,
+                row,
+                key_index,
+                value_index,
+                required_width,
+                &mut cached_layout,
+                &mut state
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -389,16 +376,16 @@ fn group_exact_tuple_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_exact_tuple_row::<false>(
-            py,
-            row,
-            key_index,
-            value_index,
-            required_width,
-            &mut cached_layout,
-            &mut state,
-        )?
-        .is_none()
+        if
+            group_exact_tuple_row::<false>(
+                py,
+                row,
+                key_index,
+                value_index,
+                required_width,
+                &mut cached_layout,
+                &mut state
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -413,7 +400,7 @@ fn group_exact_fixed_index_tuple_sequence<const EXACT_PAIR: bool>(
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_position: usize,
-    value_position: usize,
+    value_position: usize
 ) -> PyResult<Option<ObjectKeyGroups>> {
     let mut state = ObjectKeyGroupState::new(row_count);
     let mut row_index = 0;
@@ -422,14 +409,14 @@ fn group_exact_fixed_index_tuple_sequence<const EXACT_PAIR: bool>(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_exact_fixed_index_tuple_row::<true, EXACT_PAIR>(
-            py,
-            row,
-            key_position,
-            value_position,
-            &mut state,
-        )?
-        .is_none()
+        if
+            group_exact_fixed_index_tuple_row::<true, EXACT_PAIR>(
+                py,
+                row,
+                key_position,
+                value_position,
+                &mut state
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -440,14 +427,14 @@ fn group_exact_fixed_index_tuple_sequence<const EXACT_PAIR: bool>(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_exact_fixed_index_tuple_row::<false, EXACT_PAIR>(
-            py,
-            row,
-            key_position,
-            value_position,
-            &mut state,
-        )?
-        .is_none()
+        if
+            group_exact_fixed_index_tuple_row::<false, EXACT_PAIR>(
+                py,
+                row,
+                key_position,
+                value_position,
+                &mut state
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -463,11 +450,11 @@ fn group_exact_fixed_index_tuple_row<const USE_OBJECT_CACHE: bool, const EXACT_P
     row: *mut ffi::PyObject,
     key_position: usize,
     value_position: usize,
-    state: &mut ObjectKeyGroupState,
+    state: &mut ObjectKeyGroupState
 ) -> PyResult<Option<()>> {
     // SAFETY: row is kept live by the GIL-protected list, immutable source tuple, or owned
     // free-threaded snapshot used by the sequence caller.
-    if unsafe { ffi::PyTuple_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyTuple_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // SAFETY: row was proven to be an exact tuple.
@@ -476,8 +463,9 @@ fn group_exact_fixed_index_tuple_row<const USE_OBJECT_CACHE: bool, const EXACT_P
         return Err(PyErr::fetch(py));
     }
     let width = width as usize;
-    if (EXACT_PAIR && width != 2)
-        || (!EXACT_PAIR && (key_position >= width || value_position >= width))
+    if
+        (EXACT_PAIR && width != 2) ||
+        (!EXACT_PAIR && (key_position >= width || value_position >= width))
     {
         return Ok(None);
     }
@@ -500,11 +488,11 @@ fn group_exact_tuple_row<const USE_OBJECT_CACHE: bool>(
     value_index: isize,
     required_width: Option<usize>,
     cached_layout: &mut Option<(usize, usize, usize)>,
-    state: &mut ObjectKeyGroupState,
+    state: &mut ObjectKeyGroupState
 ) -> PyResult<Option<()>> {
     // SAFETY: row is a live borrowed Python object from the GIL-protected list, immutable
     // outer tuple, or owned exact-list snapshot.
-    if unsafe { ffi::PyTuple_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyTuple_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // Reuse normalized indexes for the usual fixed-width table, but invalidate the cache on a
@@ -568,10 +556,9 @@ impl I64GroupPositions {
         &mut self,
         key: i64,
         dense_limit: usize,
-        group_keys: I,
+        group_keys: I
     ) -> PyResult<Option<usize>>
-    where
-        I: ExactSizeIterator<Item = i64>,
+        where I: ExactSizeIterator<Item = i64>
     {
         if let Ok(index) = usize::try_from(key) {
             if let Self::Dense(slots) = self {
@@ -582,9 +569,7 @@ impl I64GroupPositions {
                     .max(MAX_INITIAL_RECORD_DENSE_SLOTS);
                 if required <= dense_limit && required <= growth_limit {
                     if required > slots.len() {
-                        slots
-                            .try_reserve(required - slots.len())
-                            .map_err(group_allocation_error)?;
+                        slots.try_reserve(required - slots.len()).map_err(group_allocation_error)?;
                         let new_len = slots.capacity().min(dense_limit).max(required);
                         slots.resize(new_len, usize::MAX);
                     }
@@ -596,16 +581,14 @@ impl I64GroupPositions {
 
         if matches!(self, Self::Dense(_)) {
             let mut positions = FastI64PositionMap::with_hasher(SeededI64BuildHasher::random());
-            positions
-                .try_reserve(group_keys.len())
-                .map_err(group_allocation_error)?;
+            positions.try_reserve(group_keys.len()).map_err(group_allocation_error)?;
             for (position, existing_key) in group_keys.enumerate() {
                 positions.insert(existing_key, position);
             }
             *self = Self::Hash(positions);
         }
         let Self::Hash(positions) = self else {
-            unreachable!("dense positions must migrate before a sparse lookup")
+            unreachable!("dense positions must switch to hashing before a sparse lookup")
         };
         Ok(positions.get(&key).copied())
     }
@@ -622,8 +605,9 @@ impl I64GroupPositions {
     pub(super) fn insert(&mut self, key: i64, position: usize) {
         match self {
             Self::Dense(slots) => {
-                let index =
-                    usize::try_from(key).expect("a dense key was validated before insertion");
+                let index = usize
+                    ::try_from(key)
+                    .expect("a dense key was validated before insertion");
                 debug_assert_eq!(slots[index], usize::MAX);
                 slots[index] = position;
             }
@@ -657,10 +641,13 @@ impl ObjectKeyGroupState {
             dense_limit: row_count
                 .saturating_mul(MAX_DENSE_SLOTS_PER_ROW)
                 .min(MAX_DENSE_GROUP_SLOTS),
-            object_cache: [ObjectKeyCacheEntry {
-                object: core::ptr::null_mut(),
-                position: usize::MAX,
-            }; OBJECT_KEY_CACHE_SLOTS],
+            object_cache: [
+                ObjectKeyCacheEntry {
+                    object: core::ptr::null_mut(),
+                    position: usize::MAX,
+                };
+                OBJECT_KEY_CACHE_SLOTS
+            ],
         }
     }
 
@@ -698,11 +685,14 @@ impl ObjectKeyGroupState {
         py: Python<'_>,
         key_object: *mut ffi::PyObject,
         key: i64,
-        value: i64,
+        value: i64
     ) -> PyResult<Option<()>> {
-        if let Some(position) =
-            self.positions
-                .position(key, self.dense_limit, self.group_keys.iter().copied())?
+        if
+            let Some(position) = self.positions.position(
+                key,
+                self.dense_limit,
+                self.group_keys.iter().copied()
+            )?
         {
             let result = self.add_at_position(position, value);
             if USE_OBJECT_CACHE && self.groups[position].0.bind(py).as_ptr() == key_object {
@@ -714,9 +704,7 @@ impl ObjectKeyGroupState {
         // Reserve both containers explicitly so genuine allocation failures become a Python
         // MemoryError rather than an abort inside Rust's infallible growth path.
         self.positions.try_reserve_group()?;
-        self.group_keys
-            .try_reserve(1)
-            .map_err(group_allocation_error)?;
+        self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
         self.groups.try_reserve(1).map_err(group_allocation_error)?;
         // SAFETY: key_object is a live borrowed reference owned by an immutable tuple or by a
         // row dict whose critical section the caller holds. Converting it takes one strong ref.
@@ -736,7 +724,7 @@ impl ObjectKeyGroupState {
 pub(crate) fn dict_item(
     py: Python<'_>,
     row: *mut ffi::PyObject,
-    field: *mut ffi::PyObject,
+    field: *mut ffi::PyObject
 ) -> PyResult<Option<*mut ffi::PyObject>> {
     // SAFETY: both pointers are live Python objects and the caller holds the row's critical
     // section. PyDict_GetItemWithError returns a borrowed pointer or sets a Python exception.
@@ -745,7 +733,7 @@ pub(crate) fn dict_item(
         return Ok(Some(item));
     }
     // SAFETY: querying the attached thread's error indicator has no ownership effect.
-    if unsafe { ffi::PyErr_Occurred() }.is_null() {
+    if (unsafe { ffi::PyErr_Occurred() }).is_null() {
         Ok(None)
     } else {
         Err(PyErr::fetch(py))
@@ -756,7 +744,7 @@ pub(crate) fn dict_item(
 pub(crate) fn exact_i64(py: Python<'_>, value: *mut ffi::PyObject) -> PyResult<Option<i64>> {
     // SAFETY: value is a live borrowed Python object. The exact check excludes bool and every
     // int subclass before conversion can invoke any subclass behavior.
-    if unsafe { ffi::PyLong_CheckExact(value) } == 0 {
+    if (unsafe { ffi::PyLong_CheckExact(value) }) == 0 {
         return Ok(None);
     }
     let mut overflow = 0;
@@ -769,7 +757,7 @@ pub(crate) fn exact_i64(py: Python<'_>, value: *mut ffi::PyObject) -> PyResult<O
     }
     // SAFETY: reading the current exception indicator is valid while attached to Python. C-API
     // conversion errors return -1, while every other value proves that no error was raised.
-    if extracted == -1 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+    if extracted == -1 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
         return Err(PyErr::fetch(py));
     }
     Ok(Some(extracted))
@@ -781,7 +769,7 @@ fn add_exact_i64_objects<const USE_OBJECT_CACHE: bool>(
     py: Python<'_>,
     key_object: *mut ffi::PyObject,
     value_object: *mut ffi::PyObject,
-    state: &mut ObjectKeyGroupState,
+    state: &mut ObjectKeyGroupState
 ) -> PyResult<Option<()>> {
     if USE_OBJECT_CACHE {
         if let Some(position) = state.cached_position(key_object) {
@@ -809,11 +797,11 @@ fn group_exact_dict_row<const USE_OBJECT_CACHE: bool>(
     row: *mut ffi::PyObject,
     key_field: *mut ffi::PyObject,
     value_field: *mut ffi::PyObject,
-    state: &mut ObjectKeyGroupState,
+    state: &mut ObjectKeyGroupState
 ) -> PyResult<Option<()>> {
     // SAFETY: the caller keeps row live through the GIL, an owned list snapshot, or the
     // immutable source tuple for the duration of this call.
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // SAFETY: row is non-null and remains owned by the GIL-protected list, caller snapshot, or
@@ -835,7 +823,8 @@ fn group_exact_dict_row<const USE_OBJECT_CACHE: bool>(
         if field_count < 0 {
             return Err(PyErr::fetch(py));
         }
-        let field_count = usize::try_from(field_count)
+        let field_count = usize
+            ::try_from(field_count)
             .map_err(|_| PyMemoryError::new_err("native record field count is too large"))?;
         if field_count > RECORD_GROUP_SUM_MAX_FIELDS {
             return Ok(None);
@@ -844,12 +833,12 @@ fn group_exact_dict_row<const USE_OBJECT_CACHE: bool>(
             // SAFETY: row is an exact dict protected by its critical section. PyDict_Next only
             // returns borrowed references and does not invoke Python code. The locked size fixes
             // the number of successful iterations.
-            if unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) } == 0 {
+            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0 {
                 return Ok(None);
             }
             // Reject before either selector lookup if any key could run custom equality.
             // SAFETY: field is non-null whenever PyDict_Next reports an item.
-            if unsafe { ffi::PyUnicode_CheckExact(field) } == 0 {
+            if (unsafe { ffi::PyUnicode_CheckExact(field) }) == 0 {
                 return Ok(None);
             }
             // Dict literals and records built from stable schemas normally retain the exact
@@ -875,7 +864,7 @@ fn group_exact_dict_row<const USE_OBJECT_CACHE: bool>(
                 return Ok(None);
             };
             value_object = found;
-        };
+        }
         add_exact_i64_objects::<USE_OBJECT_CACHE>(py, key_object, value_object, state)
     })
 }
@@ -886,7 +875,7 @@ fn group_exact_dict_sequence(
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_field: *mut ffi::PyObject,
-    value_field: *mut ffi::PyObject,
+    value_field: *mut ffi::PyObject
 ) -> PyResult<Option<ObjectKeyGroups>> {
     let mut state = ObjectKeyGroupState::new(row_count);
     let mut index = 0;
@@ -917,14 +906,12 @@ fn group_exact_dict_sequence(
 pub(super) fn snapshot_exact_list_rows(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
-    rows: &Bound<'_, PyList>,
+    rows: &Bound<'_, PyList>
 ) -> PyResult<Vec<Py<PyAny>>> {
     with_critical_section(source, || {
         let row_count = rows.len();
         let mut snapshot = Vec::new();
-        snapshot
-            .try_reserve(row_count)
-            .map_err(group_allocation_error)?;
+        snapshot.try_reserve(row_count).map_err(group_allocation_error)?;
         for index in 0..row_count {
             // SAFETY: the exact list stays locked for the entire snapshot and index is below
             // its locked length. Taking an owned reference before unlocking prevents a
@@ -941,22 +928,26 @@ pub(super) fn snapshot_exact_list_rows(
     })
 }
 
-#[pyfunction]
+#[cfg(test)]
 /// Speculatively group exact dict records, returning None for a semantics-safe fallback.
-pub(crate) fn group_sum_i64_dict_rows<'py>(
+pub(crate) fn group_sum_i64_dict_payload<'py>(
     source: &Bound<'py, PyAny>,
     key_field: &Bound<'py, PyAny>,
-    value_field: &Bound<'py, PyAny>,
+    value_field: &Bound<'py, PyAny>
 ) -> PyResult<Option<ObjectKeyGroups>> {
     // Exact strings are immutable and have side-effect-free hashing/equality. Subclasses are
     // deliberately rejected because their methods would make a failed speculative scan visible.
     let key_field = match key_field.cast_exact::<PyString>() {
         Ok(field) => field,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let value_field = match value_field.cast_exact::<PyString>() {
         Ok(field) => field,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
 
     if let Ok(rows) = source.cast_exact::<PyList>() {
@@ -967,10 +958,12 @@ pub(crate) fn group_sum_i64_dict_rows<'py>(
             |index| {
                 // SAFETY: on a GIL build, exact-list mutation cannot race this attached native
                 // call. Free-threaded builds retain the strong-reference snapshot below.
-                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_field.as_ptr(),
-            value_field.as_ptr(),
+            value_field.as_ptr()
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -982,7 +975,7 @@ pub(crate) fn group_sum_i64_dict_rows<'py>(
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
                 key_field.as_ptr(),
-                value_field.as_ptr(),
+                value_field.as_ptr()
             );
         }
     }
@@ -992,10 +985,12 @@ pub(crate) fn group_sum_i64_dict_rows<'py>(
             rows.len(),
             |index| {
                 // SAFETY: exact tuples are immutable and index is below their fixed length.
-                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_field.as_ptr(),
-            value_field.as_ptr(),
+            value_field.as_ptr()
         );
     }
     Ok(None)
@@ -1003,34 +998,39 @@ pub(crate) fn group_sum_i64_dict_rows<'py>(
 
 #[pyfunction]
 /// Aggregate once, returning pairs for small record outputs and final dictionaries for large ones.
-pub(crate) fn group_sum_i64_dict_rows_v1<'py>(
+pub(crate) fn group_sum_i64_dict_rows<'py>(
     source: &Bound<'py, PyAny>,
     key_field: &Bound<'py, PyAny>,
     value_field: &Bound<'py, PyAny>,
     key_name: &Bound<'py, PyAny>,
-    output_name: &Bound<'py, PyAny>,
+    output_name: &Bound<'py, PyAny>
 ) -> PyResult<Option<(bool, Py<PyAny>)>> {
     // Validate every field name before opening the speculative record scan.
     let key_name = match key_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let output_name = match output_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let key_field = match key_field.cast_exact::<PyString>() {
         Ok(field) => field,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let value_field = match value_field.cast_exact::<PyString>() {
         Ok(field) => field,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
 
-    // Keep this scan local to the v1 wrapper. Sharing the legacy #[pyfunction] body prevents
-    // LLVM from specializing its hot row loop into either Python trampoline and measurably
-    // regresses low-cardinality workloads.
     let groups = if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
         {
@@ -1040,10 +1040,12 @@ pub(crate) fn group_sum_i64_dict_rows_v1<'py>(
                 |index| {
                     // SAFETY: on a GIL build, exact-list mutation cannot race this attached
                     // native call. Free-threaded builds use the strong-reference snapshot below.
-                    unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                    unsafe {
+                        ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                    }
                 },
                 key_field.as_ptr(),
-                value_field.as_ptr(),
+                value_field.as_ptr()
             )?
         }
         #[cfg(Py_GIL_DISABLED)]
@@ -1054,7 +1056,7 @@ pub(crate) fn group_sum_i64_dict_rows_v1<'py>(
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
                 key_field.as_ptr(),
-                value_field.as_ptr(),
+                value_field.as_ptr()
             )?
         }
     } else if let Ok(rows) = source.cast_exact::<PyTuple>() {
@@ -1063,10 +1065,12 @@ pub(crate) fn group_sum_i64_dict_rows_v1<'py>(
             rows.len(),
             |index| {
                 // SAFETY: exact tuples are immutable and index is below their fixed length.
-                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_field.as_ptr(),
-            value_field.as_ptr(),
+            value_field.as_ptr()
         )?
     } else {
         return Ok(None);
@@ -1081,8 +1085,7 @@ pub(crate) fn group_sum_i64_dict_rows_v1<'py>(
     }
 
     let mut rows = Vec::new();
-    rows.try_reserve(groups.len())
-        .map_err(group_allocation_error)?;
+    rows.try_reserve(groups.len()).map_err(group_allocation_error)?;
     for (key, total) in groups {
         let row = new_dict_fallible(py)?;
         row.set_item(key_name, key)?;

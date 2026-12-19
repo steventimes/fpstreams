@@ -1,12 +1,19 @@
 //! Callable and Mapping join kernels for hashable Python keys.
 
 use super::adapters::{
-    CallableJoinRecordAdapters, call_one_arg, mapping_proxy_snapshot_capability,
-    snapshot_callable_join_record, standard_namedtuple_snapshot_capability,
+    CallableJoinRecordAdapters,
+    call_one_arg,
+    mapping_proxy_snapshot_capability,
+    snapshot_callable_join_record,
+    standard_namedtuple_snapshot_capability,
 };
 use super::join_exact::{
-    checked_join_output_size, copy_join_record, exact_string_contains_dot, exact_string_equal,
-    factorized_right_positions, join_allocation_error,
+    checked_join_output_size,
+    copy_join_record,
+    exact_string_contains_dot,
+    exact_string_equal,
+    factorized_right_positions,
+    join_allocation_error,
 };
 use super::*;
 
@@ -14,12 +21,14 @@ mod many;
 mod unique;
 
 pub(crate) use many::{
-    join_hashable_many_direct_records_v1, join_hashable_many_records_v1,
-    join_hashable_many_records_v2,
+    join_hashable_many_direct_records,
+    join_hashable_many_exact_dict_records,
+    join_hashable_many_records,
 };
 pub(crate) use unique::{
-    join_hashable_unique_direct_records_v1, join_hashable_unique_records_v1,
-    join_hashable_unique_records_v2,
+    join_hashable_unique_direct_records,
+    join_hashable_unique_exact_dict_records,
+    join_hashable_unique_records,
 };
 
 /// Exact row types plus an optional retained MRO identity for mutable nominal Mapping classes.
@@ -44,28 +53,34 @@ impl CallableJoinMroGetter {
         let type_object = unsafe {
             Bound::<PyAny>::from_borrowed_ptr(
                 py,
-                (&raw mut ffi::PyType_Type).cast::<ffi::PyObject>(),
+                (&raw mut ffi::PyType_Type).cast::<ffi::PyObject>()
             )
         };
         let namespace = type_object.getattr("__dict__")?;
         let descriptor = namespace.get_item("__mro__")?;
         // SAFETY: descriptor is retained by namespace and PyType_GetSlot only reads its exact
         // built-in type. A null optional slot makes this specialization unavailable.
-        let slot =
-            unsafe { ffi::PyType_GetSlot(ffi::Py_TYPE(descriptor.as_ptr()), ffi::Py_tp_descr_get) };
+        let slot = unsafe {
+            ffi::PyType_GetSlot(ffi::Py_TYPE(descriptor.as_ptr()), ffi::Py_tp_descr_get)
+        };
         if slot.is_null() {
-            if unsafe { !ffi::PyErr_Occurred().is_null() } {
-                unsafe { ffi::PyErr_Clear() };
+            if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
+                unsafe {
+                    ffi::PyErr_Clear();
+                }
             }
             return Ok(None);
         }
         // SAFETY: CPython returned this pointer specifically for Py_tp_descr_get.
-        let get =
-            unsafe { core::mem::transmute::<*mut core::ffi::c_void, ffi::descrgetfunc>(slot) };
-        Ok(Some(Self {
-            descriptor: descriptor.unbind(),
-            get,
-        }))
+        let get = unsafe {
+            core::mem::transmute::<*mut core::ffi::c_void, ffi::descrgetfunc>(slot)
+        };
+        Ok(
+            Some(Self {
+                descriptor: descriptor.unbind(),
+                get,
+            })
+        )
     }
 
     /// Compare one type's current internal MRO without metaclass attribute dispatch.
@@ -78,17 +93,19 @@ impl CallableJoinMroGetter {
             (self.get)(
                 self.descriptor.bind(py).as_ptr(),
                 row_type.as_ptr(),
-                ffi::Py_TYPE(row_type.as_ptr()).cast::<ffi::PyObject>(),
+                ffi::Py_TYPE(row_type.as_ptr()).cast::<ffi::PyObject>()
             )
         };
         if actual.is_null() {
-            if unsafe { !ffi::PyErr_Occurred().is_null() } {
-                unsafe { ffi::PyErr_Clear() };
+            if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
+                unsafe {
+                    ffi::PyErr_Clear();
+                }
             }
             return false;
         }
         // SAFETY: descr_get returned a new owned reference proven non-null above.
-        unsafe { Bound::<PyAny>::from_owned_ptr(py, actual) }.is(expected_mro.as_any())
+        (unsafe { Bound::<PyAny>::from_owned_ptr(py, actual) }).is(expected_mro.as_any())
     }
 }
 
@@ -103,13 +120,12 @@ enum CallableJoinRowTypeCapability {
 fn callable_join_row_type_capability(
     row: *mut ffi::PyObject,
     capabilities: &CallableJoinRecordCapabilities,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> Option<CallableJoinRowTypeCapability> {
     // SAFETY: callers retain row either directly or through an exact container during this check.
     // Py_TYPE is a non-dispatching pointer read.
     let row_type = unsafe { ffi::Py_TYPE(row) };
-    capabilities
-        .record_types
+    capabilities.record_types
         .iter()
         .zip(&capabilities.expected_mros)
         .find_map(|(expected_type, expected_mro)| {
@@ -119,8 +135,7 @@ fn callable_join_row_type_capability(
             let Some(expected_mro) = expected_mro else {
                 return Some(CallableJoinRowTypeCapability::ExactType);
             };
-            capabilities
-                .mro_getter
+            capabilities.mro_getter
                 .as_ref()
                 .is_some_and(|getter| getter.matches(expected_type.bind(py), expected_mro.bind(py)))
                 .then_some(CallableJoinRowTypeCapability::StableMro)
@@ -131,11 +146,11 @@ fn callable_join_row_type_capability(
 fn callable_join_row_type_allowed<const ALLOW_EXACT_DICT: bool>(
     row: *mut ffi::PyObject,
     capabilities: &CallableJoinRecordCapabilities,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> bool {
     // SAFETY: row is retained as documented by callable_join_row_type_capability.
-    (ALLOW_EXACT_DICT && unsafe { ffi::PyDict_CheckExact(row) != 0 })
-        || callable_join_row_type_capability(row, capabilities, py).is_some()
+    (ALLOW_EXACT_DICT && (unsafe { ffi::PyDict_CheckExact(row) != 0 })) ||
+        callable_join_row_type_capability(row, capabilities, py).is_some()
 }
 
 /// Route a callback-replaced live row through the canonical adapter after preflight ownership.
@@ -143,29 +158,27 @@ fn callable_join_row_type_allowed<const ALLOW_EXACT_DICT: bool>(
 fn callable_join_uses_fallback(
     row: &Bound<'_, PyAny>,
     record_adapters: &CallableJoinRecordAdapters,
-    capabilities: &CallableJoinRecordCapabilities,
+    capabilities: &CallableJoinRecordCapabilities
 ) -> bool {
-    record_adapters.fallback.is_some()
-        && !callable_join_row_type_allowed::<true>(row.as_ptr(), capabilities, row.py())
+    record_adapters.fallback.is_some() &&
+        !callable_join_row_type_allowed::<true>(row.as_ptr(), capabilities, row.py())
 }
 
-/// Parse legacy type tokens or `(type, exact_mro)` capabilities without invoking user code.
+/// Parse plain type tokens or `(type, exact_mro)` capabilities without invoking user code.
 fn callable_join_record_type_tokens(
-    value: &Bound<'_, PyAny>,
+    value: &Bound<'_, PyAny>
 ) -> PyResult<Option<CallableJoinRecordCapabilities>> {
     let tokens = match value.cast_exact::<PyTuple>() {
         Ok(tokens) => tokens,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let mut record_types = Vec::new();
     let mut expected_mros = Vec::new();
     let mut mro_getter = None;
-    record_types
-        .try_reserve_exact(tokens.len())
-        .map_err(join_allocation_error)?;
-    expected_mros
-        .try_reserve_exact(tokens.len())
-        .map_err(join_allocation_error)?;
+    record_types.try_reserve_exact(tokens.len()).map_err(join_allocation_error)?;
+    expected_mros.try_reserve_exact(tokens.len()).map_err(join_allocation_error)?;
     for token in tokens.iter() {
         if let Ok(row_type) = token.clone().cast_into::<PyType>() {
             record_types.push(row_type.unbind());
@@ -174,15 +187,21 @@ fn callable_join_record_type_tokens(
         }
         let pair = match token.cast_exact::<PyTuple>() {
             Ok(pair) if pair.len() == 2 => pair,
-            Ok(_) | Err(_) => return Ok(None),
+            Ok(_) | Err(_) => {
+                return Ok(None);
+            }
         };
         let row_type = match pair.get_item(0)?.cast_into::<PyType>() {
             Ok(row_type) => row_type,
-            Err(_) => return Ok(None),
+            Err(_) => {
+                return Ok(None);
+            }
         };
         let expected_mro = match pair.get_item(1)?.cast_into_exact::<PyTuple>() {
             Ok(expected_mro) => expected_mro,
-            Err(_) => return Ok(None),
+            Err(_) => {
+                return Ok(None);
+            }
         };
         if mro_getter.is_none() {
             mro_getter = CallableJoinMroGetter::new(value.py())?;
@@ -190,20 +209,19 @@ fn callable_join_record_type_tokens(
                 return Ok(None);
             }
         }
-        if !mro_getter
-            .as_ref()
-            .is_some_and(|getter| getter.matches(&row_type, &expected_mro))
-        {
+        if !mro_getter.as_ref().is_some_and(|getter| getter.matches(&row_type, &expected_mro)) {
             return Ok(None);
         }
         record_types.push(row_type.unbind());
         expected_mros.push(Some(expected_mro.unbind()));
     }
-    Ok(Some(CallableJoinRecordCapabilities {
-        record_types,
-        expected_mros,
-        mro_getter,
-    }))
+    Ok(
+        Some(CallableJoinRecordCapabilities {
+            record_types,
+            expected_mros,
+            mro_getter,
+        })
+    )
 }
 
 /// Canonical callbacks carried only by the private direct-field capability envelope.
@@ -218,19 +236,23 @@ struct CallableJoinDirectCapabilities {
     fallback: Option<CallableJoinDirectFallback>,
 }
 
-/// Parse legacy exact type tokens or `(tokens, record_adapter, left_selector, right_selector)`.
+/// Parse plain exact type tokens or `(tokens, record_adapter, left_selector, right_selector)`.
 fn callable_join_direct_capabilities(
-    value: &Bound<'_, PyAny>,
+    value: &Bound<'_, PyAny>
 ) -> PyResult<Option<CallableJoinDirectCapabilities>> {
     if let Some(tokens) = callable_join_record_type_tokens(value)? {
-        return Ok(Some(CallableJoinDirectCapabilities {
-            record_capabilities: tokens,
-            fallback: None,
-        }));
+        return Ok(
+            Some(CallableJoinDirectCapabilities {
+                record_capabilities: tokens,
+                fallback: None,
+            })
+        );
     }
     let capabilities = match value.cast_exact::<PyTuple>() {
         Ok(capabilities) if capabilities.len() == 4 => capabilities,
-        Ok(_) | Err(_) => return Ok(None),
+        Ok(_) | Err(_) => {
+            return Ok(None);
+        }
     };
     let Some(tokens) = callable_join_record_type_tokens(&capabilities.get_item(0)?)? else {
         return Ok(None);
@@ -238,26 +260,29 @@ fn callable_join_direct_capabilities(
     let record_adapter = capabilities.get_item(1)?;
     let left_selector = capabilities.get_item(2)?;
     let right_selector = capabilities.get_item(3)?;
-    if !record_adapter.is_callable()
-        || !left_selector.is_callable()
-        || !right_selector.is_callable()
+    if
+        !record_adapter.is_callable() ||
+        !left_selector.is_callable() ||
+        !right_selector.is_callable()
     {
         return Ok(None);
     }
-    Ok(Some(CallableJoinDirectCapabilities {
-        record_capabilities: tokens,
-        fallback: Some(CallableJoinDirectFallback {
-            record_adapter: record_adapter.unbind(),
-            left_selector: left_selector.unbind(),
-            right_selector: right_selector.unbind(),
-        }),
-    }))
+    Ok(
+        Some(CallableJoinDirectCapabilities {
+            record_capabilities: tokens,
+            fallback: Some(CallableJoinDirectFallback {
+                record_adapter: record_adapter.unbind(),
+                left_selector: left_selector.unbind(),
+                right_selector: right_selector.unbind(),
+            }),
+        })
+    )
 }
 
 /// Check the initial record shape without invoking a selector or record protocol.
 fn preflight_callable_join_source<const ALLOW_EXACT_DICT: bool>(
     source: &Bound<'_, PyAny>,
-    capabilities: &CallableJoinRecordCapabilities,
+    capabilities: &CallableJoinRecordCapabilities
 ) -> PyResult<Option<usize>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         return with_critical_section(source, || {
@@ -271,11 +296,13 @@ fn preflight_callable_join_source<const ALLOW_EXACT_DICT: bool>(
                     return Err(PyErr::fetch(source.py()));
                 }
                 // SAFETY: row remains live under the source list's critical section.
-                if !callable_join_row_type_allowed::<ALLOW_EXACT_DICT>(
-                    row,
-                    capabilities,
-                    source.py(),
-                ) {
+                if
+                    !callable_join_row_type_allowed::<ALLOW_EXACT_DICT>(
+                        row,
+                        capabilities,
+                        source.py()
+                    )
+                {
                     return Ok(None);
                 }
             }
@@ -284,7 +311,9 @@ fn preflight_callable_join_source<const ALLOW_EXACT_DICT: bool>(
     }
     let rows = match source.cast_exact::<PyTuple>() {
         Ok(rows) => rows,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     for index in 0..rows.len() {
         // SAFETY: exact tuples are immutable and index is within their fixed length.
@@ -306,7 +335,10 @@ pub(super) fn exact_callable_join_source_len(source: &Bound<'_, PyAny>) -> Optio
     if let Ok(rows) = source.cast_exact::<PyList>() {
         return Some(rows.len());
     }
-    source.cast_exact::<PyTuple>().ok().map(|rows| rows.len())
+    source
+        .cast_exact::<PyTuple>()
+        .ok()
+        .map(|rows| rows.len())
 }
 
 /// Append newly discovered right fields using Python set hashing and equality semantics.
@@ -315,14 +347,15 @@ fn remember_callable_join_columns(
     columns: &mut Vec<Py<PyAny>>,
     seen: &Bound<'_, PySet>,
     can_collapse_right_lookup: &mut bool,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<()> {
     for (name, _value) in record.bind(py).iter() {
         #[cfg(test)]
         record_callable_right_schema_full_field_probe();
-        if *can_collapse_right_lookup
+        if
+            *can_collapse_right_lookup &&
             // SAFETY: name is retained by the locked exact-dict iterator for this check.
-            && unsafe { ffi::PyUnicode_CheckExact(name.as_ptr()) } == 0
+            (unsafe { ffi::PyUnicode_CheckExact(name.as_ptr()) }) == 0
         {
             *can_collapse_right_lookup = false;
         }
@@ -374,7 +407,7 @@ impl CallableRightSchemaCache {
 
     fn identity_homogeneous_field_count(&self) -> Option<usize> {
         match self {
-            Self::ActiveIdentity { field_count }
+            | Self::ActiveIdentity { field_count }
             | Self::ActiveValueIdentityCandidate { field_count } => Some(*field_count),
             Self::Disabled | Self::ObserveFirst { .. } | Self::ActiveValue { .. } => None,
         }
@@ -387,7 +420,7 @@ fn callable_join_same_right_shape<const ALLOW_VALUE_MATCH: bool>(
     record: &Py<PyDict>,
     columns: &[Py<PyAny>],
     field_count: usize,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<bool> {
     if field_count > columns.len() {
         return Ok(false);
@@ -400,7 +433,7 @@ fn callable_join_same_right_shape<const ALLOW_VALUE_MATCH: bool>(
         if actual_count < 0 {
             return Err(PyErr::fetch(py));
         }
-        if actual_count as usize != field_count {
+        if (actual_count as usize) != field_count {
             return Ok(false);
         }
 
@@ -411,9 +444,10 @@ fn callable_join_same_right_shape<const ALLOW_VALUE_MATCH: bool>(
         let mut matched_by_value = false;
         for expected in &columns[..field_count] {
             // SAFETY: the locked size bounds successful iteration; PyDict_Next cannot dispatch.
-            if unsafe {
-                ffi::PyDict_Next(record_ptr, &mut position, &mut field, &mut ignored_value)
-            } == 0
+            if
+                (unsafe {
+                    ffi::PyDict_Next(record_ptr, &mut position, &mut field, &mut ignored_value)
+                }) == 0
             {
                 return Ok(false);
             }
@@ -421,9 +455,10 @@ fn callable_join_same_right_shape<const ALLOW_VALUE_MATCH: bool>(
             if field == expected {
                 continue;
             }
-            if !ALLOW_VALUE_MATCH
+            if
+                !ALLOW_VALUE_MATCH ||
                 // SAFETY: `field` is retained by the locked exact-dict iterator for this check.
-                || unsafe { ffi::PyUnicode_CheckExact(field) } == 0
+                (unsafe { ffi::PyUnicode_CheckExact(field) }) == 0
             {
                 return Ok(false);
             }
@@ -456,7 +491,7 @@ fn remember_callable_join_columns_with_cache(
     seen: &Bound<'_, PySet>,
     can_collapse_right_lookup: &mut bool,
     cache: &mut CallableRightSchemaCache,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<()> {
     match cache {
         CallableRightSchemaCache::Disabled => {
@@ -465,16 +500,19 @@ fn remember_callable_join_columns_with_cache(
         CallableRightSchemaCache::ObserveFirst { right_count, mode } => {
             remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)?;
             let field_count = record.bind(py).len();
-            if *can_collapse_right_lookup
-                && field_count >= CALLABLE_RIGHT_SCHEMA_CACHE_MIN_FIELDS
-                && columns.len() == field_count
+            if
+                *can_collapse_right_lookup &&
+                field_count >= CALLABLE_RIGHT_SCHEMA_CACHE_MIN_FIELDS &&
+                columns.len() == field_count
             {
-                let allow_value_match = matches!(*mode, CallableRightSchemaMode::Many)
-                    || *right_count >= CALLABLE_RIGHT_SCHEMA_VALUE_CACHE_MIN_ROWS
-                    || field_count >= CALLABLE_RIGHT_SCHEMA_VALUE_CACHE_MIN_FIELDS;
+                let allow_value_match =
+                    matches!(*mode, CallableRightSchemaMode::Many) ||
+                    *right_count >= CALLABLE_RIGHT_SCHEMA_VALUE_CACHE_MIN_ROWS ||
+                    field_count >= CALLABLE_RIGHT_SCHEMA_VALUE_CACHE_MIN_FIELDS;
                 *cache = if allow_value_match {
-                    let track_identity = field_count >= CALLABLE_JOIN_BULK_MERGE_MIN_FIELDS
-                        && matches!(*mode, CallableRightSchemaMode::Many);
+                    let track_identity =
+                        field_count >= CALLABLE_JOIN_BULK_MERGE_MIN_FIELDS &&
+                        matches!(*mode, CallableRightSchemaMode::Many);
                     if track_identity {
                         CallableRightSchemaCache::ActiveValueIdentityCandidate { field_count }
                     } else {
@@ -489,8 +527,9 @@ fn remember_callable_join_columns_with_cache(
             Ok(())
         }
         CallableRightSchemaCache::ActiveIdentity { field_count } => {
-            if *can_collapse_right_lookup
-                && callable_join_same_right_shape::<false>(record, columns, *field_count, py)?
+            if
+                *can_collapse_right_lookup &&
+                callable_join_same_right_shape::<false>(record, columns, *field_count, py)?
             {
                 return Ok(());
             }
@@ -498,8 +537,9 @@ fn remember_callable_join_columns_with_cache(
             remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)
         }
         CallableRightSchemaCache::ActiveValue { field_count } => {
-            if *can_collapse_right_lookup
-                && callable_join_same_right_shape::<true>(record, columns, *field_count, py)?
+            if
+                *can_collapse_right_lookup &&
+                callable_join_same_right_shape::<true>(record, columns, *field_count, py)?
             {
                 return Ok(());
             }
@@ -507,13 +547,15 @@ fn remember_callable_join_columns_with_cache(
             remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)
         }
         CallableRightSchemaCache::ActiveValueIdentityCandidate { field_count } => {
-            if *can_collapse_right_lookup
-                && callable_join_same_right_shape::<false>(record, columns, *field_count, py)?
+            if
+                *can_collapse_right_lookup &&
+                callable_join_same_right_shape::<false>(record, columns, *field_count, py)?
             {
                 return Ok(());
             }
-            if *can_collapse_right_lookup
-                && callable_join_same_right_shape::<true>(record, columns, *field_count, py)?
+            if
+                *can_collapse_right_lookup &&
+                callable_join_same_right_shape::<true>(record, columns, *field_count, py)?
             {
                 *cache = CallableRightSchemaCache::ActiveValue {
                     field_count: *field_count,
@@ -538,9 +580,10 @@ fn callable_join_key_error(py: Python<'_>, error: PyErr) -> PyErr {
 /// Match the public direct-string selector boundary without returning to a Python callback.
 fn direct_join_selection_error(field: &Bound<'_, PyAny>, error: PyErr) -> PyResult<PyErr> {
     let py = field.py();
-    if !error.is_instance_of::<PyAttributeError>(py)
-        && !error.is_instance_of::<PyKeyError>(py)
-        && !error.is_instance_of::<PyTypeError>(py)
+    if
+        !error.is_instance_of::<PyAttributeError>(py) &&
+        !error.is_instance_of::<PyKeyError>(py) &&
+        !error.is_instance_of::<PyTypeError>(py)
     {
         return Ok(error);
     }
@@ -567,7 +610,7 @@ fn direct_join_selection_error(field: &Bound<'_, PyAny>, error: PyErr) -> PyResu
 #[inline(always)]
 fn select_hashable_join_key<'py, const DIRECT_FIELDS: bool>(
     row: &Bound<'py, PyAny>,
-    selector: &Bound<'py, PyAny>,
+    selector: &Bound<'py, PyAny>
 ) -> PyResult<Bound<'py, PyAny>> {
     if DIRECT_FIELDS {
         match row.get_item(selector) {
@@ -585,12 +628,12 @@ fn select_live_hashable_join_key<'py, const DIRECT_FIELDS: bool>(
     row: &Bound<'py, PyAny>,
     selector: &Bound<'py, PyAny>,
     fallback_selector: Option<&Bound<'py, PyAny>>,
-    use_fallback: bool,
+    use_fallback: bool
 ) -> PyResult<Bound<'py, PyAny>> {
     if DIRECT_FIELDS && use_fallback {
         return select_hashable_join_key::<false>(
             row,
-            fallback_selector.expect("direct fallback snapshots require a canonical selector"),
+            fallback_selector.expect("direct fallback snapshots require a canonical selector")
         );
     }
     select_hashable_join_key::<DIRECT_FIELDS>(row, selector)
@@ -601,22 +644,20 @@ fn callable_join_duplicate_error(key: &Bound<'_, PyAny>) -> PyResult<PyErr> {
     let py = key.py();
     let prefix = PyString::new(
         py,
-        "join validate='m:1' requires unique right keys; found duplicate ",
+        "join validate='m:1' requires unique right keys; found duplicate "
     );
     let representation = key.repr()?;
     // SAFETY: both operands are live Unicode objects. Keeping the message inside Python avoids
     // lossy UTF-8 conversion of a valid repr containing lone surrogate code points.
     let message = unsafe { ffi::PyUnicode_Concat(prefix.as_ptr(), representation.as_ptr()) };
     let message = unsafe { Bound::from_owned_ptr_or_err(py, message)? };
-    Ok(PyErr::from_value(
-        py.get_type::<PyValueError>().call1((message,))?,
-    ))
+    Ok(PyErr::from_value(py.get_type::<PyValueError>().call1((message,))?))
 }
 
 /// Format one generated right target with the same default formatting used by an f-string.
 fn concatenate_callable_join_strings(
     left: &Bound<'_, PyAny>,
-    suffix: &Bound<'_, PyString>,
+    suffix: &Bound<'_, PyString>
 ) -> PyResult<Py<PyAny>> {
     let py = left.py();
     // SAFETY: both values are exact Unicode objects. PyUnicode_GetLength sets an exception on
@@ -637,19 +678,23 @@ fn concatenate_callable_join_strings(
         let separator = PyString::new(py, "");
         let parts = PyTuple::new(py, [left, suffix.as_any()])?;
         // SAFETY: separator is exact Unicode and parts is a live two-element exact tuple.
-        unsafe { ffi::PyUnicode_Join(separator.as_ptr(), parts.as_ptr()) }
+        unsafe {
+            ffi::PyUnicode_Join(separator.as_ptr(), parts.as_ptr())
+        }
     } else {
         // SAFETY: both operands are live exact Unicode objects.
-        unsafe { ffi::PyUnicode_Concat(left.as_ptr(), suffix.as_ptr()) }
+        unsafe {
+            ffi::PyUnicode_Concat(left.as_ptr(), suffix.as_ptr())
+        }
     };
     // SAFETY: both Unicode constructors return a new owned reference or set an exception.
-    Ok(unsafe { Bound::from_owned_ptr_or_err(py, target)? }.unbind())
+    Ok((unsafe { Bound::from_owned_ptr_or_err(py, target)? }).unbind())
 }
 
 /// Format one generated right target with the same default formatting used by an f-string.
 fn callable_join_suffix_target(
     name: &Bound<'_, PyAny>,
-    suffix: &Bound<'_, PyString>,
+    suffix: &Bound<'_, PyString>
 ) -> PyResult<Py<PyAny>> {
     let py = name.py();
     let empty = PyString::new(py, "");
@@ -662,7 +707,7 @@ fn callable_join_suffix_target(
 /// Raise the package's canonical collision error without making it part of the hot ABI.
 fn callable_join_duplicate_target_error(
     name: &Bound<'_, PyAny>,
-    target: &Bound<'_, PyAny>,
+    target: &Bound<'_, PyAny>
 ) -> PyResult<PyErr> {
     let py = name.py();
     let prefix = PyString::new(py, "join maps right column ");
@@ -721,9 +766,10 @@ fn callable_join_bulk_merge_suffix_prefix(plan: &[CallableJoinPlanEntry]) -> Opt
         .iter()
         .take_while(|entry| matches!(entry.operation, CallableJoinTargetOperation::Suffixed))
         .count();
-    if suffix_prefix > plan.len() / 4
-        || suffix_prefix == plan.len()
-        || plan[suffix_prefix..]
+    if
+        suffix_prefix > plan.len() / 4 ||
+        suffix_prefix == plan.len() ||
+        plan[suffix_prefix..]
             .iter()
             .any(|entry| matches!(entry.operation, CallableJoinTargetOperation::Suffixed))
     {
@@ -736,7 +782,7 @@ fn callable_join_bulk_merge_suffix_prefix(plan: &[CallableJoinPlanEntry]) -> Opt
 fn callable_join_same_left_shape(
     left: &Py<PyDict>,
     cached: &CallableJoinTargetCache,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<bool> {
     let left = left.bind(py);
     with_critical_section(left.as_any(), || {
@@ -746,7 +792,7 @@ fn callable_join_same_left_shape(
         if field_count < 0 {
             return Err(PyErr::fetch(py));
         }
-        if field_count as usize != cached.left_shape.len() {
+        if (field_count as usize) != cached.left_shape.len() {
             return Ok(false);
         }
 
@@ -756,8 +802,10 @@ fn callable_join_same_left_shape(
         for expected in &cached.left_shape {
             // SAFETY: the dict is protected by its critical section, and PyDict_Next neither
             // hashes nor dispatches to user code.
-            if unsafe { ffi::PyDict_Next(left_ptr, &mut position, &mut field, &mut ignored_value) }
-                == 0
+            if
+                (unsafe {
+                    ffi::PyDict_Next(left_ptr, &mut position, &mut field, &mut ignored_value)
+                }) == 0
             {
                 return Ok(false);
             }
@@ -775,31 +823,29 @@ fn callable_join_targets(
     right_columns: &[Py<PyAny>],
     suffix: &Bound<'_, PyString>,
     shared_names: &Bound<'_, PyFrozenSet>,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<(CallableJoinTargets, Option<CallableJoinTargetCache>)> {
     // Python's canonical `set(left_dict)` reuses the exact dict's cached key hashes. Building an
     // empty set and adding each key would re-run protocol-sensitive `__hash__` callbacks.
     // SAFETY: left is a live exact dict and PySet_New returns a new owned exact set or sets an
     // exception. It performs the same dict-specialized construction as `set(left)`.
     let left_names = unsafe { ffi::PySet_New(left.bind(py).as_ptr()) };
-    let left_names = unsafe { Bound::from_owned_ptr_or_err(py, left_names)? }
+    let left_names = (unsafe { Bound::from_owned_ptr_or_err(py, left_names)? })
         .cast_into_exact::<PySet>()
         .expect("PySet_New must return an exact set");
     let mut cacheable = right_columns
         .iter()
         // SAFETY: every column is a live Python object retained by right_columns.
-        .all(|name| unsafe { ffi::PyUnicode_CheckExact(name.bind(py).as_ptr()) } != 0);
+        .all(|name| (unsafe { ffi::PyUnicode_CheckExact(name.bind(py).as_ptr()) }) != 0);
     let mut left_shape = Vec::new();
     if cacheable {
         let field_count = left.bind(py).len();
-        left_shape
-            .try_reserve_exact(field_count)
-            .map_err(join_allocation_error)?;
+        left_shape.try_reserve_exact(field_count).map_err(join_allocation_error)?;
     }
     for (name, _value) in left.bind(py).iter() {
         if cacheable {
             // Only exact strings can bypass later Python set hashing/equality observably.
-            if unsafe { ffi::PyUnicode_CheckExact(name.as_ptr()) } != 0 {
+            if (unsafe { ffi::PyUnicode_CheckExact(name.as_ptr()) }) != 0 {
                 left_shape.push(name.unbind());
             } else {
                 cacheable = false;
@@ -807,17 +853,12 @@ fn callable_join_targets(
             }
         }
     }
-    let used = left_names
-        .call_method0("copy")?
-        .cast_into_exact::<PySet>()?;
+    let used = left_names.call_method0("copy")?.cast_into_exact::<PySet>()?;
     let mut targets = Vec::new();
-    targets
-        .try_reserve_exact(right_columns.len())
-        .map_err(join_allocation_error)?;
+    targets.try_reserve_exact(right_columns.len()).map_err(join_allocation_error)?;
     let mut plan = Vec::new();
     if cacheable {
-        plan.try_reserve_exact(right_columns.len())
-            .map_err(join_allocation_error)?;
+        plan.try_reserve_exact(right_columns.len()).map_err(join_allocation_error)?;
     }
     for name in right_columns {
         let name = name.bind(py);
@@ -871,7 +912,7 @@ fn merge_callable_join_targets_bulk_match(
     right: &Bound<'_, PyDict>,
     targets: &CallableJoinTargets,
     suffix_prefix: usize,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<()> {
     let output = output.bind(py);
     for (name, target, shared) in &targets[..suffix_prefix] {
@@ -885,7 +926,7 @@ fn merge_callable_join_targets_bulk_match(
     // iterated key is the canonical plan object. Exact-string left-layout identity proves each
     // manually suffixed original exists, so override=0 skips it. The strict-prefix guard keeps
     // output order and targets were minted once per left row, as in the canonical loop.
-    if unsafe { ffi::PyDict_Merge(output.as_ptr(), right.as_ptr(), 0) } != 0 {
+    if (unsafe { ffi::PyDict_Merge(output.as_ptr(), right.as_ptr(), 0) }) != 0 {
         return Err(PyErr::fetch(py));
     }
     #[cfg(test)]
@@ -900,14 +941,12 @@ fn merge_callable_join_plan_match(
     cached: &CallableJoinTargetCache,
     suffix: &Bound<'_, PyString>,
     can_collapse_right_lookup: bool,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<()> {
     let output = output.bind(py);
     for entry in &cached.plan {
         let name = entry.name.bind(py);
-        if matches!(entry.operation, CallableJoinTargetOperation::Shared)
-            && output.contains(name)?
-        {
+        if matches!(entry.operation, CallableJoinTargetOperation::Shared) && output.contains(name)? {
             continue;
         }
         let value = if can_collapse_right_lookup {
@@ -946,12 +985,10 @@ fn merge_callable_join_plan_match(
 fn callable_join_targets_from_plan(
     cached: &CallableJoinTargetCache,
     suffix: &Bound<'_, PyString>,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<CallableJoinTargets> {
     let mut targets = Vec::new();
-    targets
-        .try_reserve_exact(cached.plan.len())
-        .map_err(join_allocation_error)?;
+    targets.try_reserve_exact(cached.plan.len()).map_err(join_allocation_error)?;
     for entry in &cached.plan {
         let name = entry.name.bind(py);
         let (target, shared) = match entry.operation {
@@ -971,7 +1008,7 @@ fn merge_callable_join_plan_unmatched(
     output: &Py<PyDict>,
     cached: &CallableJoinTargetCache,
     suffix: &Bound<'_, PyString>,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<()> {
     let output = output.bind(py);
     for entry in &cached.plan {
@@ -997,7 +1034,7 @@ fn merge_callable_join_match(
     targets: &CallableJoinTargets,
     shared_names: &Bound<'_, PyFrozenSet>,
     can_collapse_right_lookup: bool,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<()> {
     let output = output.bind(py);
     for (name, target, _shared) in targets {
@@ -1028,7 +1065,7 @@ fn merge_callable_join_unmatched(
     output: &Py<PyDict>,
     targets: &CallableJoinTargets,
     shared_names: &Bound<'_, PyFrozenSet>,
-    py: Python<'_>,
+    py: Python<'_>
 ) -> PyResult<()> {
     let output = output.bind(py);
     for (name, target, _shared) in targets {

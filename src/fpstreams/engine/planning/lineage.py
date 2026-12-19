@@ -34,7 +34,10 @@ Dependencies: TypeAlias = frozenset[tuple[str, str]] | None
 def _live_expression(expression: Any) -> TypeGuard[RowExpr]:
     """Require the retained expression graph to match the callable that will execute."""
     from fpstreams.core.expressions.row_eval import LazyRowEvaluator
-    from fpstreams.data.tabular.rows import _CANONICAL_ROW_EXPR_CALL, _CANONICAL_ROW_EXPR_CALL_CODE
+    from fpstreams.data.tabular.rows import (
+        _CANONICAL_ROW_EXPR_CALL,
+        _CANONICAL_ROW_EXPR_CALL_CODE,
+    )
 
     return (
         type(expression) is RowExpr
@@ -69,7 +72,9 @@ class _Fields:
             return self.values[name]
         return None if self.default is None else frozenset({(self.default, name)})
 
-    def select(self, selector: Any, *, analysis: RowExprAnalysis | None = None) -> Dependencies:
+    def select(
+        self, selector: Any, *, analysis: RowExprAnalysis | None = None
+    ) -> Dependencies:
         if type(selector) is str:
             return self.resolve(selector.split(".")[0])
         if not _live_expression(selector):
@@ -85,7 +90,9 @@ class _Fields:
                 return None
             pending.extend(_children(node))
         fields = (self.analyze(selector._node) if analysis is None else analysis).fields
-        return None if fields is None else _union([self.resolve(name) for name in fields])
+        return (
+            None if fields is None else _union([self.resolve(name) for name in fields])
+        )
 
 
 def _computed_columns(function: Any) -> tuple[tuple[str, RowExpr], ...] | None:
@@ -124,7 +131,10 @@ def _computed_columns(function: Any) -> tuple[tuple[str, RowExpr], ...] | None:
 
 
 def _map_fields(source: _Fields, operation: MapOp) -> _Fields:
-    from fpstreams.data.tabular.rows import _materialized_rename_spec, _materialized_select_spec
+    from fpstreams.data.tabular.rows import (
+        _materialized_rename_spec,
+        _materialized_select_spec,
+    )
 
     descriptor = _row_stage_descriptor(operation.function)
     if descriptor is None:
@@ -152,7 +162,9 @@ def _map_fields(source: _Fields, operation: MapOp) -> _Fields:
                 values=source.values
                 | {
                     name: source.select(selector, analysis=analysis)
-                    for (name, selector), analysis in zip(columns, analyses, strict=True)
+                    for (name, selector), analysis in zip(
+                        columns, analyses, strict=True
+                    )
                 },
                 excluded=source.excluded - {name for name, _selector in columns},
             )
@@ -202,7 +214,9 @@ def _unary_fields(node: UnaryNode, source: _Fields) -> _Fields:
     return _Fields(analyze=source.analyze, rows=None)
 
 
-def _join_fields(node: JoinNode | SortedJoinNode, left: _Fields, right: _Fields) -> _Fields:
+def _join_fields(
+    node: JoinNode | SortedJoinNode, left: _Fields, right: _Fields
+) -> _Fields:
     # Schemas can be learned from explicit projections, never by sampling rows.
     from fpstreams.data.tabular.join import _join_targets, _shared_join_names
 
@@ -270,7 +284,13 @@ def describe_lineage(root: LogicalNode) -> dict[str, Any]:
         if not visited:
             pending.append((node, True))
             if isinstance(
-                node, (UnaryNode, GroupAggregateNode, SortedGroupAggregateNode, GlobalAggregateNode)
+                node,
+                (
+                    UnaryNode,
+                    GroupAggregateNode,
+                    SortedGroupAggregateNode,
+                    GlobalAggregateNode,
+                ),
             ):
                 pending.append((node.input, False))
             elif isinstance(node, (JoinNode, SortedJoinNode, MergeSortedNode)):
@@ -298,7 +318,10 @@ def describe_lineage(root: LogicalNode) -> dict[str, Any]:
         return (
             None
             if dependencies is None
-            else [{"source": source, "field": name} for source, name in sorted(dependencies)]
+            else [
+                {"source": source, "field": name}
+                for source, name in sorted(dependencies)
+            ]
         )
 
     final = results[id(root)]

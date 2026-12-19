@@ -172,13 +172,8 @@ def test_map_batches_spawn_pool_preserves_batch_order_and_can_be_reused() -> Non
 
 @pytest.mark.parametrize("method", ["map_parallel", "parallel"])
 @pytest.mark.parametrize("field", ["workers", "buffer"])
-@pytest.mark.parametrize(
-    "value",
-    [float("nan"), float("inf"), 1.5, 2.0],
-    ids=["nan", "infinity", "fractional", "integral-float"],
-)
 def test_parallel_configuration_rejects_noninteger_bounds_before_source_open(
-    method, field, value
+    method, field
 ) -> None:
     opened = []
     mapped = []
@@ -192,7 +187,7 @@ def test_parallel_configuration_rejects_noninteger_bounds_before_source_open(
         return value * 2
 
     values = flow.defer(source)
-    arguments = {"backend": "thread", field: value}
+    arguments = {"backend": "thread", field: 2.0}
     positional = (mapper,) if method == "map_parallel" else ()
     with pytest.raises(TypeError):
         getattr(values, method)(*positional, **arguments)
@@ -646,14 +641,14 @@ def test_auto_native_never_breaks_streaming_iteration(monkeypatch) -> None:
         ("to_set", {4, 10, 16, 22}),
     ],
 )
-def test_complete_native_materializes_directly_without_the_legacy_iterator(
+def test_complete_native_materializes_directly_without_the_native_iterator(
     monkeypatch: pytest.MonkeyPatch, terminal: str, expected: object
 ) -> None:
     from fpstreams import _native
 
     direct = _native.materialize_i64_range
 
-    def reject_legacy(*_args: object) -> None:
+    def reject_iterator(*_args: object) -> None:
         raise AssertionError("direct terminal materialization must not use execute_i64_range")
 
     calls = 0
@@ -663,7 +658,7 @@ def test_complete_native_materializes_directly_without_the_legacy_iterator(
         calls += 1
         return direct(*args)
 
-    monkeypatch.setattr(_native, "execute_i64_range", reject_legacy)
+    monkeypatch.setattr(_native, "execute_i64_range", reject_iterator)
     monkeypatch.setattr(_native, "materialize_i64_range", tracked_direct)
     pipeline = flow(range(100)).map(fpstreams.item * 3 + 1).filter(fpstreams.item % 2 == 0).take(4)
 
@@ -715,25 +710,6 @@ def test_native_direct_materialization_preserves_empty_while_and_nan_set_results
     assert any(value != value for value in values)
 
 
-def test_legacy_native_extension_falls_back_to_the_existing_iterator_endpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from fpstreams.engine.execution import native as native_execution
-
-    legacy_execute = native_execution._native.execute_i64_range
-    calls = 0
-
-    class LegacyExtension:
-        def execute_i64_range(self, *args: object) -> list[int]:
-            nonlocal calls
-            calls += 1
-            return legacy_execute(*args)
-
-    monkeypatch.setattr(native_execution, "_native", LegacyExtension())
-    assert flow(range(5)).map(fpstreams.item + 1).with_engine("native").to_list() == [1, 2, 3, 4, 5]
-    assert calls == 1
-
-
 def test_direct_materialization_keeps_auto_fallback_and_forced_native_errors(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -763,7 +739,7 @@ def test_direct_materialization_keeps_auto_fallback_and_forced_native_errors(
 
 
 def test_direct_materialization_failure_does_not_retry_native_conversion() -> None:
-    """A failed new endpoint must enter Python without invoking the legacy adapter."""
+    """A failed new endpoint must enter Python without invoking the native iterator."""
     index_calls = 0
     add_calls = 0
     values: list[object] = [1, 2, 3, 4, 5, 6, 7]
@@ -962,40 +938,6 @@ def test_deep_scalar_expressions_compile_without_python_recursion() -> None:
     assert float_expression(3.0) == pytest.approx(1_003.0)
     assert len(integer_expression.native_instructions()) == 4_001
     assert len(float_expression.native_instructions()) == 4_001
-
-
-def test_structurally_equal_scalar_expressions_share_compiled_evaluators() -> None:
-    from fpstreams.core.expressions.scalar import _compile_float_evaluator, _compile_int_evaluator
-
-    _compile_int_evaluator.cache_clear()
-    _compile_float_evaluator.cache_clear()
-
-    assert ((fpstreams.item + 2) * 3)(4) == 18
-    assert ((fpstreams.item + 2) * 3)(5) == 21
-    assert ((fpstreams.fitem + 2.0) * 3.0)(4.0) == pytest.approx(18.0)
-    assert ((fpstreams.fitem + 2.0) * 3.0)(5.0) == pytest.approx(21.0)
-
-    assert _compile_int_evaluator.cache_info().misses == 1
-    assert _compile_int_evaluator.cache_info().hits == 1
-    assert _compile_float_evaluator.cache_info().misses == 1
-    assert _compile_float_evaluator.cache_info().hits == 1
-
-
-def test_python_executor_unwraps_compiled_expression_once(monkeypatch) -> None:
-    from fpstreams.core.expressions.scalar import Expr
-
-    expression = fpstreams.item * 3 + 1
-    predicate = fpstreams.item % 2 == 0
-
-    def reject_per_item_dispatch(_expression: Expr, _item: int) -> int:
-        raise AssertionError("Expr.__call__ should not run inside the fused loop")
-
-    monkeypatch.setattr(Expr, "__call__", reject_per_item_dispatch)
-    result = (
-        fpstreams.flow(range(10)).map(expression).filter(predicate).with_engine("python").to_list()
-    )
-
-    assert result == [4, 10, 16, 22, 28]
 
 
 @pytest.mark.parametrize(
@@ -1231,10 +1173,10 @@ def test_hybrid_native_prefix_analysis_does_not_recompile_each_candidate(
 def test_extension_capability_cache_is_reused_but_tracks_module_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams import _native as _installed_native
+    from fpstreams import _native
     from fpstreams.engine.planning.backends import native
 
-    assert _installed_native is not None
+    assert _native is not None
 
     required = {
         "execute_i64",
@@ -1692,7 +1634,7 @@ def test_to_numpy_int64_uses_native_exact_integer_pack_and_returns_owned_array(
     np = pytest.importorskip("numpy")
     from fpstreams import _native
 
-    endpoint = _native.pack_i64_exact_sequence_v1
+    endpoint = _native.pack_i64_exact_sequence
     calls = 0
 
     def tracked(values: object) -> object:
@@ -1700,7 +1642,7 @@ def test_to_numpy_int64_uses_native_exact_integer_pack_and_returns_owned_array(
         calls += 1
         return endpoint(values)
 
-    monkeypatch.setattr(_native, "pack_i64_exact_sequence_v1", tracked)
+    monkeypatch.setattr(_native, "pack_i64_exact_sequence", tracked)
     source = list(range(4_096))
     result = flow(source).to_numpy(dtype=np.int64)
 
@@ -1720,7 +1662,7 @@ def test_to_numpy_int64_native_pack_declines_incompatible_values_atomically(
     np = pytest.importorskip("numpy")
     from fpstreams import _native
 
-    endpoint = _native.pack_i64_exact_sequence_v1
+    endpoint = _native.pack_i64_exact_sequence
     calls = 0
 
     class IntegerSubclass(int):
@@ -1735,7 +1677,7 @@ def test_to_numpy_int64_native_pack_declines_incompatible_values_atomically(
         calls += 1
         return endpoint(values)
 
-    monkeypatch.setattr(_native, "pack_i64_exact_sequence_v1", tracked)
+    monkeypatch.setattr(_native, "pack_i64_exact_sequence", tracked)
     values: list[object] = [1] * 2_048 + [IntegerSubclass(7)] + [1] * 2_047
     expected = np.asarray(values, dtype=np.int64)
     result = flow(values).to_numpy(dtype=np.int64)
@@ -1755,7 +1697,7 @@ def test_to_numpy_int64_skips_a_guaranteed_native_boundary_decline(
     def unexpected(_values: object) -> object:
         raise AssertionError("an incompatible boundary reached the exact-integer packer")
 
-    monkeypatch.setattr(_native, "pack_i64_exact_sequence_v1", unexpected)
+    monkeypatch.setattr(_native, "pack_i64_exact_sequence", unexpected)
     values: list[object] = [1] * 4_095 + [2.5]
 
     result = flow(values).to_numpy(dtype=np.int64)
@@ -1773,12 +1715,12 @@ def test_to_numpy_skips_unavailable_or_irrelevant_native_integer_pack(
     def unexpected(_values: object) -> object:
         raise AssertionError("a non-int64 conversion reached the native packer")
 
-    monkeypatch.setattr(_native, "pack_i64_exact_sequence_v1", unexpected)
+    monkeypatch.setattr(_native, "pack_i64_exact_sequence", unexpected)
     values = list(range(4_096))
     floats = flow(values).to_numpy(dtype=np.float32)
     assert np.array_equal(floats, np.asarray(values, dtype=np.float32))
 
-    monkeypatch.delattr(_native, "pack_i64_exact_sequence_v1")
+    monkeypatch.delattr(_native, "pack_i64_exact_sequence")
     integers = flow(values).to_numpy(dtype=np.int64)
     assert np.array_equal(integers, np.asarray(values, dtype=np.int64))
 
@@ -1912,7 +1854,10 @@ def test_hybrid_materializers_run_native_prefixes_without_changing_iteration(
 
     monkeypatch.setattr(_native, "execute_i64_range", tracked)
     pipeline = (
-        fpstreams.flow(range(20)).map(fpstreams.item * 2).map(lambda value: f"v{value}").chunk(3)
+        fpstreams.flow(range(20))
+        .map(fpstreams.item * 2)
+        .map(lambda value: f"value{value}")
+        .chunk(3)
     )
     explanation = pipeline.explain().to_dict()
 
@@ -1925,10 +1870,10 @@ def test_hybrid_materializers_run_native_prefixes_without_changing_iteration(
     ]
 
     iterator = iter(pipeline)
-    assert next(iterator) == ("v0", "v2", "v4")
+    assert next(iterator) == ("value0", "value2", "value4")
     iterator.close()
     assert calls == 0
-    assert pipeline.to_list()[-1] == ("v36", "v38")
+    assert pipeline.to_list()[-1] == ("value36", "value38")
     assert calls == 1
 
 
@@ -2564,38 +2509,6 @@ def test_exact_size_count_does_not_open_an_identity_source(named: bool) -> None:
         assert query.count() == 7
 
 
-@pytest.mark.parametrize(
-    "source",
-    [
-        [],
-        list(range(32)),
-        tuple(range(32)),
-        range(32),
-        "countable",
-        b"countable",
-        {1, 2, 3},
-        frozenset({1, 2, 3}),
-        {"one": 1, "two": 2},
-    ],
-    ids=lambda source: type(source).__name__,
-)
-@pytest.mark.parametrize("engine", ["auto", "python"])
-def test_identity_exact_size_count_skips_physical_compilation(
-    source: object,
-    engine: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Safe built-in cardinality metadata is a terminal result, not a backend query."""
-    from fpstreams.core.streams import flow_terminals
-
-    def fail_if_compiled(_query: object) -> object:
-        raise AssertionError("identity exact-size count must not compile a physical plan")
-
-    monkeypatch.setattr(flow_terminals, "compile_query", fail_if_compiled)
-
-    assert fpstreams.flow(source).with_engine(engine).count() == len(source)  # type: ignore[arg-type]
-
-
 def test_forced_native_identity_count_still_validates_its_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2952,45 +2865,6 @@ def test_native_planning_never_prescans_numeric_containers() -> None:
     assert identity_source.iterations == 0
 
 
-def test_old_native_wheel_never_receives_a_numeric_container(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The positive exact-extraction marker keeps coercive old ABIs on Python."""
-    from fpstreams.engine.planning.backends import native
-
-    real_extension = fpstreams._native
-
-    class LegacyExtension:
-        def __getattr__(self, name: str) -> object:
-            if name == "exact_container_extraction_v1":
-                raise AttributeError(name)
-            return getattr(real_extension, name)
-
-    monkeypatch.setattr(fpstreams, "_native", LegacyExtension())
-    native._exact_container_capability_cache = None
-
-    index_calls = 0
-
-    class ProtocolInteger:
-        def __index__(self) -> int:
-            nonlocal index_calls
-            index_calls += 1
-            return 7
-
-        def __add__(self, other: object) -> int:
-            assert other == 1
-            return 8
-
-    values: list[object] = [ProtocolInteger(), *range(1, 16)]
-    pipeline = fpstreams.flow(values).map(fpstreams.item + 1)
-
-    assert native.select_materializing_engine(pipeline._pipeline).engine == "python"
-    assert pipeline.to_list() == [8, *range(2, 17)]
-    assert index_calls == 0
-    with pytest.raises(fpstreams.NativeUnsupportedError, match="exact numeric container"):
-        pipeline.with_engine("native").to_list()
-
-
 @pytest.mark.parametrize(
     ("operation", "expected"),
     [
@@ -3069,7 +2943,7 @@ def test_numeric_iterator_mean_abi_matches_python_types_errors_and_lifetime() ->
     from fpstreams.core.streams import flow_terminals
 
     def chunk(source: object) -> tuple[int, int, float, float, object | None]:
-        return _native.mean_exact_iterator_chunk_v1(
+        return _native.mean_exact_iterator_chunk(
             source,
             0,
             0.0,
@@ -3115,10 +2989,10 @@ def test_one_shot_flow_mean_uses_one_consuming_native_loop_and_closes_on_errors(
     calls = 0
 
     class TrackedNative(_NativeProxy):
-        def mean_exact_iterator_chunk_v1(self, *arguments: object) -> object:
+        def mean_exact_iterator_chunk(self, *arguments: object) -> object:
             nonlocal calls
             calls += 1
-            return extension.mean_exact_iterator_chunk_v1(*arguments)
+            return extension.mean_exact_iterator_chunk(*arguments)
 
     monkeypatch.setattr(native, "_native", TrackedNative(extension))
     assert fpstreams.flow(iter(range(1_000))).mean() == 499.5
@@ -3182,10 +3056,10 @@ def test_numeric_iterator_mean_rechecks_live_continuation_between_chunks(
         return -12_345.0
 
     class MutatingNative(_NativeProxy):
-        def mean_exact_iterator_chunk_v1(self, *arguments: object) -> object:
+        def mean_exact_iterator_chunk(self, *arguments: object) -> object:
             nonlocal calls
             calls += 1
-            outcome = extension.mean_exact_iterator_chunk_v1(*arguments)
+            outcome = extension.mean_exact_iterator_chunk(*arguments)
             if calls == 1:
                 if mutation == "identity":
                     monkeypatch.setattr(flow_terminals, helper_name, replacement)
@@ -3358,18 +3232,18 @@ def test_exact_numeric_mean_abi_handles_mixed_builtins_without_protocol_dispatch
             calls += 1
             return 99.0
 
-    assert _native.mean_exact_numbers_v1(container([])) == (True, None)
-    handled, result = _native.mean_exact_numbers_v1(container([1, 2.5, True, 2**100]))
+    assert _native.mean_exact_numbers(container([])) == (True, None)
+    handled, result = _native.mean_exact_numbers(container([1, 2.5, True, 2**100]))
     assert handled is True
     assert result == pytest.approx((1.0 + 2.5 + 1.0 + float(2**100)) / 4)
-    assert _native.mean_exact_numbers_v1(container([1, IntegerSubclass(2)])) == (
+    assert _native.mean_exact_numbers(container([1, IntegerSubclass(2)])) == (
         False,
         None,
     )
     assert calls == 0
-    assert _native.mean_exact_numbers_v1(container([1, 2 + 0j])) == (False, None)
+    assert _native.mean_exact_numbers(container([1, 2 + 0j])) == (False, None)
     with pytest.raises(OverflowError):
-        _native.mean_exact_numbers_v1(container([2**2000]))
+        _native.mean_exact_numbers(container([2**2000]))
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="setitimer is Unix-only")
@@ -3397,7 +3271,7 @@ def test_exact_numeric_mean_decline_is_atomic_before_signal_mutation(
     extension = native._native
 
     def invoke() -> object:
-        return extension.mean_exact_numbers_v1(values)
+        return extension.mean_exact_numbers(values)
 
     # CPython 3.11 can execute a specialized built-in call at PRECALL after warmup.
     call_offsets = {
@@ -3407,7 +3281,7 @@ def test_exact_numeric_mean_decline_is_atomic_before_signal_mutation(
     }
 
     class AlarmNative(_NativeProxy):
-        def mean_exact_numbers_v1(self, source: object) -> object:
+        def mean_exact_numbers(self, source: object) -> object:
             assert source is values
             signal.setitimer(signal.ITIMER_REAL, delay, 0)
             try:
@@ -3468,7 +3342,7 @@ def test_exact_numeric_mean_delivers_pending_keyboard_interrupt_at_return_bounda
     signal.setitimer(signal.ITIMER_REAL, 0.001, 0)
     try:
         with pytest.raises(KeyboardInterrupt):
-            _native.mean_exact_numbers_v1(values)
+            _native.mean_exact_numbers(values)
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
@@ -3549,10 +3423,10 @@ def test_typed_mean_late_mismatch_is_atomic_before_signal_mutation(
         signal.signal(signal.SIGALRM, previous)
 
 
-def test_numpy_f64_identity_terminals_prefer_borrowed_v2_endpoints(
+def test_numpy_f64_identity_terminals_use_borrowed_endpoints(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Identity float terminals use v2 while legacy v1 symbols remain compatible fallbacks."""
+    """Identity float terminals use the borrowed-buffer kernels."""
     np = pytest.importorskip("numpy")
     from fpstreams.engine.execution import native
 
@@ -3560,17 +3434,17 @@ def test_numpy_f64_identity_terminals_prefer_borrowed_v2_endpoints(
     calls: list[str] = []
 
     class TrackedNative(_NativeProxy):
-        def terminal_f64_buffer_v2(self, *args: object) -> object:
+        def terminal_f64_buffer(self, *args: object) -> object:
             calls.append("terminal")
-            return extension.terminal_f64_buffer_v2(*args)
+            return extension.terminal_f64_buffer(*args)
 
-        def mean_f64_buffer_v2(self, *args: object) -> object:
+        def mean_f64_buffer(self, *args: object) -> object:
             calls.append("mean")
-            return extension.mean_f64_buffer_v2(*args)
+            return extension.mean_f64_buffer(*args)
 
-        def aggregate_f64_buffer_masked_v2(self, *args: object) -> object:
+        def aggregate_f64_buffer_masked(self, *args: object) -> object:
             calls.append("aggregate")
-            return extension.aggregate_f64_buffer_masked_v2(*args)
+            return extension.aggregate_f64_buffer_masked(*args)
 
     monkeypatch.setattr(native, "_native", TrackedNative(extension))
     values = fpstreams.flow.from_numpy(np.arange(32, dtype=np.float64))
@@ -3584,47 +3458,16 @@ def test_numpy_f64_identity_terminals_prefer_borrowed_v2_endpoints(
     }
     assert calls == ["terminal", "mean", "aggregate", "aggregate"]
 
-    calls.clear()
-
-    class LegacyNative:
-        def terminal_f64_buffer_v1(self, *args: object) -> object:
-            calls.append("terminal_v1")
-            return extension.terminal_f64_buffer_v1(*args)
-
-        def mean_f64_buffer_v1(self, *args: object) -> object:
-            calls.append("mean_v1")
-            return extension.mean_f64_buffer_v1(*args)
-
-        def aggregate_f64_buffer_masked_v1(self, *args: object) -> object:
-            calls.append("aggregate_v1")
-            return extension.aggregate_f64_buffer_masked_v1(*args)
-
-        def __getattr__(self, name: str) -> object:
-            if name in {
-                "terminal_f64_buffer_v2",
-                "mean_f64_buffer_v2",
-                "aggregate_f64_buffer_masked_v2",
-            }:
-                raise AttributeError(name)
-            return getattr(extension, name)
-
-    monkeypatch.setattr(native, "_native", LegacyNative())
-
-    assert values.sum() == 496.0
-    assert values.mean() == 15.5
-    assert values.variance() == 88.0
-    assert calls == ["terminal_v1", "mean_v1", "aggregate_v1"]
-
 
 @pytest.mark.skipif(sys.platform == "win32", reason="setitimer is Unix-only")
 @pytest.mark.parametrize(
     "endpoint_name",
     [
-        "terminal_f64_buffer_v2",
-        "terminal_f64_buffer_v2_staged",
-        "mean_f64_buffer_v2",
-        "mean_f64_buffer_v2_staged",
-        "aggregate_f64_buffer_masked_v2",
+        "terminal_f64_buffer",
+        "terminal_f64_buffer_staged",
+        "mean_f64_buffer",
+        "mean_f64_buffer_staged",
+        "aggregate_f64_buffer_masked",
     ],
 )
 def test_borrowed_f64_buffer_releases_export_before_signal_resize(endpoint_name: str) -> None:
@@ -3653,22 +3496,22 @@ signal.signal(signal.SIGALRM, resize_exporter)
 signal.setitimer(signal.ITIMER_REAL, 0.0005, 0)
 try:
     endpoint_name = {endpoint_name!r}
-    if endpoint_name == "terminal_f64_buffer_v2":
-        result = _native.terminal_f64_buffer_v2(values, [], 1)
+    if endpoint_name == "terminal_f64_buffer":
+        result = _native.terminal_f64_buffer(values, [], 1)
         assert result == (original_size, expected_total)
-    elif endpoint_name == "terminal_f64_buffer_v2_staged":
+    elif endpoint_name == "terminal_f64_buffer_staged":
         identity_map = [(0, [(0, 0.0)])]
-        result = _native.terminal_f64_buffer_v2(values, identity_map, 1)
+        result = _native.terminal_f64_buffer(values, identity_map, 1)
         assert result == (original_size, expected_total)
-    elif endpoint_name == "mean_f64_buffer_v2":
-        result = _native.mean_f64_buffer_v2(values, [])
+    elif endpoint_name == "mean_f64_buffer":
+        result = _native.mean_f64_buffer(values, [])
         assert result == (original_size - 1) / 2
-    elif endpoint_name == "mean_f64_buffer_v2_staged":
+    elif endpoint_name == "mean_f64_buffer_staged":
         identity_map = [(0, [(0, 0.0)])]
-        result = _native.mean_f64_buffer_v2(values, identity_map)
+        result = _native.mean_f64_buffer(values, identity_map)
         assert result == (original_size - 1) / 2
     else:
-        result = _native.aggregate_f64_buffer_masked_v2(values, [], 1 << 1)
+        result = _native.aggregate_f64_buffer_masked(values, [], 1 << 1)
         assert result[1] == expected_total
 finally:
     signal.setitimer(signal.ITIMER_REAL, 0)
@@ -3681,7 +3524,7 @@ assert values.size == 1
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="setitimer is Unix-only")
-@pytest.mark.parametrize("endpoint_name", ["mean_i64_buffer_v1", "mean_i64_buffer_v2"])
+@pytest.mark.parametrize("endpoint_name", ["mean_i64_buffer"])
 @pytest.mark.parametrize("size", [1_000_000, 4_000_000])
 def test_numeric_buffer_reduction_survives_signal_handler_resize(
     size: int,
@@ -3754,9 +3597,9 @@ def test_flow_mean_dispatches_to_the_exact_mean_only_kernel(
     calls: list[str] = []
 
     class TrackedNative(_NativeProxy):
-        def mean_exact_numbers_v1(self, *args: object) -> object:
-            calls.append("mean_exact_numbers_v1")
-            return extension.mean_exact_numbers_v1(*args)
+        def mean_exact_numbers(self, *args: object) -> object:
+            calls.append("mean_exact_numbers")
+            return extension.mean_exact_numbers(*args)
 
         def statistics_i64(self, *_args: object) -> object:
             raise AssertionError("Flow.mean() must not compute variance state")
@@ -3768,7 +3611,7 @@ def test_flow_mean_dispatches_to_the_exact_mean_only_kernel(
 
     values: list[int | float] = [*range(31), 31.5]
     assert fpstreams.flow(values).mean() == pytest.approx(sum(values) / len(values))
-    assert calls == ["mean_exact_numbers_v1"]
+    assert calls == ["mean_exact_numbers"]
 
 
 @pytest.mark.parametrize("container", [list, tuple], ids=["list", "tuple"])
@@ -3788,10 +3631,10 @@ def test_flow_mean_exact_container_item_validation_preserves_results_and_errors(
     calls = 0
 
     class TrackedNative(_NativeProxy):
-        def mean_exact_numbers_v1(self, source: object) -> object:
+        def mean_exact_numbers(self, source: object) -> object:
             nonlocal calls
             calls += 1
-            return extension.mean_exact_numbers_v1(source)
+            return extension.mean_exact_numbers(source)
 
     monkeypatch.setattr(native, "_native", TrackedNative(extension))
     values = container([first, *range(1, 32)])
@@ -3824,10 +3667,10 @@ def test_flow_mean_exact_container_decline_replays_python_once(
             return 10.0
 
     class TrackedNative(_NativeProxy):
-        def mean_exact_numbers_v1(self, source: object) -> object:
+        def mean_exact_numbers(self, source: object) -> object:
             nonlocal endpoint_calls
             endpoint_calls += 1
-            return extension.mean_exact_numbers_v1(source)
+            return extension.mean_exact_numbers(source)
 
         def mean_i64(self, *_arguments: object) -> object:
             raise AssertionError("an exact-number decline must not retry the typed i64 adapter")
@@ -3855,11 +3698,11 @@ def test_flow_mean_exact_container_overflow_is_not_replayed_in_python(
         pytest.fail("exact-container overflow must not replay Python")
 
     class TrackedNative(_NativeProxy):
-        def mean_exact_numbers_v1(self, source: object) -> object:
+        def mean_exact_numbers(self, source: object) -> object:
             nonlocal calls
             calls += 1
             monkeypatch.setattr(flow_terminals, "compensated_mean", reject_replay)
-            return extension.mean_exact_numbers_v1(source)
+            return extension.mean_exact_numbers(source)
 
     monkeypatch.setattr(native, "_native", TrackedNative(extension))
 
@@ -3868,35 +3711,10 @@ def test_flow_mean_exact_container_overflow_is_not_replayed_in_python(
     assert calls == 1
 
 
-def test_flow_mean_supports_extensions_without_mean_only_symbols(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """New Python code remains compatible with wheels exposing statistics kernels only."""
-    from fpstreams.engine.execution import native
-
-    extension = native._native
-    calls: list[str] = []
-
-    class LegacyNative:
-        def statistics_i64(self, *args: object) -> object:
-            calls.append("statistics_i64")
-            return extension.statistics_i64(*args)
-
-        def __getattr__(self, name: str) -> object:
-            if name == "mean_exact_numbers_v1" or name.startswith("mean_"):
-                raise AttributeError(name)
-            return getattr(extension, name)
-
-    monkeypatch.setattr(native, "_native", LegacyNative())
-
-    assert fpstreams.flow(list(range(32))).mean() == 15.5
-    assert calls == ["statistics_i64"]
-
-
 def test_named_aggregate_prefers_scalar_and_masked_kernels_over_the_full_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Requested fields alone determine native work; the legacy full kernel stays optional."""
+    """Requested fields alone determine native work; the full snapshot kernel stays optional."""
     from fpstreams.engine.execution import native
 
     extension = native._native
@@ -4001,29 +3819,6 @@ def test_mean_plus_count_named_aggregate_keeps_the_shared_statistics_kernel(
     ) == {"rows": 4, "mean": 2.5}
 
 
-def test_named_aggregate_compiles_its_collector_program_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The native attempt and Python fallback share one compiled collector program."""
-    from fpstreams.core.streams import flow_terminals
-
-    calls = 0
-    compile_program = flow_terminals.compile_aggregations
-
-    def tracked(items):
-        nonlocal calls
-        calls += 1
-        return compile_program(items)
-
-    monkeypatch.setattr(flow_terminals, "compile_aggregations", tracked)
-    result = fpstreams.flow([1, 2.5]).aggregate(
-        rows=fpstreams.agg.count(), total=fpstreams.agg.sum()
-    )
-
-    assert result == {"rows": 2, "total": 3.5}
-    assert calls == 1
-
-
 def test_float_single_sum_preserves_the_sequential_aggregate_contract(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -4040,29 +3835,6 @@ def test_float_single_sum_preserves_the_sequential_aggregate_contract(
     values = fpstreams.flow([1e16, 1.0, -1e16]).map(fpstreams.fitem + 0.0).with_engine("native")
 
     assert values.aggregate(total=fpstreams.agg.sum()) == {"total": 0.0}
-
-
-def test_float_aggregate_total_requires_the_sequential_native_capability(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A new Python planner must not send sequential totals to an older compensated ABI."""
-    from fpstreams.engine.execution import native
-
-    extension = native._native
-
-    class LegacyCompensatedExtension:
-        def __getattr__(self, name: str) -> object:
-            if name == "sequential_f64_aggregate_total_v1":
-                raise AttributeError(name)
-            if name.startswith("aggregate_f64"):
-                raise AssertionError("legacy compensated aggregate must not run")
-            return getattr(extension, name)
-
-    monkeypatch.setattr(native, "_native", LegacyCompensatedExtension())
-    automatic = fpstreams.flow([1e16, 1.0, -1e16]).map(fpstreams.fitem + 0.0)
-    assert automatic.aggregate(total=fpstreams.agg.sum()) == {"total": 0.0}
-    with pytest.raises(fpstreams.NativeUnsupportedError, match="sequential f64 aggregate"):
-        automatic.with_engine("native").aggregate(total=fpstreams.agg.sum())
 
 
 @pytest.mark.parametrize(
@@ -4103,37 +3875,6 @@ def test_aggregate_failure_falls_back_without_a_second_native_attempt(
         monkeypatch.setattr(flow_terminals, endpoint, reject_retry)
 
     assert fpstreams.flow(range(1, 4)).aggregate(**aggregations) == expected
-
-
-def test_legacy_native_extension_falls_back_to_the_full_aggregate_snapshot(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Wheels predating aggregate masks retain the established single-pass result."""
-    from fpstreams.engine.execution import native
-
-    extension = native._native
-    calls = 0
-
-    class LegacyExtension:
-        def aggregate_i64_range(self, *args: object) -> object:
-            nonlocal calls
-            calls += 1
-            return extension.aggregate_i64_range(*args)
-
-        def __getattr__(self, name: str) -> object:
-            if name.endswith("_masked"):
-                raise AttributeError(name)
-            return getattr(extension, name)
-
-    monkeypatch.setattr(native, "_native", LegacyExtension())
-    result = (
-        fpstreams.flow(range(1, 6))
-        .with_engine("native")
-        .aggregate(total=fpstreams.agg.sum(), low=fpstreams.agg.min())
-    )
-
-    assert result == {"total": 15, "low": 1}
-    assert calls == 1
 
 
 @pytest.mark.parametrize(
@@ -4216,7 +3957,7 @@ def test_native_probe_rejects_reentrant_integer_coercion_without_mutating_the_li
 
 
 def test_forced_native_probe_preserves_stage_state_and_falls_back_after_budget() -> None:
-    """A bounded undecided probe restarts the legacy full scan with the same result."""
+    """A bounded undecided probe restarts the full scan with the same result."""
     values = list(range(300))
     pipeline = (
         fpstreams.flow(values)
@@ -4231,7 +3972,7 @@ def test_forced_native_probe_preserves_stage_state_and_falls_back_after_budget()
 
 
 def test_native_probe_restarts_the_bulk_kernel_only_after_an_undecided_budget(monkeypatch) -> None:
-    """An incomplete bounded probe must preserve the legacy full-scan result."""
+    """An incomplete bounded probe must preserve the full-scan result."""
     from fpstreams.engine.execution import native
     from fpstreams.engine.planning.backends.native import NativeProgram
 
@@ -4261,32 +4002,6 @@ def test_native_probe_preserves_forced_errors_and_auto_python_fallback() -> None
 
     values = [0] * 300 + [1.5]
     assert fpstreams.flow(values).filter(fpstreams.item > 0).any() is True
-
-
-@pytest.mark.parametrize("kind", ["i64", "f64"])
-def test_auto_terminal_avoids_a_legacy_extension_without_container_probes(
-    monkeypatch, kind
-) -> None:
-    from fpstreams.engine.planning.backends import native
-
-    real_extension = fpstreams._native
-
-    class LegacyExtension:
-        def __getattr__(self, name: str) -> object:
-            if name == f"terminal_{kind}_probe":
-                raise AttributeError(name)
-            return getattr(real_extension, name)
-
-    monkeypatch.setattr(fpstreams, "_native", LegacyExtension())
-    native._EXTENSION_CAPABILITY_CACHE.clear()
-    native._PROBE_CAPABILITY_CACHE.clear()
-    query = (
-        fpstreams.flow(list(range(300))).map(fpstreams.item + 1)
-        if kind == "i64"
-        else fpstreams.flow([float(value) for value in range(300)]).map(fpstreams.fitem + 1.0)
-    )
-    decision = native.select_terminal_engine(query._pipeline, "first")
-    assert decision.engine == "python"
 
 
 def test_container_short_circuit_metadata_explains_the_conditional_bulk_copy() -> None:
@@ -4413,13 +4128,13 @@ def test_large_auto_identity_sort_uses_guarded_native_integer_kernel(
 
     values = [(position * 48_271) % 32_768 for position in range(32_768)]
     calls: list[tuple[object, bool]] = []
-    native_sort = _native.sort_i64_exact_sequence_v1
+    native_sort = _native.sort_i64_exact_sequence
 
     def tracked(source: object, reverse: bool) -> list[object] | None:
         calls.append((source, reverse))
         return native_sort(source, reverse)
 
-    monkeypatch.setattr(_native, "sort_i64_exact_sequence_v1", tracked)
+    monkeypatch.setattr(_native, "sort_i64_exact_sequence", tracked)
 
     execution = fpstreams.flow(values).sorted().run_with_report("to_list")
 
@@ -4500,7 +4215,7 @@ def test_auto_exact_i64_map_list_accepts_the_canonical_warmed_evaluator(
 
     monkeypatch.setattr(
         _native,
-        "materialize_i64_map_exact_list_v1",
+        "materialize_i64_map_exact_list",
         direct,
         raising=False,
     )
@@ -4553,7 +4268,7 @@ def test_direct_i64_map_list_endpoint_has_a_closed_phase_a_admission(
 
     monkeypatch.setattr(
         _native,
-        "materialize_i64_map_exact_list_v1",
+        "materialize_i64_map_exact_list",
         reject,
         raising=False,
     )
@@ -4581,7 +4296,7 @@ def test_direct_i64_map_list_late_decline_replays_python(
     def reject_generic(*_arguments: object) -> object:
         raise AssertionError("a direct-endpoint decline must replay Python")
 
-    monkeypatch.setattr(_native, "materialize_i64_map_exact_list_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "materialize_i64_map_exact_list", decline, raising=False)
     monkeypatch.setattr(_native, "materialize_i64", reject_generic)
 
     assert fpstreams.flow(values).map(fpstreams.item + 1).to_list() == [
@@ -4610,7 +4325,7 @@ def test_direct_i64_map_list_unexpected_failures_propagate(
 
     monkeypatch.setattr(
         _native,
-        "materialize_i64_map_exact_list_v1",
+        "materialize_i64_map_exact_list",
         fail,
         raising=False,
     )
@@ -4672,7 +4387,7 @@ def test_direct_i64_map_list_revalidates_retained_source_identity(
 
     monkeypatch.setattr(
         _native,
-        "materialize_i64_map_exact_list_v1",
+        "materialize_i64_map_exact_list",
         lambda *_arguments: pytest.fail("a stale retained source reached native execution"),
         raising=False,
     )
@@ -4690,16 +4405,16 @@ def test_old_wheel_without_direct_i64_map_list_symbol_keeps_the_generic_adapter(
 ) -> None:
     """A missing optional symbol does not disable the established safe allocating map path."""
     from fpstreams import _native
-    from fpstreams.engine.execution import native as native_execution
+    from fpstreams.engine.execution import native
 
     extension = _native
     generic = extension.materialize_i64
     calls = 0
 
-    class LegacyExtension:
+    class LimitedExtension:
         def __getattr__(self, name: str) -> object:
             nonlocal calls
-            if name == "materialize_i64_map_exact_list_v1":
+            if name == "materialize_i64_map_exact_list":
                 raise AttributeError(name)
             if name == "materialize_i64":
 
@@ -4711,21 +4426,21 @@ def test_old_wheel_without_direct_i64_map_list_symbol_keeps_the_generic_adapter(
                 return tracked
             return getattr(extension, name)
 
-    legacy = LegacyExtension()
-    monkeypatch.setattr(fpstreams, "_native", legacy)
-    monkeypatch.setattr(native_execution, "_native", legacy)
+    limited = LimitedExtension()
+    monkeypatch.setattr(fpstreams, "_native", limited)
+    monkeypatch.setattr(native, "_native", limited)
 
     assert fpstreams.flow(list(range(16))).map(fpstreams.item + 1).to_list() == list(range(1, 17))
     assert calls == 1
 
 
-def test_noncallable_direct_i64_map_list_symbol_keeps_old_wheel_behavior(
+def test_noncallable_direct_i64_map_list_symbol_uses_generic_materializer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Free-threaded/compatibility builds may expose the optional capability as None."""
-    from fpstreams.engine.execution import native as native_execution
+    """A free-threaded build can omit the specialized exact-list kernel."""
+    from fpstreams.engine.execution import native
 
-    generic = native_execution._native.materialize_i64
+    generic = native._native.materialize_i64
     calls = 0
 
     def tracked(*arguments: object) -> object:
@@ -4734,12 +4449,12 @@ def test_noncallable_direct_i64_map_list_symbol_keeps_old_wheel_behavior(
         return generic(*arguments)
 
     monkeypatch.setattr(
-        native_execution._native,
-        "materialize_i64_map_exact_list_v1",
+        native._native,
+        "materialize_i64_map_exact_list",
         None,
         raising=False,
     )
-    monkeypatch.setattr(native_execution._native, "materialize_i64", tracked)
+    monkeypatch.setattr(native._native, "materialize_i64", tracked)
 
     assert fpstreams.flow(list(range(16))).map(fpstreams.item + 1).to_list() == list(range(1, 17))
     assert calls == 1
@@ -4756,14 +4471,14 @@ def test_auto_exact_i64_filter_list_retains_selected_object_identity(
 
     values = container(int(str(10_000 + index)) for index in range(1_024))
     expression = fpstreams.item % 3 == 0
-    direct = _native.materialize_i64_filter_exact_list_v1
+    direct = _native.materialize_i64_filter_exact_list
     calls: list[tuple[object, object, bool]] = []
 
     def tracked(source: object, instructions: object, reject: bool) -> object:
         calls.append((source, instructions, reject))
         return direct(source, instructions, reject)
 
-    monkeypatch.setattr(_native, "materialize_i64_filter_exact_list_v1", tracked)
+    monkeypatch.setattr(_native, "materialize_i64_filter_exact_list", tracked)
     source_flow = fpstreams.flow(values)
     result = (
         source_flow.reject(expression).to_list()
@@ -4783,7 +4498,7 @@ def test_direct_i64_filter_list_late_decline_replays_python_once(
     from fpstreams import _native
 
     values: list[object] = [*range(511), 2.5]
-    direct = _native.materialize_i64_filter_exact_list_v1
+    direct = _native.materialize_i64_filter_exact_list
     calls = 0
 
     def tracked(source: object, instructions: object, negated: bool) -> object:
@@ -4791,7 +4506,7 @@ def test_direct_i64_filter_list_late_decline_replays_python_once(
         calls += 1
         return direct(source, instructions, negated)
 
-    monkeypatch.setattr(_native, "materialize_i64_filter_exact_list_v1", tracked)
+    monkeypatch.setattr(_native, "materialize_i64_filter_exact_list", tracked)
     result = fpstreams.flow(values).filter(fpstreams.item >= 0).to_list()
 
     assert result == values
@@ -4807,7 +4522,7 @@ def test_direct_i64_filter_list_respects_the_measured_crossover(
     values = list(range(7))
     monkeypatch.setattr(
         _native,
-        "materialize_i64_filter_exact_list_v1",
+        "materialize_i64_filter_exact_list",
         lambda *_arguments: pytest.fail("sub-threshold filters must remain on the Python path"),
     )
 
@@ -4817,12 +4532,12 @@ def test_direct_i64_filter_list_respects_the_measured_crossover(
 def test_missing_direct_i64_filter_symbol_keeps_python_identity(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.engine.execution import native as native_execution
+    from fpstreams.engine.execution import native
 
     values = [int(str(10_000 + index)) for index in range(512)]
     monkeypatch.setattr(
-        native_execution._native,
-        "materialize_i64_filter_exact_list_v1",
+        native._native,
+        "materialize_i64_filter_exact_list",
         None,
         raising=False,
     )

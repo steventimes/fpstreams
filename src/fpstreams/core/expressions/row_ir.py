@@ -205,7 +205,11 @@ def analyze_row_node(root: Any) -> RowExprAnalysis:
             analyses = [results[id(child)] for child in children]
             fields: frozenset[str] | None = frozenset()
             for child in analyses:
-                fields = None if fields is None or child.fields is None else fields | child.fields
+                fields = (
+                    None
+                    if fields is None or child.fields is None
+                    else fields | child.fields
+                )
             opaque = any(child.opaque for child in analyses)
             if isinstance(node, Field):
                 fields = frozenset({node.name})
@@ -216,15 +220,23 @@ def analyze_row_node(root: Any) -> RowExprAnalysis:
             if isinstance(node, PythonUDF):
                 fields, opaque = None, True
             deterministic = (
-                AnalysisTruth.YES if isinstance(node, Literal) else AnalysisTruth.UNKNOWN
+                AnalysisTruth.YES
+                if isinstance(node, Literal)
+                else AnalysisTruth.UNKNOWN
             )
-            pure = AnalysisTruth.YES if isinstance(node, Literal) else AnalysisTruth.UNKNOWN
+            pure = (
+                AnalysisTruth.YES
+                if isinstance(node, Literal)
+                else AnalysisTruth.UNKNOWN
+            )
             if any(child.deterministic is AnalysisTruth.NO for child in analyses):
                 deterministic = AnalysisTruth.NO
             if any(child.pure is AnalysisTruth.NO for child in analyses):
                 pure = AnalysisTruth.NO
             null_behavior = (
-                NullBehavior.COALESCES if isinstance(node, Coalesce) else NullBehavior.PYTHON
+                NullBehavior.COALESCES
+                if isinstance(node, Coalesce)
+                else NullBehavior.PYTHON
             )
             results[key] = RowExprAnalysis(
                 fields,

@@ -30,13 +30,10 @@ and [adjacent-run Collector reduction](reference/flow.md#reduce-adjacent-runs-wi
 [Versioned report export](user-guide/execution-reports.md#metadata-export-unreleased)
 supports JSON storage and caller-managed metadata integration.
 
-Version 2.5.0 includes a static averaging result-type correction with an
-explicit migration path. The references cover
+The references cover
 [typed async folds](reference/async_flow.md#explicit-asynchronous-accumulator-contract-250),
 [explicit averaging](reference/collecting.md#explicit-averaging-operations-250),
 and [null-filter lookup policies](reference/rows.md#null-filtering-and-lookup-failures-250).
-The [2.4.1 tagged README](https://github.com/steventimes/fpstreams/blob/v2.4.1/README.md)
-provides a release-specific starting point.
 
 ## Installation
 
@@ -103,7 +100,7 @@ Flow also keeps its own output signatures; enter `.rows()` before `to_csv()`,
 `flow(source)` automatically retains concrete PyArrow, pandas, and Polars inputs
 and recognizes standard `__arrow_c_stream__` and `__dataframe__` providers.
 Explicit Flow factories cover Arrow, dataframe, Polars, typed CSV, and Parquet.
-The `rows` namespace also supplies compatibility CSV, JSONL, SQLite, DB-API, and
+The `rows` namespace also supplies CSV, JSONL, SQLite, DB-API, and
 record-oriented output methods. Optional third-party packages are imported only
 when the corresponding adapter is used.
 
@@ -242,16 +239,3 @@ limit failures, and early exit.
 CSV is written raw by default. Enable `spreadsheet_safe=True` for untrusted text
 that will be opened in spreadsheet software. JSONL input has an 8 MiB per-record
 default; `max_record_bytes=None` disables it for trusted input.
-
-## Moving from v1
-
-`Stream`, `AsyncStream`, and `ParallelStream` remain import aliases to ease
-migration. New synchronous code should start with `flow`; use `.rows()` or the
-`rows` namespace for an explicit relational view or a record-specific adapter.
-Use `aflow` and `pairs` for their respective domains.
-
-The old `core` and standalone `ParallelStream` implementations were removed.
-The import alias and `Flow.parallel()` compatibility strategy remain. New code can
-use `map_parallel()` for thread or process mapping and `map_async()` for async work.
-Because v2 changes terminal and error semantics, test existing pipelines before
-upgrading production code.

@@ -71,9 +71,7 @@ class CSVRowSource:
         self.kind = (
             "path"
             if isinstance(source, (str, os.PathLike))
-            else "opener"
-            if callable(source)
-            else "handle"
+            else "opener" if callable(source) else "handle"
         )
         if self.kind == "path":
             self._source_path: str | os.PathLike[str] | None = cast(
@@ -118,10 +116,12 @@ class CSVRowSource:
         source = self.source
         try:
             if self.kind == "path":
-                path_handle = open(  # noqa: SIM115 - cleanup must preserve parser failures
-                    cast("str | os.PathLike[str]", source),
-                    encoding=self.encoding,
-                    newline="",
+                path_handle = (
+                    open(  # noqa: SIM115 - cleanup must preserve parser failures
+                        cast("str | os.PathLike[str]", source),
+                        encoding=self.encoding,
+                        newline="",
+                    )
                 )
                 with closing_iterators((path_handle,)):
                     return list(_csv_reader(path_handle, self.format_parameters))
@@ -223,7 +223,9 @@ def _wide_binary_jsonl_lines(  # noqa: C901 - byte-aligned framing is one state 
                     check_limit()
                 decoder.decode(chunk, final=not chunk)
                 if not chunk:
-                    raise UnicodeError(f"UTF-{unit_width * 8} stream does not start with BOM")
+                    raise UnicodeError(
+                        f"UTF-{unit_width * 8} stream does not start with BOM"
+                    )
 
     suffix = "le" if byte_order == "little" else "be"
     decode_codec = f"utf-{unit_width * 8}-{suffix}"
@@ -358,7 +360,9 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
                     continue
                 value = decode_line(wide_decoded_line)
                 if type(value) is not dict:
-                    raise SelectionError(f"JSON Lines record {line_number} is not an object")
+                    raise SelectionError(
+                        f"JSON Lines record {line_number} is not an object"
+                    )
                 yield value
             return
 
@@ -375,7 +379,9 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
             if wide_decoded_line and not wide_decoded_line.isspace():
                 value = decode_line(wide_decoded_line)
                 if type(value) is not dict:
-                    raise SelectionError(f"JSON Lines record {line_number} is not an object")
+                    raise SelectionError(
+                        f"JSON Lines record {line_number} is not an object"
+                    )
                 yield value
             wide_physical_line = handle.readline(read_size)
         return
@@ -384,14 +390,18 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
     if record_limit is None:
         for line_number, physical_line in enumerate(handle, start=1):
             if isinstance(physical_line, bytes):
-                line = physical_line.decode(encoding if line_number == 1 else binary_line_encoding)
+                line = physical_line.decode(
+                    encoding if line_number == 1 else binary_line_encoding
+                )
             else:
                 line = cast("str", physical_line)
             if not line or line.isspace():
                 continue
             value = decode_line(line)
             if type(value) is not dict:
-                raise SelectionError(f"JSON Lines record {line_number} is not an object")
+                raise SelectionError(
+                    f"JSON Lines record {line_number} is not an object"
+                )
             yield value
         return
 
@@ -414,7 +424,9 @@ def _jsonl_records(  # noqa: C901 - keep line-numbered decode checks in one hot 
                 f"max_record_bytes={record_limit}"
             )
         if decoded_line is None:
-            decoded_line = encoded.decode(encoding if line_number == 1 else binary_line_encoding)
+            decoded_line = encoded.decode(
+                encoding if line_number == 1 else binary_line_encoding
+            )
         if not decoded_line or decoded_line.isspace():
             continue
 
@@ -442,9 +454,7 @@ class JSONLRowSource:
         self.kind = (
             "path"
             if isinstance(source, (str, os.PathLike))
-            else "opener"
-            if callable(source)
-            else "handle"
+            else "opener" if callable(source) else "handle"
         )
         if self.kind == "path":
             self._source_path: str | os.PathLike[str] | None = cast(
@@ -471,8 +481,10 @@ class JSONLRowSource:
         if self.kind == "path":
             path = cast("str | os.PathLike[str]", source)
             if self.record_limit is None:
-                text_handle = open(  # noqa: SIM115 - cleanup must preserve parser failures
-                    path, encoding=self.encoding, newline="\n"
+                text_handle = (
+                    open(  # noqa: SIM115 - cleanup must preserve parser failures
+                        path, encoding=self.encoding, newline="\n"
+                    )
                 )
                 with closing_iterators((text_handle,)):
                     yield from _jsonl_records(
@@ -481,9 +493,8 @@ class JSONLRowSource:
                         record_limit=self.record_limit,
                     )
                 return
-            binary_handle = open(  # noqa: SIM115 - cleanup must preserve parser failures
-                path, "rb"
-            )
+            # Cleanup must preserve parser failures.
+            binary_handle = open(path, "rb")  # noqa: SIM115
             with closing_iterators((binary_handle,)):
                 yield from _jsonl_records(
                     binary_handle,

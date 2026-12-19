@@ -6,12 +6,15 @@ import asyncio
 import inspect
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 
 from fpstreams.engine.physical.async_plan import AsyncMapNode, AsyncPrefetchNode
 from fpstreams.engine.planning.async_utils import close_async_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
-from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure, run_async_cleanup
+from fpstreams.engine.runtime.ownership.resources import (
+    _add_cleanup_failure,
+    run_async_cleanup,
+)
 from fpstreams.engine.runtime.ownership.tasks import TaskRole, TaskScope
 
 _MISSING = object()
@@ -34,11 +37,6 @@ class Completion:
             return cls(sequence, value=task.result())
         except BaseException as error:
             return cls(sequence, error=error)
-
-    @classmethod
-    def value_of(cls, sequence: int, value: object) -> Completion:
-        """Create a successful completion without allocating a temporary task."""
-        return cls(sequence, value=value)
 
     def result(self) -> object:
         """Return the completed value or raise its captured error."""
@@ -122,7 +120,9 @@ async def execute_async_map(
     operation = node.operation
     # One owner cancels both kinds of work before awaiting either cleanup.
     # Mapper admission below retains its own concurrency and result limits.
-    scope = runtime.tasks.scope(f"map:{node.logical_ids[0]}", max_tasks=operation.concurrency + 1)
+    scope = runtime.tasks.scope(
+        f"map:{node.logical_ids[0]}", max_tasks=operation.concurrency + 1
+    )
     active_error: BaseException | None = None
     try:
         if operation.concurrency == 1:
@@ -142,7 +142,8 @@ async def execute_async_map(
             """Fill ready inputs in one burst while slow pulls remain independently owned."""
             nonlocal next_sequence, source_done
             while (
-                len(pending) < operation.concurrency and next_sequence - emitted < operation.buffer
+                len(pending) < operation.concurrency
+                and next_sequence - emitted < operation.buffer
             ):
                 try:
                     item = await anext(source)
@@ -168,11 +169,10 @@ async def execute_async_map(
 
             completion = await completions.get()
             if completion.sequence == -1:
-                assert source_pull is not None
                 try:
                     # Await the settled pull to preserve an upstream
                     # CancelledError's payload as well as its exception type.
-                    await scope.take_result(source_pull)
+                    await scope.take_result(cast(asyncio.Task[None], source_pull))
                 finally:
                     source_pull = None
                 continue
@@ -270,7 +270,9 @@ async def execute_async_prefetch(
     scope = runtime.tasks.scope(f"prefetch:{node.logical_ids[0]}", max_tasks=1)
     active_error: BaseException | None = None
     try:
-        producer = scope.create_task(_produce(source, messages, permits), role=TaskRole.SOURCE)
+        producer = scope.create_task(
+            _produce(source, messages, permits), role=TaskRole.SOURCE
+        )
         while True:
             message = await messages.get()
             if isinstance(message, _Value):

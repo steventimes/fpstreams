@@ -9,8 +9,7 @@ from __future__ import annotations
 
 import itertools
 import sys
-from builtins import filter as _FILTER_ITERATOR_TYPE
-from builtins import map as _MAP_ITERATOR_TYPE
+from builtins import filter as _FILTER_ITERATOR_TYPE, map as _MAP_ITERATOR_TYPE
 from collections import deque
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import (
@@ -30,8 +29,14 @@ from fpstreams.core.collecting._collector_base import Collector, _never_done
 from fpstreams.core.collecting.program import compile_collectors
 from fpstreams.core.expressions.selectors import _direct_field
 from fpstreams.engine.execution.pipelines.sorting import external_sort
-from fpstreams.engine.execution.window_reduce import WindowReducer, reduce_disjoint_windows
-from fpstreams.engine.planning.backends.pairs import PAIR_KEY_SELECTOR, PairFlatMapDescriptor
+from fpstreams.engine.execution.window_reduce import (
+    WindowReducer,
+    reduce_disjoint_windows,
+)
+from fpstreams.engine.planning.backends.pairs import (
+    PAIR_KEY_SELECTOR,
+    PairFlatMapDescriptor,
+)
 from fpstreams.engine.planning.model.gather import Downstream
 from fpstreams.engine.planning.model.sync import (
     AppendOp,
@@ -69,8 +74,11 @@ from fpstreams.engine.planning.model.sync import (
     ZipOp,
 )
 from fpstreams.engine.runtime._distinct import DistinctKey, HashFailure
-from fpstreams.engine.runtime.ownership.iterators import _IteratorIdentities, closing_iterators
-from fpstreams.engine.runtime.ownership.iterators import close_iterators as close_iterators
+from fpstreams.engine.runtime.ownership.iterators import (
+    _IteratorIdentities,
+    close_iterators as close_iterators,
+    closing_iterators,
+)
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.errors import BufferLimitError, SelectionError
 
@@ -228,7 +236,11 @@ def _unique(iterator: Iterator[Any], operation: UniqueOp) -> Iterator[Any]:
     key_function = operation.key
     pair_key = key_function is PAIR_KEY_SELECTOR
     for item in iterator:
-        key = item[0] if pair_key else key_function(item) if key_function is not None else item
+        key = (
+            item[0]
+            if pair_key
+            else key_function(item) if key_function is not None else item
+        )
         wrapped = key if type(key) is int or type(key) is str else _UniqueKey(key)
         try:
             if wrapped in hashable:
@@ -315,7 +327,9 @@ def _window_reduce(iterator: Iterator[Any], operation: WindowReduceOp) -> Iterat
     yield from state.finish()
 
 
-def _group_runs(iterator: Iterator[Any], operation: GroupRunsOp) -> Iterator[tuple[Any, ...]]:
+def _group_runs(
+    iterator: Iterator[Any], operation: GroupRunsOp
+) -> Iterator[tuple[Any, ...]]:
     """Group consecutive items with equal keys into nonempty tuples."""
     try:
         first = next(iterator)
@@ -345,7 +359,9 @@ def _zip(iterator: Iterator[Any], operation: ZipOp) -> Iterator[tuple[Any, Any]]
         yield from zip(iterator, other, strict=operation.strict)
 
 
-def _zip_longest(iterator: Iterator[Any], operation: ZipLongestOp) -> Iterator[tuple[Any, Any]]:
+def _zip_longest(
+    iterator: Iterator[Any], operation: ZipLongestOp
+) -> Iterator[tuple[Any, Any]]:
     """Zip to the longer input with fillvalue and close the locally opened right side."""
     other = operation.source.open()
     with closing_iterators((other,)):
@@ -411,7 +427,9 @@ def _scan_right(iterator: Iterator[Any], operation: ScanRightOp) -> Iterator[Any
     values: list[Any] = []
     for item in iterator:
         if operation.max_items is not None and len(values) >= operation.max_items:
-            raise BufferLimitError(f"scan_right() exceeded max_items={operation.max_items}")
+            raise BufferLimitError(
+                f"scan_right() exceeded max_items={operation.max_items}"
+            )
         values.append(item)
     state = operation.initial
     for index in range(len(values) - 1, -1, -1):
@@ -498,7 +516,9 @@ def _gather(iterator: Iterator[Any], operation: GatherOp) -> Iterator[Any]:
         yield from emitted
     except GeneratorExit:
         if not finished:
-            rejecting: Downstream[Any] = Downstream(lambda _value: False, rejecting=True)
+            rejecting: Downstream[Any] = Downstream(
+                lambda _value: False, rejecting=True
+            )
             gatherer._finish(state, rejecting)
         raise
 
@@ -637,15 +657,17 @@ def _sort(
         exact_dict_rows = None
         direct_dict_field_key = None
     else:
-        exact_dict_rows = getattr(_native, "all_exact_dict_rows_v1", None)
-        direct_dict_field_key = getattr(_native, "direct_dict_field_key_v1", None)
+        exact_dict_rows = getattr(_native, "all_exact_dict_rows", None)
+        direct_dict_field_key = getattr(_native, "direct_dict_field_key", None)
     if field is None or exact_dict_rows is None or direct_dict_field_key is None:
         return iter(sorted(iterator, key=operation.key, reverse=operation.reverse))
     values = list(iterator)
     if not exact_dict_rows(values):
         values.sort(key=operation.key, reverse=operation.reverse)
         return iter(values)
-    values.sort(key=direct_dict_field_key(field, SelectionError), reverse=operation.reverse)
+    values.sort(
+        key=direct_dict_field_key(field, SelectionError), reverse=operation.reverse
+    )
     return iter(values)
 
 
@@ -701,7 +723,9 @@ def apply_operation(
     """
     handler = OPERATION_HANDLERS.get(type(operation))
     if handler is None:
-        raise TypeError(f"unsupported synchronous operation: {type(operation).__name__}")
+        raise TypeError(
+            f"unsupported synchronous operation: {type(operation).__name__}"
+        )
     if type(operation) is SortOp:
         return _sort(iterator, operation, runtime=runtime)
     if handler is _concat:

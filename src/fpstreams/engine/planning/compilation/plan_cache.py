@@ -38,7 +38,9 @@ class PlanCache(Generic[T]):
         if max_entries <= 0:
             raise ValueError("max_entries must be positive")
         self._max_entries = max_entries
-        self._entries: OrderedDict[PlanCacheKey, PhysicalPlanTemplate[T]] = OrderedDict()
+        self._entries: OrderedDict[PlanCacheKey, PhysicalPlanTemplate[T]] = (
+            OrderedDict()
+        )
         self._lock = RLock()
 
     def __len__(self) -> int:

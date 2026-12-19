@@ -74,7 +74,10 @@ from fpstreams.engine.planning.model.semantics import (
     StreamFacts,
     TerminationEvidence,
 )
-from fpstreams.engine.runtime.ownership.tasks import _await_owned_task, _start_cleanup_task
+from fpstreams.engine.runtime.ownership.tasks import (
+    _await_owned_task,
+    _start_cleanup_task,
+)
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -95,7 +98,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
 
     def __init__(self, source: AsyncIterable[T] | Iterable[T]) -> None:
         """Own a sync or async iterable, preserving one-shot iterator consumption semantics."""
-        self._logical_plan: AsyncLogicalPlan[T] = AsyncLogicalPlan(_AsyncSource.from_value(source))
+        self._logical_plan: AsyncLogicalPlan[T] = AsyncLogicalPlan(
+            _AsyncSource.from_value(source)
+        )
 
     @staticmethod
     def _from_logical(plan: AsyncLogicalPlan[R]) -> AsyncFlow[R]:
@@ -109,7 +114,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
         terminal: str,
     ) -> Awaitable[Any] | None:
         """Return deferred direct work for this exact retained synchronous sequence."""
-        from fpstreams.core.streams._async_identity import try_retained_identity_terminal
+        from fpstreams.core.streams._async_identity import (
+            try_retained_identity_terminal,
+        )
 
         if type(self) is not AsyncFlow:
             return None
@@ -185,17 +192,21 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
 
     @staticmethod
     @overload
-    def unfold(seed: C, function: Callable[[C], Awaitable[tuple[R, C] | None]]) -> AsyncFlow[R]: ...
+    def unfold(
+        seed: C, function: Callable[[C], Awaitable[tuple[R, C] | None]]
+    ) -> AsyncFlow[R]: ...
 
     @staticmethod
     @overload
     def unfold(
-        seed: C, function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None]
+        seed: C,
+        function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None],
     ) -> AsyncFlow[R]: ...
 
     @staticmethod
     def unfold(
-        seed: C, function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None]
+        seed: C,
+        function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None],
     ) -> AsyncFlow[R]:
         """Generate values from sync or async state transitions until None is returned.
 
@@ -252,7 +263,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
                 try:
                     item = await queue.get()
                 except Exception as error:
-                    if isinstance(queue_shutdown, type) and isinstance(error, queue_shutdown):
+                    if isinstance(queue_shutdown, type) and isinstance(
+                        error, queue_shutdown
+                    ):
                         return
                     raise
                 if stop is not _NO_QUEUE_STOP and item is stop:
@@ -275,7 +288,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
         )
 
     @staticmethod
-    def from_file(path: str | os.PathLike[str], *, encoding: str = "utf-8") -> AsyncFlow[str]:
+    def from_file(
+        path: str | os.PathLike[str], *, encoding: str = "utf-8"
+    ) -> AsyncFlow[str]:
         """Read a text file asynchronously and emit lines without trailing newlines.
 
         Args:
@@ -294,7 +309,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
             try:
                 import aiofiles  # type: ignore[import-untyped]
             except ImportError:
-                raise ImportError("AsyncFlow.from_file() requires the 'async' extra") from None
+                raise ImportError(
+                    "AsyncFlow.from_file() requires the 'async' extra"
+                ) from None
             active_error: BaseException | None = None
             manager = aiofiles.open(path, encoding=encoding)
             file: Any = None
@@ -305,7 +322,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
 
             try:
                 await _await_owned_task(_start_cleanup_task(enter()))
-                while line := await _await_owned_task(_start_cleanup_task(file.readline())):
+                while line := await _await_owned_task(
+                    _start_cleanup_task(file.readline())
+                ):
                     yield line.rstrip("\r\n")
             except BaseException as error:
                 active_error = error
@@ -316,16 +335,24 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
                         await _await_owned_task(
                             _start_cleanup_task(
                                 manager.__aexit__(
-                                    type(active_error) if active_error is not None else None,
+                                    (
+                                        type(active_error)
+                                        if active_error is not None
+                                        else None
+                                    ),
                                     active_error,
-                                    active_error.__traceback__
-                                    if active_error is not None
-                                    else None,
+                                    (
+                                        active_error.__traceback__
+                                        if active_error is not None
+                                        else None
+                                    ),
                                 )
                             )
                         )
                     except BaseException as error:
-                        if active_error is None or isinstance(active_error, GeneratorExit):
+                        if active_error is None or isinstance(
+                            active_error, GeneratorExit
+                        ):
                             raise
                         _add_cleanup_error(active_error, error)
 
@@ -781,7 +808,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
             raise ValueError("seconds cannot be negative")
         return cast(AsyncFlow[T], self._append(_Debounce(seconds)))
 
-    def buffer_timeout(self, max_count: int, seconds: float) -> AsyncFlow[tuple[T, ...]]:
+    def buffer_timeout(
+        self, max_count: int, seconds: float
+    ) -> AsyncFlow[tuple[T, ...]]:
         """Flush a tuple when it reaches max_count or seconds elapse.
 
         Args:
@@ -939,7 +968,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
 
     distinct_by = unique_by
 
-    def attempt(self, function: Callable[[T], R | Awaitable[R]]) -> AsyncFlow[Result[R]]:
+    def attempt(
+        self, function: Callable[[T], R | Awaitable[R]]
+    ) -> AsyncFlow[Result[R]]:
         """Map each item and wrap success or failure in a Result.
 
         Args:
@@ -999,7 +1030,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
 
     skip = drop
 
-    def take_while(self, predicate: Callable[[T], bool | Awaitable[bool]]) -> AsyncFlow[T]:
+    def take_while(
+        self, predicate: Callable[[T], bool | Awaitable[bool]]
+    ) -> AsyncFlow[T]:
         """Emit the longest prefix that satisfies predicate.
 
         Args:
@@ -1025,7 +1058,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
         """
         return cast(AsyncFlow[T], self._append(_TakeWhileInclusive(predicate)))
 
-    def drop_while(self, predicate: Callable[[T], bool | Awaitable[bool]]) -> AsyncFlow[T]:
+    def drop_while(
+        self, predicate: Callable[[T], bool | Awaitable[bool]]
+    ) -> AsyncFlow[T]:
         """Skip the longest prefix that satisfies predicate.
 
         Args:
@@ -1117,7 +1152,11 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
             ValueError: If size, concurrency, buffer, or timeout is not positive.
         """
         return self.chunk(size).map_async(
-            function, concurrency=concurrency, ordered=ordered, timeout=timeout, buffer=buffer
+            function,
+            concurrency=concurrency,
+            ordered=ordered,
+            timeout=timeout,
+            buffer=buffer,
         )
 
     def window(self, size: int, *, step: int = 1) -> AsyncFlow[tuple[T, ...]]:
@@ -1144,7 +1183,11 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
         return cast(AsyncFlow[tuple[T, ...]], self._append(_Window(size, step)))
 
     def window_reduce(
-        self, size: SupportsIndex, combine: Callable[[T, T], T], *, step: SupportsIndex = 1
+        self,
+        size: SupportsIndex,
+        combine: Callable[[T, T], T],
+        *,
+        step: SupportsIndex = 1,
     ) -> AsyncFlow[T]:
         """Reduce sliding windows using an associative synchronous function.
 
@@ -1334,7 +1377,11 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
     cartesian = cross
 
     def rolling_statistics(
-        self, size: SupportsIndex, *, selector: Selector | None = None, ddof: SupportsIndex = 0
+        self,
+        size: SupportsIndex,
+        *,
+        selector: Selector | None = None,
+        ddof: SupportsIndex = 0,
     ) -> AsyncFlow[tuple[int, float | None, float | None]]:
         """Emit count, mean, and variance for each recent count-based window.
 
@@ -1388,7 +1435,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
     def map_accum(
         self,
         initial: C,
-        function: Callable[[C, T], tuple[C, Awaitable[R]] | Awaitable[tuple[C, Awaitable[R]]]],
+        function: Callable[
+            [C, T], tuple[C, Awaitable[R]] | Awaitable[tuple[C, Awaitable[R]]]
+        ],
     ) -> AsyncFlow[R]: ...
 
     @overload
@@ -1398,7 +1447,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
 
     @overload
     def map_accum(
-        self, initial: C, function: Callable[[C, T], tuple[C, R] | Awaitable[tuple[C, R]]]
+        self,
+        initial: C,
+        function: Callable[[C, T], tuple[C, R] | Awaitable[tuple[C, R]]],
     ) -> AsyncFlow[R]: ...
 
     def map_accum(
@@ -1468,7 +1519,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
             max_items = operator.index(max_items)
             if max_items < 0:
                 raise ValueError("max_items must be non-negative")
-        return cast(AsyncFlow[R], self._append(_ScanRight(initial, function, max_items)))
+        return cast(
+            AsyncFlow[R], self._append(_ScanRight(initial, function, max_items))
+        )
 
     def prepend(self, *values: T) -> AsyncFlow[T]:
         """Emit values before the items from this flow.
@@ -1553,7 +1606,9 @@ class AsyncFlow(AsyncFlowTerminalsMixin[T], Generic[T]):
         """
         if not callable(collapsible) or not callable(merger):
             raise TypeError("collapsible and merger must be callable")
-        return cast(AsyncFlow[T] | AsyncFlow[R], self._append(_Collapse(collapsible, merger)))
+        return cast(
+            AsyncFlow[T] | AsyncFlow[R], self._append(_Collapse(collapsible, merger))
+        )
 
     def fold(
         self,
@@ -1660,7 +1715,9 @@ class _AsyncFlowFactory:
         """
         return AsyncFlow(source)
 
-    def defer(self, factory: Callable[[], AsyncIterable[T] | Iterable[T]]) -> AsyncFlow[T]:
+    def defer(
+        self, factory: Callable[[], AsyncIterable[T] | Iterable[T]]
+    ) -> AsyncFlow[T]:
         """Create a reusable async flow that calls factory for each iteration.
 
         Args:
@@ -1678,11 +1735,15 @@ class _AsyncFlowFactory:
 
     @overload
     def unfold(
-        self, seed: C, function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None]
+        self,
+        seed: C,
+        function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None],
     ) -> AsyncFlow[R]: ...
 
     def unfold(
-        self, seed: C, function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None]
+        self,
+        seed: C,
+        function: Callable[[C], tuple[R, C] | Awaitable[tuple[R, C] | None] | None],
     ) -> AsyncFlow[R]:
         """Create a state-driven source using [AsyncFlow.unfold][fpstreams.AsyncFlow.unfold]."""
         return AsyncFlow.unfold(seed, function)
@@ -1701,7 +1762,9 @@ class _AsyncFlowFactory:
         """
         return AsyncFlow.from_queue(queue, stop=stop)
 
-    def from_file(self, path: str | os.PathLike[str], *, encoding: str = "utf-8") -> AsyncFlow[str]:
+    def from_file(
+        self, path: str | os.PathLike[str], *, encoding: str = "utf-8"
+    ) -> AsyncFlow[str]:
         """Read a text file asynchronously and emit its lines.
 
         Args:
@@ -1747,4 +1810,3 @@ class _AsyncFlowFactory:
 
 
 aflow = _AsyncFlowFactory()
-AsyncStream = AsyncFlow

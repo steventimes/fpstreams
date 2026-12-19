@@ -11,9 +11,7 @@ Use a complete Python installation with the standard-library `_ctypes` and
 `_contextvars` modules. Native Rust tests embed this interpreter.
 
 ```bash
-uv sync --extra arrow --extra data --extra polars --extra sketch \
-  --group build --group test --group lint --group type --group docs
-uv run maturin develop --release
+uv sync --locked --no-default-groups --group test --group lint --group type --extra sketch
 ```
 
 The sketch extra needs Apache DataSketches. Its 5.2.0 release has no CPython
@@ -23,14 +21,11 @@ use prebuilt wheels. The base library and other checks remain available without 
 
 ## Make a change
 
-- Keep public behavior compatible within the current major release line. Describe
-  intentional incompatibilities and migration paths in the changelog. The 2.5.0
-  changes include the documented static averaging type correction.
 - Preserve ordering, object identity, errors, source ownership, and cleanup when
   adding an optimized path. Unsupported shapes must retain the canonical fallback.
 - Keep modules organized by one clear responsibility. Prefer an existing domain
   package over adding another top-level facade or one-file helper.
-- Add regression coverage to the closest existing test module. Avoid creating a
+- Add regression tests to the closest existing test module. Avoid creating a
   new test file for a single case.
 - Write public docstrings with Google sections and Markdown references. Indent
   continuation lines within a `Returns:` item by four extra spaces; name tuple
@@ -57,7 +52,7 @@ explicit protocols. `reductions.py` groups numeric and frequency reductions;
 `structural.py` and `unique.py` retain their separate optimization guards.
 Keep a binding live when callbacks can replace it;
 copying that binding into a helper module can silently bypass the replacement.
-Regression coverage belongs in the existing contract, engine, and flow tests.
+Add regression tests to the existing contract, engine, and flow modules.
 
 `engine/execution/arrow/__init__.py` owns batch dispatch, safety proofs, and the live bindings
 used by optimized paths. `numeric.py` implements exact column reductions
@@ -82,132 +77,37 @@ use the documented `fpstreams` imports for application code.
 
 ## Run the checks
 
-Ordinary master pushes and pull requests keep a Python 3.11 test lane, the
-separate Python 3.12 coverage/quality environment, and the minimal installation
-check. Changed interpreter, resource, platform, or adapter boundaries expand the
-relevant matrices. Package, lock, build, Rust, and workflow changes request the
-complete matrix. A manual `tests` suite and reusable release qualification keep
-all supported interpreter, platform, and adapter checks. Pages settings are a
-separate authorization; these local workflow changes do not enable any workflow.
+CI runs the Python suite, Rust tests, lint, and mypy on Linux with Python 3.12.
+Select the free-threaded option when starting CI manually to also check native
+import and concurrent execution on Python 3.14t.
 
-The manual `all` suite includes the experimental free-threaded lane.
-
-Choose checks based on what the change affects; CI defines the complete matrix.
-For a local internal Python or Rust change, check the affected contracts and use
-the relevant lint, format, and type checks. Expand to the relevant type
-checker or interpreter matrix when public types or interpreter compatibility
-change. Expand performance checks when the change affects a measured performance
-path or makes a performance claim. Preserve cancellation, cleanup, and transaction
-error contracts when simplifying code.
-
-Guidance or progress-record edits alone need consistency and link checks, not
-full test suites, matrices, or package builds. Reuse evidence for
-unchanged code within its original scope; record updates do not invalidate it.
-
-The publishing workflow calls the reusable CI workflow for release qualification
-before building distributions. Release jobs run smoke checks in isolated Python
-and compare the imported package entry point and native extension with installed
-`RECORD` hashes. Qualification includes the existing frozen-lock
-checks, platform checks, and an adapter compatibility matrix. The adapter jobs
-resolve the declared direct dependencies with `lowest-direct` and `highest` on
-Python 3.11; they supplement the frozen-lock lane. Windows and macOS smoke checks
-also select async cancellation, native execution, spawned workers, and borrowed
-executor paths. Their smoke selection includes concurrent cache compilation and
-cleanup diagnostics. The experimental free-threaded matrix uses Python 3.14t and
-3.15t with the `test-core` dependency group. It checks native import without
-re-enabling the GIL, cache coordination, concurrent native snapshots, and Flow
-smoke contracts, plus shared row-expression evaluation. The regular `test` group
-includes `test-core` and the adapter
-dependencies; adapter coverage remains in the other jobs.
-
-Report local workflow review and static validation separately from hosted CI
-runs. A configured job is not a passing run. The new compatibility and expanded
-platform lanes still need a historical baseline; retain failures and record the
-resolved dependency versions when assessing their results.
-
-The CI workflow runs on pull requests and pushes to `master`; feature branches
-without a pull request can use a manual run. New push and pull request runs
-cancel older runs for the same branch or pull request. Manual runs use separate
-groups, and release qualification uses a separate non-cancelling group. Docs
-deployment on `master` runs only for documentation, package-source or build-input
-changes; manual deployment remains available.
-
-Tests follow the source domains under `tests/streams/`, `tests/tabular/`,
-`tests/execution/`, and `tests/contracts/`. Keep statistics and sketches in
-`tests/streams/test_collecting.py`, rolling Flow behavior in
-`tests/streams/test_flow.py`, and async cancellation in
-`tests/streams/test_async.py`. Field dependencies belong in
-`tests/tabular/test_rows.py`; Arrow projection belongs in
-`tests/tabular/test_arrow.py`. Add cases to the relevant module and reuse its
-helpers. `tests/typing/` holds consumer type-checking fixtures.
-Parameterize genuinely shared scenarios; keep checks for distinct failure,
-ownership, and backend contracts even when they use similar input.
-
-The commands below are available checks, not a required sequence for every edit.
-Select those that cover the affected code, dependencies, docs, or packaging.
-Release qualification still follows the publishing workflow.
+Run the test module closest to your change:
 
 ```bash
-uv lock --check
-uv run pytest -W error --cov=src/fpstreams --cov-branch \
-  --cov-report=term-missing
-uv run coverage report
-uv run ruff check src tests scripts
-uv run ruff format --check src tests scripts
-uv run mypy src/fpstreams
-cargo fmt --manifest-path rust/Cargo.toml -- --check
-cargo test --manifest-path rust/Cargo.toml
-cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-uv run python scripts/build_browser_wheel.py
-uv run mkdocs build --strict --config-file fpstreams/mkdocs.yml
+uv run --no-sync pytest -q tests/streams/test_flow.py
 ```
 
-Public type assertions and invalid-call fixtures live in `tests/typing/`.
-The existing pytest regression checks them with mypy when the `type` group is
-installed. The quality job also checks them with pinned Microsoft Pyright for
-Python 3.11–3.15 language targets. These static targets do not replace runtime
-tests on each Python version. Pyright is a development tool; Node.js is not
-needed to install or use fpstreams.
-
-With Node.js 24.22.1 and the `type` dependency group installed, run from the
-repository root:
+Use the following checks for changes to types, Rust, or the documentation site:
 
 ```bash
-npm ci --prefix tests/typing --ignore-scripts --omit=optional
-uv run python scripts/check_typing.py
-uv run python scripts/check_typing.py --python-version 3.15
+uv run --no-sync python scripts/check_typing.py
+uv run --no-sync cargo test --locked --manifest-path rust/Cargo.toml
+uv sync --locked --only-group docs
+uv run --no-sync python scripts/build_browser_wheel.py
+uv run --no-sync mkdocs build --strict -f fpstreams/mkdocs.yml
 ```
 
-The [Flow reduce guide](fpstreams/docs/reference/flow.md) explains
-its current `Any` return type. The runnable
-[reduce examples](tests/typing/reduce_examples.py) demonstrate annotated callbacks
-and concrete result checks. The [negative examples](tests/typing/reduce_invalid.py)
-are static inputs: expect rejections at the marked lines for incompatible
-assignments, callbacks, and accumulator operations. Do not execute that file.
+The type check runs mypy against the positive and negative consumer fixtures in
+`tests/typing/`, targeting Python 3.11 by default. Use `--python-version` to
+select another target. The negative fixtures mark expected diagnostics and are
+static inputs. The [Flow reduce guide](fpstreams/docs/reference/flow.md)
+explains the current typing and links to the runnable examples.
 
-Run the positive examples with:
-
-```bash
-uv run python tests/typing/reduce_examples.py
-```
-
-The `scripts/check_typing.py` commands above check both the original
-`valid.py`/`invalid.py` pair and the reduce example pair. Each checker receives
-all four files in one invocation, so the default command starts two checker
-processes. The 120-second limit applies to each checker invocation. The runner
-succeeds only when positive assertions pass and negative fixtures produce their
-expected rejections at the marked lines. Extra Unknown diagnostics are allowed
-only on marked negative lines. Errors in positive or external files, missing
-diagnostics, unexpected locations, and tool failures cause failure. A successful
-runner exit means the checkers rejected the marked invalid calls. These examples
-do not repair the public `reduce` signature.
-
-The default target is Python 3.11; use `--checker mypy` or `--checker pyright`
-to run one checker. Add successful uses with `assert_type` in `valid.py`.
-In `invalid.py`, mark each rejected expression with its expected error category.
-The checker must report that category on that line; an unrelated failure or
-missing tool cannot satisfy a negative case. These fixtures are static inputs,
-not programs to execute.
+Release builds reuse CI, then install and smoke-test each wheel and the source
+distribution in a clean environment. The smoke check exercises both execution
+engines, verifies installed file hashes, and checks missing optional dependencies.
+Documentation deployment builds the site and browser wheel on relevant changes
+to `master`.
 
 ## Open a pull request
 

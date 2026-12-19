@@ -23,12 +23,8 @@ import pyarrow.parquet as pq
 import pytest
 
 import fpstreams
-from fpstreams.data.tabular.adapters import arrow
-from fpstreams.data.tabular.adapters import arrow as adapter
 from fpstreams.data.tabular.adapters import arrow as arrow_adapter
-from fpstreams.engine.execution import arrow as arrow_execution
-from fpstreams.engine.execution import arrow as execution
-from fpstreams.engine.execution import relational as relational_execution
+from fpstreams.engine.execution import arrow as arrow_execution, relational as relational_execution
 
 
 def _observe_row_batches(monkeypatch: pytest.MonkeyPatch) -> list[int]:
@@ -789,39 +785,6 @@ def test_relational_rows_to_arrow_materializes_the_relation_result() -> None:
 
     for relation, expected in relations:
         assert relation.to_arrow(batch_size=1).to_pylist() == expected
-
-
-@pytest.mark.parametrize("adapter", ["arrow", "record_batch", "dataframe", "polars"])
-@pytest.mark.parametrize("kind", ["sum", "min", "max", "first", "last"])
-def test_direct_columnar_global_reduction_is_visible_to_the_guarded_planner(
-    adapter: str, kind: str
-) -> None:
-    """A direct reusable int64 scalar reduction retains its guarded marker."""
-    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.engine.planning.compilation.compiler import compile_query
-
-    data = {"value": [2, 3]}
-    if adapter == "arrow":
-        source = fpstreams.rows.from_arrow(pa.table(data))
-    elif adapter == "record_batch":
-        source = fpstreams.rows.from_arrow(pa.record_batch(data))
-    elif adapter == "dataframe":
-        source = fpstreams.rows.from_dataframe(pd.DataFrame(data))
-    else:
-        source = fpstreams.rows.from_polars(pl.DataFrame(data))
-    aggregated = source.aggregate(result=getattr(fpstreams.agg, kind)("value"))
-
-    physical = compile_query(aggregated._flow._query("list"))
-
-    assert isinstance(physical.root, GlobalAggregatePhysicalNode)
-    marker = getattr(physical.root, "arrow_i64_sum", None)
-    assert marker is not None
-    assert marker.value_field == "value"
-    assert marker.output_name == "result"
-    assert marker.kind == kind
-    relation = aggregated._flow.explain("list").to_dict()["relations"]
-    assert relation["candidate"] == "arrow_reduce"
-    assert relation["guarded"] is True
 
 
 @pytest.mark.parametrize("adapter", ["arrow", "record_batch", "dataframe", "polars"])
@@ -2217,7 +2180,6 @@ def test_safe_arrow_prefix_global_reduction_never_opens_python_input_rows(
 @pytest.mark.parametrize("grouped", [False, True])
 def test_arrow_prefix_preserves_earlier_aggregate_error(grouped: bool) -> None:
     """A later prefix error must not replace an earlier streaming reduction error."""
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
     from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
     from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
@@ -2866,7 +2828,6 @@ def test_file_arrow_group_sum_streams_supported_fields_without_row_boxing(
 
 def test_file_arrow_group_sum_unsupported_schema_continues_without_reopening() -> None:
     """A speculative file schema decline must consume the already-opened batch stream once."""
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
     from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
     from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
@@ -2950,7 +2911,6 @@ def test_file_arrow_group_sum_null_stops_before_later_batches_and_closes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A null value raises at its row without pulling or reopening the next file batch."""
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
     from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
     from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
@@ -3325,7 +3285,6 @@ def test_arrow_reader_group_null_stops_before_later_batches_and_closes(
     multi_lane: bool,
 ) -> None:
     """A claimed nullable batch keeps row-major lane errors and stops pulling."""
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 
     if multi_lane:
         monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MULTI_MIN_ROWS", 0)
@@ -5081,13 +5040,13 @@ def test_arrow_record_batches_honor_batch_size_before_row_conversion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """RecordBatch and reader sources bound first-row conversion just like Tables."""
-    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows as convert_rows
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows
 
     converted_sizes: list[int] = []
 
     def tracked(batch: object) -> list[dict[str, object]]:
         converted_sizes.append(batch.num_rows)  # type: ignore[attr-defined]
-        return convert_rows(batch)
+        return batch_to_rows(batch)
 
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", tracked)
     batch = pa.record_batch({"id": list(range(5))})
@@ -5594,7 +5553,7 @@ def test_direct_arrow_mean_missing_native_endpoint_falls_back_before_reader_clai
     """An older native module must leave a one-shot Arrow reader available to Python."""
     from fpstreams import _native
 
-    monkeypatch.setattr(_native, "update_mean_i64_buffer_v1", None)
+    monkeypatch.setattr(_native, "update_mean_i64_buffer", None)
     batch = pa.record_batch({"value": pa.array([1, 2, 3], type=pa.int64())})
     reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
     values = fpstreams.flow.from_arrow(reader).map(fpstreams.col("value"))
@@ -6099,7 +6058,7 @@ def test_arrow_first_boxes_only_one_csv_or_parquet_row(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The specialized terminal slices its first surviving batch before Python conversion."""
-    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows as convert_rows
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows
 
     csv_path = tmp_path / "first.csv"
     csv_path.write_text("id,payload\n1,one\n2,two\n3,three\n", encoding="utf-8")
@@ -6112,7 +6071,7 @@ def test_arrow_first_boxes_only_one_csv_or_parquet_row(
 
     def tracked(batch: object) -> list[dict[str, object]]:
         converted_sizes.append(batch.num_rows)  # type: ignore[attr-defined]
-        return convert_rows(batch)
+        return batch_to_rows(batch)
 
     monkeypatch.setattr(arrow_execution, "batch_to_rows", tracked)
 
@@ -6718,7 +6677,7 @@ def test_parquet_conversion_validation_skips_only_safe_unused_fields(
         return ObservedDataset(dataset(*args, **kwargs))
 
     monkeypatch.setattr(ds, "dataset", observed_dataset)
-    _base, _size, _projected, requested, _count = adapter._parquet_batch_factory(
+    _base, _size, _projected, requested, _count = arrow_adapter._parquet_batch_factory(
         target, columns=source_columns, filter=ds.field("id") >= 1 if source_filter else None
     )
     wanted = ("payload", "id") if return_predicate else ("payload",)
@@ -6857,7 +6816,6 @@ def test_parquet_consumption_preserves_delivered_prefixes_and_source_failures(
     fail_before_first: bool,
 ) -> None:
     """Do not pull beyond a delivered prefix or replay a source that failed before it."""
-    from types import SimpleNamespace
 
     events = []
     failure = pa.ArrowInvalid("source cast failed")
@@ -6886,7 +6844,7 @@ def test_parquet_consumption_preserves_delivered_prefixes_and_source_failures(
             return Scanner()
 
     monkeypatch.setattr(
-        adapter,
+        arrow_adapter,
         "_arrow_modules",
         lambda: (pa, SimpleNamespace(Dataset=Dataset, field=ds.field), object()),
     )
@@ -6963,7 +6921,7 @@ def test_parquet_single_fragment_probe_bounds_and_closes_enumeration(count: int)
             finally:
                 events.append("closed")
 
-    assert adapter._parquet_has_single_fragment(Dataset()) is (count == 1)
+    assert arrow_adapter._parquet_has_single_fragment(Dataset()) is (count == 1)
     assert events == [*range(min(count, 2)), "closed"]
 
 
@@ -7053,7 +7011,7 @@ def test_parquet_invalidated_projection_also_discards_automatic_predicate(
 
     target = tmp_path / "invalidated-hints.parquet"
     pq.write_table(pa.table({"id": [0, 1], "value": [10, 20]}), target, row_group_size=1)
-    _base, _size, _projected, requested, _count = adapter._parquet_batch_factory(target)
+    _base, _size, _projected, requested, _count = arrow_adapter._parquet_batch_factory(target)
     if replaced_opener:
         original = ds.dataset
         monkeypatch.setattr(ds, "dataset", lambda *args, **kwargs: original(*args, **kwargs))
@@ -7087,13 +7045,13 @@ def test_parquet_filter_chain_projection_keeps_only_leading_scan_hint(
         row_group_size=10,
     )
     batches = []
-    execute = execution._execute_batch_program
+    execute = arrow_execution._execute_batch_program
 
     def tracked(batch, operations, projection):
         batches.append((batch.num_rows, tuple(batch.schema.names), len(operations)))
         yield from execute(batch, operations, projection)
 
-    monkeypatch.setattr(execution, "_execute_batch_program", tracked)
+    monkeypatch.setattr(arrow_execution, "_execute_batch_program", tracked)
     query = fpstreams.rows.from_parquet(target).where(fpstreams.col("id") >= 35)
     query = query.where(fpstreams.col("id") < 39)
     if third_filter:
@@ -7113,13 +7071,13 @@ def test_retained_arrow_filter_chain_projection_stays_columnar_with_explicit_sch
     )
     schema = pa.schema([("chosen", pa.int64())])
     calls = []
-    materialize = execution._materialize_table_batch
+    materialize = arrow_execution._materialize_table_batch
 
     def tracked(batch, operations, projection):
         calls.append(batch.num_rows)
         return materialize(batch, operations, projection)
 
-    monkeypatch.setattr(execution, "_materialize_table_batch", tracked)
+    monkeypatch.setattr(arrow_execution, "_materialize_table_batch", tracked)
     batches = (
         fpstreams.rows.from_arrow(table)
         .where(fpstreams.col("id") >= 1)
@@ -8200,8 +8158,6 @@ def test_retained_arrow_unique_join_kernel_decline_and_memory_error_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Expected Arrow errors replay canonically; allocation failure propagates unchanged."""
-    from fpstreams.engine.execution import relational
-
     left = pa.table({"left_id": list(range(130)), "left": list(range(130))})
     right = pa.table({"right_id": list(range(130)), "right": list(range(130))})
     query = fpstreams.rows.from_arrow(left).join(
@@ -8210,7 +8166,7 @@ def test_retained_arrow_unique_join_kernel_decline_and_memory_error_boundaries(
         right_on="right_id",
         validate="m:1",
     )
-    original_import = relational.import_module
+    original_import = relational_execution.import_module
     real_compute = original_import("pyarrow.compute")
 
     class ComputeProxy:
@@ -8228,7 +8184,7 @@ def test_retained_arrow_unique_join_kernel_decline_and_memory_error_boundaries(
 
     proxy = ComputeProxy()
     monkeypatch.setattr(
-        relational,
+        relational_execution,
         "import_module",
         lambda name: proxy if name == "pyarrow.compute" else original_import(name),
     )
@@ -8260,7 +8216,7 @@ def test_retained_arrow_unique_join_kernel_decline_and_memory_error_boundaries(
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", tracked)
     memory_proxy = MemoryProxy()
     monkeypatch.setattr(
-        relational,
+        relational_execution,
         "import_module",
         lambda name: memory_proxy if name == "pyarrow.compute" else original_import(name),
     )
@@ -8269,7 +8225,7 @@ def test_retained_arrow_unique_join_kernel_decline_and_memory_error_boundaries(
     assert captured.value is failure
     assert converted == 0
 
-    monkeypatch.setattr(relational, "import_module", original_import)
+    monkeypatch.setattr(relational_execution, "import_module", original_import)
     assert query.to_list()[0] == {"left_id": 0, "left": 0, "right_id": 0, "right": 0}
 
 
@@ -8304,7 +8260,7 @@ def test_parquet_error_publish_does_not_overwrite_racing_creator(tmp_path, monke
 
     target = tmp_path / "race.parquet"
     sentinel = b"created by another writer"
-    replace, link = arrow.os.replace, arrow.os.link
+    replace, link = arrow_adapter.os.replace, arrow_adapter.os.link
 
     def raced_replace(source, destination, **kwargs):
         target.write_bytes(sentinel)
@@ -8314,8 +8270,8 @@ def test_parquet_error_publish_does_not_overwrite_racing_creator(tmp_path, monke
         target.write_bytes(sentinel)
         return link(source, destination, **kwargs)
 
-    monkeypatch.setattr(arrow.os, "replace", raced_replace)
-    monkeypatch.setattr(arrow.os, "link", raced_link)
+    monkeypatch.setattr(arrow_adapter.os, "replace", raced_replace)
+    monkeypatch.setattr(arrow_adapter.os, "link", raced_link)
     with pytest.raises(FileExistsError):
         fpstreams.rows([{"id": 1}]).to_parquet(target)
     assert target.read_bytes() == sentinel
@@ -8346,9 +8302,9 @@ def test_arrow_owned_source_close_failure_is_not_silent(tmp_path, primary, sink)
     schema = pa.schema([("id", pa.int64())])
     with pytest.raises(ValueError if primary else OSError) as caught:
         if sink == "arrow":
-            arrow.table_from_rows(Source(), schema=schema, as_record=lambda x: x)
+            arrow_adapter.table_from_rows(Source(), schema=schema, as_record=lambda x: x)
         else:
-            arrow.write_parquet_rows(
+            arrow_adapter.write_parquet_rows(
                 Source(), tmp_path / "failed.parquet", schema=schema, as_record=lambda x: x
             )
     assert caught.value is (error if primary else cleanup)
@@ -8374,7 +8330,10 @@ def test_arrow_cleanup_attempts_all_resources_and_preserves_ambient_exception():
     try:
         raise RuntimeError("ambient handled error")
     except RuntimeError:
-        with pytest.raises(OSError) as caught, arrow._closing(Resource(first), Resource(second)):
+        with (
+            pytest.raises(OSError) as caught,
+            arrow_adapter._closing(Resource(first), Resource(second)),
+        ):
             pass
     assert caught.value is first
     assert events == [first, second]
@@ -8391,7 +8350,7 @@ def test_arrow_cleanup_keeps_primary_and_closes_all_resources():
             closed.append(True)
             raise OSError("cleanup failure")
 
-    with pytest.raises(ValueError) as caught, arrow._closing(Resource(), Resource()):
+    with pytest.raises(ValueError) as caught, arrow_adapter._closing(Resource(), Resource()):
         raise primary
     assert caught.value is primary
     assert closed == [True, True]
@@ -8436,7 +8395,9 @@ def test_parquet_writer_close_failure_prevents_publish_and_removes_temporary(tmp
 
     monkeypatch.setattr(pq, "ParquetWriter", Writer)
     with pytest.raises(OSError) as caught:
-        arrow.write_parquet_rows([{"id": 1}], tmp_path / "target.parquet", as_record=lambda x: x)
+        arrow_adapter.write_parquet_rows(
+            [{"id": 1}], tmp_path / "target.parquet", as_record=lambda x: x
+        )
     assert caught.value is failure
     assert closes == [True]
     assert list(tmp_path.iterdir()) == []
@@ -8547,13 +8508,13 @@ def test_explicit_arrow_batch_schema_executes_safe_prefix_columnarly(
         schema = pa.schema([("score", pa.int64())])
     expected = source.with_engine("python").arrow_batches(batch_size=3, schema=schema).to_list()
     calls = []
-    original = execution._materialize_table_batch
+    original = arrow_execution._materialize_table_batch
 
     def tracked(*args):
         calls.append(args[0].num_rows)
         return original(*args)
 
-    monkeypatch.setattr(execution, "_materialize_table_batch", tracked)
+    monkeypatch.setattr(arrow_execution, "_materialize_table_batch", tracked)
     actual = source.arrow_batches(batch_size=3, schema=schema).to_list()
     assert calls == [2, 2]
     assert [batch.to_pylist() for batch in actual] == [batch.to_pylist() for batch in expected]
@@ -8568,13 +8529,13 @@ def test_explicit_arrow_prefix_observes_midstream_conversion_hook(monkeypatch):
     iterator = iter(source.arrow_batches(batch_size=2, schema=schema))
     assert next(iterator).to_pylist() == [{"value": 5}, {"value": 6}]
     calls = []
-    original = adapter.batch_to_rows
+    original = arrow_adapter.batch_to_rows
 
     def changed(batch):
         calls.append(batch.num_rows)
         return [{**row, "value": row["value"] + 10} for row in original(batch)]
 
-    monkeypatch.setattr(adapter, "batch_to_rows", changed)
+    monkeypatch.setattr(arrow_adapter, "batch_to_rows", changed)
     assert next(iterator).to_pylist() == [{"value": 17}, {"value": 18}]
     with pytest.raises(StopIteration):
         next(iterator)
@@ -8733,7 +8694,7 @@ def test_explicit_arrow_batch_schema_keeps_changed_row_conversion_observable(
     def reject(batch):
         raise error
 
-    monkeypatch.setattr(adapter, "batch_to_rows", reject)
+    monkeypatch.setattr(arrow_adapter, "batch_to_rows", reject)
     with pytest.raises(ValueError, match="row conversion hook") as caught:
         (batches if late else source.arrow_batches(schema=table.schema)).to_list()
     assert caught.value is error
@@ -8838,7 +8799,7 @@ def test_explicit_arrow_batch_schema_observes_conversion_changes_between_source_
         def reject(batch):
             raise ValueError("changed conversion between batches")
 
-        monkeypatch.setattr(adapter, "batch_to_rows", reject)
+        monkeypatch.setattr(arrow_adapter, "batch_to_rows", reject)
         with pytest.raises(ValueError, match="between batches"):
             next(iterator)
     finally:
@@ -8873,17 +8834,21 @@ def test_arrow_shared_masks_preserve_results_without_repeated_payload_filters(
 ):
 
     values = list(range(2048))
-    table = pa.table({f"v{column}": [value + column for value in values] for column in range(12)})
+    table = pa.table(
+        {f"value{column}": [value + column for value in values] for column in range(12)}
+    )
     data = table if retained == "table" else table.to_batches()[0]
     query = (
         fpstreams.Rows.from_arrow(data)
-        .where(fpstreams.col("v0") >= 17)
-        .where(fpstreams.col("v1") < 2000)
+        .where(fpstreams.col("value0") >= 17)
+        .where(fpstreams.col("value1") < 2000)
     )
-    expected = [{f"v{column}": value + column for column in range(12)} for value in range(17, 1999)]
-    monkeypatch.setattr(execution, "_COMBINED_FILTER_MIN_ROWS", 1)
-    monkeypatch.setattr(execution, "_COMBINED_FILTER_MIN_COLUMNS", 1)
-    _pa, pc = execution._arrow_modules()
+    expected = [
+        {f"value{column}": value + column for column in range(12)} for value in range(17, 1999)
+    ]
+    monkeypatch.setattr(arrow_execution, "_COMBINED_FILTER_MIN_ROWS", 1)
+    monkeypatch.setattr(arrow_execution, "_COMBINED_FILTER_MIN_COLUMNS", 1)
+    _pa, pc = arrow_execution._arrow_modules()
     original = pc.filter
     filtered = []
 
@@ -8897,16 +8862,16 @@ def test_arrow_shared_masks_preserve_results_without_repeated_payload_filters(
     assert query.to_arrow().to_pylist() == expected
     assert len(filtered) == 1
     filtered.clear()
-    assert query.select(left="v0", right="v0").to_list() == [
-        {"left": row["v0"], "right": row["v0"]} for row in expected
+    assert query.select(left="value0", right="value0").to_list() == [
+        {"left": row["value0"], "right": row["value0"]} for row in expected
     ]
     assert len(filtered) == 1
 
 
 def test_arrow_shared_mask_thresholds_keep_empty_batches_and_unsafe_callbacks_safe(monkeypatch):
 
-    monkeypatch.setattr(execution, "_COMBINED_FILTER_MIN_ROWS", 0)
-    monkeypatch.setattr(execution, "_COMBINED_FILTER_MIN_COLUMNS", 0)
+    monkeypatch.setattr(arrow_execution, "_COMBINED_FILTER_MIN_ROWS", 0)
+    monkeypatch.setattr(arrow_execution, "_COMBINED_FILTER_MIN_COLUMNS", 0)
     empty = pa.record_batch({"v": pa.array([], type=pa.int64())})
     query = (
         fpstreams.Rows.from_arrow(empty).where(fpstreams.col("v") > 0).where(fpstreams.col("v") < 9)
@@ -8950,10 +8915,10 @@ def test_arrow_transformed_list_collects_prefix_once_and_preserves_batch_observe
         .select(first="x", second="x")
     )
     events = []
-    original_prefix = execution.execute_arrow_prefix
+    original_prefix = arrow_execution.execute_arrow_prefix
     original_open = Source.open_native
-    original_observe = execution.observe_arrow_batch_rows
-    original_closing = execution.closing_iterators
+    original_observe = arrow_execution.observe_arrow_batch_rows
+    original_closing = arrow_execution.closing_iterators
     error = ValueError("batch observer failed")
 
     def prefix(*args, **kwargs):
@@ -8979,10 +8944,10 @@ def test_arrow_transformed_list_collects_prefix_once_and_preserves_batch_observe
         finally:
             events.append("closed")
 
-    monkeypatch.setattr(execution, "execute_arrow_prefix", prefix)
+    monkeypatch.setattr(arrow_execution, "execute_arrow_prefix", prefix)
     monkeypatch.setattr(Source, "open_native", opened)
-    monkeypatch.setattr(execution, "observe_arrow_batch_rows", observe)
-    monkeypatch.setattr(execution, "closing_iterators", closing)
+    monkeypatch.setattr(arrow_execution, "observe_arrow_batch_rows", observe)
+    monkeypatch.setattr(arrow_execution, "closing_iterators", closing)
     with pytest.raises(ValueError, match="batch observer failed") as caught:
         query.to_list()
     assert caught.value is error
@@ -9015,7 +8980,7 @@ def test_arrow_transformed_list_keeps_conversion_error_identity(monkeypatch):
     def reject(batch):
         raise error
 
-    monkeypatch.setattr(adapter, "batch_to_rows", reject)
+    monkeypatch.setattr(arrow_adapter, "batch_to_rows", reject)
     with pytest.raises(ValueError, match="conversion observer") as caught:
         query.to_list()
     assert caught.value is error

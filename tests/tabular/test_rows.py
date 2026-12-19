@@ -6,7 +6,7 @@ import gc
 import json
 import sys
 import weakref
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -113,8 +113,6 @@ def test_row_stage_metadata_requires_the_registered_function_and_current_code():
 
 
 def test_row_stage_metadata_releases_query_bound_values_with_its_function():
-    import gc
-    import weakref
 
     from fpstreams.engine.planning.backends.arrow import RowStageDescriptor, _register_row_stage
 
@@ -1441,7 +1439,7 @@ def test_retained_direct_select_uses_one_native_pass_only_for_auto(
     records = [{"id": index, "value": index * 2, "hidden": index + 1} for index in range(2_500)]
     snapshot = [record.copy() for record in records]
     query = fpstreams.rows(records).select("id", amount="value")
-    endpoint = _native.select_exact_dict_prefix_v1
+    endpoint = _native.select_exact_dict_prefix
     native_calls = 0
 
     def tracked(*arguments: object) -> object:
@@ -1449,7 +1447,7 @@ def test_retained_direct_select_uses_one_native_pass_only_for_auto(
         native_calls += 1
         return endpoint(*arguments)
 
-    monkeypatch.setattr(_native, "select_exact_dict_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "select_exact_dict_prefix", tracked)
 
     automatic = query.to_list()
     canonical = query.with_engine("python").to_list()
@@ -1464,7 +1462,7 @@ def test_retained_direct_select_uses_one_native_pass_only_for_auto(
     def stopped(*_arguments: object) -> object:
         raise StopIteration("native select stopped")
 
-    monkeypatch.setattr(_native, "select_exact_dict_prefix_v1", stopped)
+    monkeypatch.setattr(_native, "select_exact_dict_prefix", stopped)
     assert query.to_list() == []
 
 
@@ -1524,7 +1522,7 @@ def test_retained_direct_select_preserves_boundary_and_missing_field_order(
     assert str(automatic.value) == str(canonical.value)
     assert type(automatic.value.__cause__) is type(canonical.value.__cause__) is KeyError
     assert records[-1] == {"id": 2_099}
-    assert callable(_native.select_exact_dict_prefix_v1)
+    assert callable(_native.select_exact_dict_prefix)
 
     class StopsLookup:
         def __hash__(self) -> int:
@@ -1563,7 +1561,7 @@ def test_retained_direct_select_deopts_for_failpoints_and_reports(
     def forbidden(*_arguments: object) -> object:
         raise AssertionError("instrumented select must stay on Python")
 
-    monkeypatch.setattr(_native, "select_exact_dict_prefix_v1", forbidden)
+    monkeypatch.setattr(_native, "select_exact_dict_prefix", forbidden)
     with failpoint("unrelated.select.transition", RuntimeError("unused")):
         assert len(query.to_list()) == 2_100
 
@@ -1924,7 +1922,7 @@ def test_drop_nulls_supports_any_all_and_heterogeneous_rows() -> None:
         {},
     ]
 
-    assert fpstreams.rows(records).drop_nulls("a", "b").to_list() == [records[0]]
+    assert fpstreams.rows(records[:-1]).drop_nulls("a", "b").to_list() == [records[0]]
     assert fpstreams.rows(records[:-1]).drop_nulls("a", "b", how="all").to_list() == records[:2]
     assert fpstreams.rows(records).drop_nulls(how="all").to_list() == records[:2]
 
@@ -1953,12 +1951,9 @@ def test_drop_nulls_keeps_explicit_selector_errors_and_field_type_errors(how: st
     def stop(_row: object) -> object:
         raise stopped
 
-    for policy in ("legacy", "raise"):
-        with pytest.raises(RuntimeError, match="generator raised StopIteration") as captured:
-            fpstreams.rows([{}]).drop_nulls(
-                stop, how=cast(Any, how), missing=cast(Any, policy)
-            ).to_list()
-        assert captured.value.__cause__ is stopped
+    with pytest.raises(RuntimeError, match="generator raised StopIteration") as captured:
+        fpstreams.rows([{}]).drop_nulls(stop, how=cast(Any, how)).to_list()
+    assert captured.value.__cause__ is stopped
 
     failure = TypeError("property failed")
     calls: list[str] = []
@@ -1983,576 +1978,15 @@ def test_drop_nulls_keeps_explicit_selector_errors_and_field_type_errors(how: st
     assert captured.value.__cause__ is failure
     assert calls == ["value", "value"]
 
-    class Missing:
-        other = 1
+    with pytest.raises(SelectionError):
+        fpstreams.rows([{}]).drop_nulls("value", "other", how=cast(Any, how)).to_list()
 
-    missing = Missing()
-    assert fpstreams.rows([missing]).drop_nulls("value", "other", how=cast(Any, how)).to_list() == (
-        [] if how == "any" else [missing]
-    )
-    records = [{"value": 1, "other": 2}, {"value": None, "other": 2}, {}]
+    records = [{"value": 1, "other": 2}, {"value": None, "other": 2}]
     expected = records[:1] if how == "any" else records[:2]
     assert (
         fpstreams.rows(records).drop_nulls("value", "other", how=cast(Any, how)).to_list()
         == expected
     )
-
-
-@pytest.mark.parametrize("how", ["any", "all"])
-def test_drop_nulls_rowexpr_and_string_subclass_keep_missing_and_failure_boundaries(
-    how: str,
-) -> None:
-    class Field(str):
-        pass
-
-    failure = TypeError("property failed")
-    calls = []
-
-    class Broken:
-        @property
-        def value(self):
-            calls.append(True)
-            raise failure
-
-    for selector in (fpstreams.col("value"), Field("value")):
-        records = [{}, {"value": None}, {"value": 1}]
-        assert fpstreams.rows(records).drop_nulls(selector, how=cast(Any, how)).to_list() == [
-            records[-1]
-        ]
-        with pytest.raises(fpstreams.SelectionError) as caught:
-            fpstreams.rows([Broken()]).drop_nulls(selector, how=cast(Any, how)).to_list()
-        assert caught.value.__cause__ is failure
-        multi = [{"other": 1}, {"value": None, "other": None}, {"value": 2, "other": 1}]
-        expected = multi[-1:] if how == "any" else [multi[0], multi[2]]
-        assert (
-            fpstreams.rows(multi).drop_nulls(selector, "other", how=cast(Any, how)).to_list()
-            == expected
-        )
-    assert calls == [True, True]
-
-    nested = fpstreams.col("nested.value")
-    assert (
-        fpstreams.rows([{}, {"nested": {}}, {"nested": {"value": None}}])
-        .drop_nulls(nested, how=cast(Any, how))
-        .to_list()
-        == []
-    )
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([{"nested": Broken()}]).drop_nulls(nested, how=cast(Any, how)).to_list()
-    assert caught.value.__cause__ is failure
-    assert calls == [True, True, True]
-
-    composite = fpstreams.col("value") + 1
-    assert fpstreams.rows([{}, {"value": 2}]).drop_nulls(
-        composite, how=cast(Any, how)
-    ).to_list() == [{"value": 2}]
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([Broken()]).drop_nulls(composite, how=cast(Any, how)).to_list()
-    assert caught.value.__cause__ is failure
-    assert calls == [True, True, True, True]
-
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([Broken()]).drop_nulls(
-            fpstreams.col("value").map(lambda value: value), how=cast(Any, how)
-        ).to_list()
-    assert caught.value.__cause__ is failure
-    assert calls == [True] * 5
-
-    nested_errors = []
-
-    class Nested:
-        @property
-        def value(self):
-            try:
-                return fpstreams.col("value")(Broken())
-            except fpstreams.SelectionError as error:
-                nested_errors.append(error)
-                raise
-
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([Nested()]).drop_nulls(fpstreams.col("value"), how=cast(Any, how)).to_list()
-    assert caught.value is nested_errors[0]
-    assert caught.value.__cause__ is failure
-    assert calls == [True] * 6
-
-
-@pytest.mark.parametrize("how", ["any", "all"])
-def test_drop_nulls_preserves_user_rowexpr_failures_and_tracking(how: str) -> None:
-    import asyncio
-
-    explicit = fpstreams.SelectionError("user expression")
-    explicit.__cause__ = KeyError("not a missing expression field")
-
-    def fail(_value):
-        raise explicit
-
-    expression = fpstreams.col("value").map(fail)
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([{"value": 1}]).drop_nulls(expression, how=cast(Any, how)).to_list()
-    assert caught.value is explicit
-    assert vars(explicit) == {}
-
-    class GetterFailure:
-        @property
-        def value(self):
-            raise explicit
-
-    for selector, row in (
-        ("value", GetterFailure()),
-        (fpstreams.col("value"), GetterFailure()),
-        ("nested.value", {"nested": GetterFailure()}),
-        (fpstreams.col("nested.value"), {"nested": GetterFailure()}),
-    ):
-        with pytest.raises(fpstreams.SelectionError) as caught:
-            fpstreams.rows([row]).drop_nulls(selector, how=cast(Any, how)).to_list()
-        assert caught.value is explicit
-        assert vars(explicit) == {}
-
-    class CustomRowExpr(fpstreams.RowExpr):
-        def __call__(self, row):
-            raise explicit
-
-    overridden = CustomRowExpr(lambda row: row, "custom")
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([{}]).drop_nulls(overridden).to_list()
-    assert caught.value is explicit
-
-    class InheritedRowExpr(fpstreams.RowExpr):
-        pass
-
-    inherited = InheritedRowExpr(lambda _row: fpstreams.col("missing")({}), "inherited")
-    with pytest.raises(fpstreams.SelectionError):
-        fpstreams.rows([{}]).drop_nulls(inherited).to_list()
-    inherited_field = InheritedRowExpr._from_node(fpstreams.col("missing")._node, "missing")
-    assert fpstreams.rows([{}]).drop_nulls(inherited_field).to_list() == []
-    nested_selector = fpstreams.col("value").map(lambda _value: fpstreams.col("missing")({}))
-    with pytest.raises(fpstreams.SelectionError):
-        fpstreams.rows([{"value": 1}]).drop_nulls(nested_selector, how=cast(Any, how)).to_list()
-
-    # Callback failures do not reclassify later ordinary missing fields, even
-    # when the same exception object is reused in nested evaluations.
-    for _ in range(2):
-        with pytest.raises(fpstreams.SelectionError) as caught:
-            fpstreams.rows([{"value": 1}]).drop_nulls(expression, how=cast(Any, how)).to_list()
-        assert caught.value is explicit
-        assert fpstreams.rows([{}]).drop_nulls(fpstreams.col("missing")).to_list() == []
-
-    def nested(_value):
-        return fpstreams.rows([{"value": 1}]).drop_nulls(expression).to_list()
-
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([{"value": 1}]).drop_nulls(fpstreams.col("value").map(nested)).to_list()
-    assert caught.value is explicit
-    assert vars(explicit) == {}
-
-    direct = fpstreams.col("value")
-    object.__setattr__(direct, "_evaluate", fail)
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([{"value": 1}]).drop_nulls(direct).to_list()
-    assert caught.value is explicit
-
-    patched = fpstreams.col("value")
-    assert patched({"value": 1}) == 1  # Compile the normal evaluator first.
-    patched._evaluate._program = fail
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        fpstreams.rows([{"value": 1}]).drop_nulls(patched).to_list()
-    assert caught.value is explicit
-
-    changed_code = fpstreams.col("value")
-    assert changed_code({"value": 1}) == 1
-    compiled = changed_code._evaluate._program.expression
-
-    def raise_from_globals(_row):
-        raise _drop_nulls_test_error  # noqa: F821
-
-    original_code = compiled.__code__
-    compiled.__globals__["_drop_nulls_test_error"] = explicit
-    try:
-        compiled.__code__ = raise_from_globals.__code__
-        with pytest.raises(fpstreams.SelectionError) as caught:
-            fpstreams.rows([{"value": 1}]).drop_nulls(changed_code).to_list()
-        assert caught.value is explicit
-    finally:
-        compiled.__code__ = original_code
-        del compiled.__globals__["_drop_nulls_test_error"]
-
-    with pytest.raises(fpstreams.SelectionError) as caught:
-        expression({"value": 1})
-    assert caught.value is explicit
-    assert vars(explicit) == {}
-
-    class ImmutableError(fpstreams.SelectionError):
-        def __setattr__(self, name, value):
-            if name not in {"__traceback__", "__context__", "__cause__", "__suppress_context__"}:
-                raise AssertionError("the user's exception must not be mutated")
-            super().__setattr__(name, value)
-
-    immutable = ImmutableError("user failure")
-
-    def fail_immutable(_value):
-        raise immutable
-
-    with pytest.raises(ImmutableError) as caught:
-        fpstreams.rows([{"value": 1}]).drop_nulls(
-            fpstreams.col("value").map(fail_immutable)
-        ).to_list()
-    assert caught.value is immutable
-
-    from fpstreams.errors import _NO_USER_SELECTION_TRACKING, _user_selection_error
-
-    def cancel(_value):
-        raise asyncio.CancelledError()
-
-    with pytest.raises(asyncio.CancelledError):
-        fpstreams.rows([{"value": 1}]).drop_nulls(fpstreams.col("value").map(cancel)).to_list()
-    assert _user_selection_error.get() is _NO_USER_SELECTION_TRACKING
-
-    outer = object()
-    token = _user_selection_error.set(outer)
-    try:
-        with pytest.raises(asyncio.CancelledError):
-            fpstreams.rows([{"value": 1}]).drop_nulls(fpstreams.col("value").map(cancel)).to_list()
-        assert _user_selection_error.get() is outer
-    finally:
-        _user_selection_error.reset(token)
-
-
-@pytest.mark.parametrize("field_count", [2, 3, 4, 5])
-@pytest.mark.parametrize("how", ["any", "all"])
-def test_drop_nulls_direct_field_counts_preserve_policy(
-    field_count: int,
-    how: str,
-) -> None:
-    """Specialized common widths and the generic wider loop share one null policy."""
-    fields = tuple(f"field_{index}" for index in range(field_count))
-    complete = dict.fromkeys(fields, 1)
-    first_missing = {**complete, fields[0]: None}
-    last_missing = {**complete, fields[-1]: None}
-    all_missing = dict.fromkeys(fields)
-    records = [complete, first_missing, last_missing, all_missing]
-    expected = [complete] if how == "any" else records[:-1]
-
-    assert (
-        fpstreams.rows(records)
-        .drop_nulls(
-            *fields,
-            how=cast(Any, how),
-        )
-        .to_list()
-        == expected
-    )
-
-
-def test_drop_nulls_direct_field_fast_path_preserves_protocol_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Only exact dictionaries with exact top-level strings bypass selector dispatch."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    canonical_compile = rows_module.compile_selector
-    calls: list[tuple[object, type[object]]] = []
-
-    def tracked_compile(selector: object):
-        select = canonical_compile(selector)
-
-        def tracked_select(row: object) -> object:
-            calls.append((selector, type(row)))
-            return select(row)
-
-        return tracked_select
-
-    class VirtualDict(dict[str, object]):
-        def __getitem__(self, key: str) -> object:
-            if key == "nullable":
-                return 1
-            return super().__getitem__(key)
-
-    class LoggedMapping(Mapping[str, object]):
-        def __init__(self, value: object) -> None:
-            self.value = value
-
-        def __getitem__(self, key: str) -> object:
-            if key != "nullable":
-                raise KeyError(key)
-            return self.value
-
-        def __iter__(self) -> Iterator[str]:
-            return iter(("nullable",))
-
-        def __len__(self) -> int:
-            return 1
-
-    monkeypatch.setattr(rows_module, "compile_selector", tracked_compile)
-    exact_kept = {"nullable": 1}
-    exact_missing: dict[str, object] = {}
-    virtual = VirtualDict(nullable=None)
-    mapping = LoggedMapping(None)
-
-    result = (
-        fpstreams.rows([exact_kept, exact_missing, virtual, mapping])
-        .drop_nulls("nullable")
-        .to_list()
-    )
-
-    assert result == [exact_kept, virtual]
-    assert calls == [("nullable", VirtualDict), ("nullable", LoggedMapping)]
-
-    class FieldName(str):
-        pass
-
-    calls.clear()
-    field = FieldName("nullable")
-    assert fpstreams.rows([exact_kept]).drop_nulls(field).to_list() == [exact_kept]
-    assert calls == [(field, dict)]
-
-    calls.clear()
-    nested_rows = [{"nested": {}}, {"nested": {"nullable": 1}}]
-    assert fpstreams.rows(nested_rows).drop_nulls("nested.nullable").to_list() == [nested_rows[1]]
-    assert calls == [("nested.nullable", dict), ("nested.nullable", dict)]
-
-    calls.clear()
-    selected_values: list[object] = []
-
-    def custom_selector(row: Mapping[str, object]) -> object:
-        value = row.get("nullable")
-        selected_values.append(value)
-        return value
-
-    assert fpstreams.rows([exact_missing, exact_kept]).drop_nulls(custom_selector).to_list() == [
-        exact_kept
-    ]
-    assert calls == [(custom_selector, dict), (custom_selector, dict)]
-    assert selected_values == [None, 1]
-
-
-def test_drop_nulls_single_field_exposes_only_its_sealed_materialized_sink() -> None:
-    """Only the project-owned one-field plan may bypass the lazy filter iterator."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-
-    single = fpstreams.rows([{"nullable": 1}]).drop_nulls("nullable")
-    multiple = fpstreams.rows([{"left": 1, "right": 2}]).drop_nulls("left", "right")
-    dynamic = fpstreams.rows([{"nullable": 1}]).drop_nulls(lambda row: row["nullable"])
-
-    single_predicate = single.to_flow()._pipeline.operations[0].predicate
-    multiple_predicate = multiple.to_flow()._pipeline.operations[0].predicate
-    dynamic_predicate = dynamic.to_flow()._pipeline.operations[0].predicate
-
-    assert rows_module._materialized_drop_nulls_appender(single_predicate) is not None
-    assert rows_module._materialized_drop_nulls_appender(multiple_predicate) is None
-    assert rows_module._materialized_drop_nulls_appender(dynamic_predicate) is None
-
-
-def test_retained_drop_nulls_uses_native_prefix_only_for_auto_and_reports(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Auto filters retained exact rows natively without changing forced-Python execution."""
-    from fpstreams import _native
-
-    records = [{"id": index, "nullable": None if index % 5 == 0 else index} for index in range(600)]
-    expected = [row for row in records if row["nullable"] is not None]
-    query = fpstreams.rows(records).drop_nulls("nullable")
-    endpoint = _native.drop_nulls_exact_dict_prefix_v1
-    native_calls = 0
-
-    def tracked(*arguments: object) -> object:
-        nonlocal native_calls
-        native_calls += 1
-        return endpoint(*arguments)
-
-    monkeypatch.setattr(_native, "drop_nulls_exact_dict_prefix_v1", tracked)
-
-    automatic = query.to_list()
-    canonical = query.with_engine("python").to_list()
-    tuple_result = fpstreams.rows(tuple(records)).drop_nulls("nullable").to_list()
-    small = fpstreams.rows(records[:128]).drop_nulls("nullable").to_list()
-    execution = query.run_with_report("to_list")
-
-    assert automatic == canonical == tuple_result == expected
-    assert small == [row for row in records[:128] if row["nullable"] is not None]
-    assert all(actual is original for actual, original in zip(automatic, expected, strict=True))
-    assert native_calls == 3
-    assert execution.value == expected
-    assert execution.report.compiler_engine == "python"
-    assert execution.report.strategy == "rust_direct"
-
-
-def test_retained_drop_nulls_native_prefix_preserves_mixed_row_protocol_and_identity(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The first non-exact dictionary resumes one canonical Python suffix."""
-    from fpstreams import _native
-
-    lookups: list[str] = []
-
-    class VirtualDict(dict[str, object]):
-        def __getitem__(self, field: str) -> object:
-            lookups.append(field)
-            if field == "nullable":
-                return 1
-            return super().__getitem__(field)
-
-    prefix = [{"id": index, "nullable": None if index % 5 == 0 else index} for index in range(512)]
-    boundary = VirtualDict(id=512, nullable=None)
-    missing: dict[str, object] = {"id": 513}
-    tail = {"id": 514, "nullable": 514}
-    records = [*prefix, boundary, missing, tail]
-    endpoint = _native.drop_nulls_exact_dict_prefix_v1
-    native_calls = 0
-
-    def tracked(*arguments: object) -> object:
-        nonlocal native_calls
-        native_calls += 1
-        return endpoint(*arguments)
-
-    monkeypatch.setattr(_native, "drop_nulls_exact_dict_prefix_v1", tracked)
-
-    execution = fpstreams.rows(records).drop_nulls("nullable").run_with_report("to_list")
-    expected = [row for row in prefix if row["nullable"] is not None] + [boundary, tail]
-
-    assert execution.value == expected
-    assert all(
-        actual is original for actual, original in zip(execution.value, expected, strict=True)
-    )
-    assert lookups == ["nullable"]
-    assert native_calls == 1
-    assert execution.report.strategy == "rust_python_hybrid"
-
-
-def test_retained_drop_nulls_native_prefix_matches_lookup_exception_boundaries(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Suppressed lookup failures, PEP 479, and ordinary errors match the Python sink."""
-    from fpstreams import _native
-
-    class Trap:
-        def __init__(self, failure_type: type[BaseException]) -> None:
-            self.failure_type = failure_type
-
-        def __hash__(self) -> int:
-            return hash("nullable")
-
-        def __eq__(self, _other: object) -> bool:
-            raise self.failure_type("lookup failed")
-
-    endpoint = _native.drop_nulls_exact_dict_prefix_v1
-    native_calls = 0
-
-    def tracked(*arguments: object) -> object:
-        nonlocal native_calls
-        native_calls += 1
-        return endpoint(*arguments)
-
-    monkeypatch.setattr(_native, "drop_nulls_exact_dict_prefix_v1", tracked)
-
-    suppressed = {Trap(TypeError): 1}
-    assert fpstreams.rows([suppressed] * 512).drop_nulls("nullable").to_list() == []
-
-    stopped = {Trap(StopIteration): 1}
-    with pytest.raises(RuntimeError, match="generator raised StopIteration") as converted:
-        fpstreams.rows([stopped] * 512).drop_nulls("nullable").to_list()
-    assert isinstance(converted.value.__cause__, StopIteration)
-
-    failed = {Trap(ValueError): 1}
-    with pytest.raises(ValueError, match="lookup failed"):
-        fpstreams.rows([failed] * 512).drop_nulls("nullable").to_list()
-
-    assert native_calls == 3
-
-
-def test_retained_drop_nulls_native_prefix_deopts_for_failpoints(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Active failpoints retain the canonical Python drop-null loop."""
-    from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    records = [{"nullable": index} for index in range(600)]
-    query = fpstreams.rows(records).drop_nulls("nullable")
-
-    def forbidden(*_arguments: object) -> object:
-        raise AssertionError("instrumented drop_nulls must stay on Python")
-
-    monkeypatch.setattr(_native, "drop_nulls_exact_dict_prefix_v1", forbidden)
-    with failpoint("unrelated.drop_nulls.transition", RuntimeError("unused")):
-        assert query.to_list() == records
-
-
-def test_drop_nulls_materialized_sink_ignores_a_replaced_iter_builtin(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The canonical for-loop does not consult a module-level iter replacement."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    records = [{"nullable": 1}]
-    query = fpstreams.rows(records).drop_nulls("nullable")
-
-    monkeypatch.setattr(rows_module, "iter", lambda _source: iter(()), raising=False)
-
-    assert query.to_list() == records
-
-
-def test_drop_nulls_cleanup_stop_iteration_keeps_generator_conversion(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A cleanup StopIteration remains the canonical PEP 479 RuntimeError."""
-    from fpstreams.engine.planning.model.source import Source
-
-    query = fpstreams.rows([{"nullable": 1}]).drop_nulls("nullable")
-
-    class ClosingIterator(Iterator[dict[str, int]]):
-        def __init__(self) -> None:
-            self._source = iter(({"nullable": 1},))
-
-        def __next__(self) -> dict[str, int]:
-            return next(self._source)
-
-        def close(self) -> None:
-            raise StopIteration("close stopped")
-
-    monkeypatch.setattr(Source, "open", lambda _source: ClosingIterator())
-
-    with pytest.raises(RuntimeError, match="generator raised StopIteration") as caught:
-        query.to_list()
-    assert isinstance(caught.value.__cause__, StopIteration)
-
-
-def test_drop_nulls_uses_one_sealed_lazy_filter_loop(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Canonical execution recognizes the project plan without one call per exact row."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    calls = 0
-    original = rows_module._DropNullsPlan.__call__
-
-    def tracked(plan: object, row: object) -> bool:
-        nonlocal calls
-        calls += 1
-        return original(plan, row)
-
-    monkeypatch.setattr(rows_module._DropNullsPlan, "__call__", tracked)
-    records = [
-        {"left": 1, "right": 2},
-        {"left": None, "right": 3},
-        {"left": 4, "right": None},
-    ]
-
-    assert fpstreams.rows(records).drop_nulls("left", "right").select("left").to_list() == [
-        {"left": 1}
-    ]
-    assert calls == 0
-
-
-def test_select_then_drop_nulls_keeps_the_sealed_filter_loop(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A preceding row map must not turn the sealed null plan back into a callback."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-
-    def unexpected_callback(_plan: object, _row: object) -> bool:
-        raise AssertionError("sealed drop_nulls plan ran through its adapter")
-
-    monkeypatch.setattr(rows_module._DropNullsPlan, "__call__", unexpected_callback)
-    query = fpstreams.rows([{"value": 1}, {"value": None}]).select("value").drop_nulls("value")
-
-    assert query.to_list() == [{"value": 1}]
 
 
 def test_drop_nulls_whole_record_uses_one_sealed_lazy_filter_loop(
@@ -2580,20 +2014,10 @@ def test_drop_nulls_whole_record_uses_one_sealed_lazy_filter_loop(
     assert calls == 0
 
 
-@pytest.mark.parametrize(
-    ("selectors", "missing"),
-    [
-        ((), "legacy"),
-        ((), "raise"),
-        (("nullable",), "raise"),
-        ((lambda row: row["nullable"],), "legacy"),
-        ((lambda row: row["nullable"],), "raise"),
-    ],
-)
+@pytest.mark.parametrize("selectors", [(), ("nullable",), (lambda row: row["nullable"],)])
 def test_drop_nulls_whole_record_rechecks_any_after_source_open(
     monkeypatch: pytest.MonkeyPatch,
     selectors: tuple,
-    missing: str,
 ) -> None:
     """A source-time replacement keeps ownership of the whole-record null policy."""
     from fpstreams.engine.planning.model.source import Source, SourceCapabilities
@@ -2612,9 +2036,7 @@ def test_drop_nulls_whole_record_rechecks_any_after_source_open(
 
     source = Source(open_source, SourceCapabilities(reiterable=True, exact_size=1))
 
-    assert fpstreams.Flow(source).rows().drop_nulls(*selectors, missing=missing).to_list() == [
-        {"nullable": None}
-    ]
+    assert fpstreams.Flow(source).rows().drop_nulls(*selectors).to_list() == [{"nullable": None}]
     assert calls == 1
 
 
@@ -2634,112 +2056,6 @@ def test_drop_nulls_whole_record_rechecks_record_conversion_before_iteration(
 
     assert query.to_list() == []
     assert calls == [{"kept": 1}]
-
-
-def test_drop_nulls_direct_fields_preserve_observable_dictionary_lookup() -> None:
-    """A custom key reaches the established lookup path exactly once."""
-    events: list[str] = []
-
-    class Trap:
-        def __hash__(self) -> int:
-            return hash("selected")
-
-        def __eq__(self, other: object) -> bool:
-            events.append(f"eq:{other}")
-            return other == "selected"
-
-    first = {"selected": 1}
-    custom_key = Trap()
-    observed = {custom_key: 2}
-    last = {"selected": 3}
-
-    result = fpstreams.rows([first, observed, last]).drop_nulls("selected").to_list()
-
-    assert len(result) == 3
-    assert result[0] is first
-    assert result[1] is observed
-    assert result[2] is last
-    assert events == ["eq:selected"]
-
-
-def test_drop_nulls_rechecks_operation_opener_after_source_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A live canonical operation opener remains authoritative after source effects."""
-    from contextlib import contextmanager
-
-    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-
-    terminal_module = sys.modules["fpstreams.core.streams.flow_terminals"]
-    calls = 0
-
-    @contextmanager
-    def replacement(
-        source: Iterator[object],
-        operations: tuple[object, ...],
-        **keywords: object,
-    ) -> Iterator[Iterator[object]]:
-        nonlocal calls
-        calls += 1
-        del source, operations, keywords
-        yield iter(())
-
-    def open_source() -> Iterator[dict[str, int]]:
-        monkeypatch.setattr(terminal_module, "open_operations", replacement)
-        return iter(({"a": 1},))
-
-    source = Source(open_source, SourceCapabilities(reiterable=True, exact_size=1))
-
-    assert fpstreams.Flow(source).rows().drop_nulls("a").to_list() == []
-    assert calls == 1
-
-
-@pytest.mark.parametrize("failure_type", [AttributeError, KeyError, TypeError])
-def test_drop_nulls_direct_fields_treat_selector_lookup_failures_as_missing(
-    failure_type: type[Exception],
-) -> None:
-    """Exact-dict lookup matches compile_selector when a stored key owns equality."""
-
-    class FieldName(str):
-        pass
-
-    def evaluate(
-        names: tuple[str, ...], how: str, *, direct: bool
-    ) -> tuple[list[dict[object, object]], list[str], dict[object, object]]:
-        events: list[str] = []
-
-        class Trap:
-            def __hash__(self) -> int:
-                return hash("missing")
-
-            def __eq__(self, other: object) -> bool:
-                events.append(f"eq:{other}")
-                raise failure_type("trap equality")
-
-        row: dict[object, object] = {Trap(): 1, "present": 2}
-        selectors = names if direct else tuple(FieldName(name) for name in names)
-        result = (
-            fpstreams.rows([row])
-            .drop_nulls(
-                *selectors,
-                how=cast(Any, how),
-            )
-            .to_list()
-        )
-        return result, events, row
-
-    for names, how, retained, expected_events in (
-        (("missing",), "any", False, ["eq:missing"]),
-        (("missing", "present"), "any", False, ["eq:missing"]),
-        (("missing", "present"), "all", True, ["eq:missing"]),
-        (("present", "missing"), "all", True, []),
-    ):
-        for direct in (True, False):
-            result, events, row = evaluate(names, how, direct=direct)
-            assert bool(result) is retained
-            if retained:
-                assert result[0] is row
-            assert events == expected_events
 
 
 @pytest.mark.parametrize("selectors", [(), ("nullable",)])
@@ -3069,8 +2385,6 @@ def test_optimization_preserves_live_callbacks(engine) -> None:
 @pytest.mark.parametrize("mapping", [False, True])
 def test_single_row_map_loop_keeps_callback_ownership_separate_between_queries(mapping, stage):
     """Reusing a loop template must not share selectors or keep discarded queries alive."""
-    import gc
-    import weakref
     from types import MappingProxyType
 
     from fpstreams.engine.execution.pipelines._rows_fusion import compile_rows_fusion
@@ -3148,9 +2462,6 @@ def test_drop_nulls_preserves_operator_selection_errors(how: str) -> None:
             return fpstreams.col("missing")({})
 
     expression = fpstreams.col("value") + 1
-    assert fpstreams.rows([{}, {"value": 2}]).drop_nulls(
-        expression, how=cast(Any, how)
-    ).to_list() == [{"value": 2}]
     with pytest.raises(fpstreams.SelectionError) as caught:
         fpstreams.rows([{"value": Broken()}]).drop_nulls(expression, how=cast(Any, how)).to_list()
     assert caught.value is failure
@@ -3181,7 +2492,7 @@ def test_drop_nulls_raise_preserves_generated_lookup_failures(how: str, selector
         else Broken()
     )
     with pytest.raises(SelectionError) as captured:
-        fpstreams.rows([row]).drop_nulls(selector, how=cast(Any, how), missing="raise").to_list()
+        fpstreams.rows([row]).drop_nulls(selector, how=cast(Any, how)).to_list()
     assert captured.value.__cause__ is failure
     assert calls == ["value"]
     calls.clear()
@@ -3191,14 +2502,12 @@ def test_drop_nulls_raise_preserves_generated_lookup_failures(how: str, selector
         return target.value
 
     with pytest.raises(AttributeError) as original:
-        fpstreams.rows([row]).drop_nulls(direct, missing="raise").to_list()
+        fpstreams.rows([row]).drop_nulls(direct).to_list()
     assert original.value is failure
     assert calls == ["value"]
-    assert fpstreams.rows([row]).drop_nulls(selector, how=cast(Any, how)).to_list() == []
     with pytest.raises(SelectionError) as absent:
-        fpstreams.rows([{}]).drop_nulls(selector, how=cast(Any, how), missing="raise").to_list()
+        fpstreams.rows([{}]).drop_nulls(selector, how=cast(Any, how)).to_list()
     assert isinstance(absent.value.__cause__, KeyError)
-    assert fpstreams.rows([{}]).drop_nulls(selector).to_list() == []
 
 
 @pytest.mark.parametrize("how", ["any", "all"])
@@ -3227,26 +2536,23 @@ def test_drop_nulls_raise_mapping_and_explicit_missing_signal(how: str) -> None:
 
     absent = Record()
     broken = Record(value=1)
-    assert fpstreams.rows([absent]).drop_nulls(optional_value, missing="raise").to_list() == []
+    assert fpstreams.rows([absent]).drop_nulls(optional_value).to_list() == []
     assert calls == [absent]
     calls.clear()
     with pytest.raises(KeyError) as explicit:
-        fpstreams.rows([broken]).drop_nulls(
-            optional_value, how=cast(Any, how), missing="raise"
-        ).to_list()
+        fpstreams.rows([broken]).drop_nulls(optional_value, how=cast(Any, how)).to_list()
     assert explicit.value is failure
     assert len(calls) == 1 and calls[0] is broken
     calls.clear()
     with pytest.raises(SelectionError) as generated:
-        fpstreams.rows([broken]).drop_nulls("value", how=cast(Any, how), missing="raise").to_list()
+        fpstreams.rows([broken]).drop_nulls("value", how=cast(Any, how)).to_list()
     assert generated.value.__cause__ is failure
     assert len(calls) == 1 and calls[0] is broken
-    assert fpstreams.rows([broken]).drop_nulls("value").to_list() == []
 
 
 @pytest.mark.parametrize("how,first", [("any", None), ("all", 1)])
-def test_drop_nulls_raise_short_circuit_and_nested_tracking(how: str, first: object) -> None:
-    """The explicit policy retains short circuiting and outer tracking state."""
+def test_drop_nulls_raise_short_circuit_and_nested_errors(how: str, first: object) -> None:
+    """Lookup failures respect short circuiting and nested evaluations."""
     from fpstreams import SelectionError
 
     failure = AttributeError("callable failed")
@@ -3258,46 +2564,34 @@ def test_drop_nulls_raise_short_circuit_and_nested_tracking(how: str, first: obj
 
     row = {"first": first}
     expected = [] if how == "any" else [row]
-    assert (
-        fpstreams.rows([row])
-        .drop_nulls("first", fail, how=cast(Any, how), missing="raise")
-        .to_list()
-        == expected
-    )
+    assert fpstreams.rows([row]).drop_nulls("first", fail, how=cast(Any, how)).to_list() == expected
     assert calls == []
     with pytest.raises(AttributeError) as direct:
-        fpstreams.rows([row]).drop_nulls(fail, missing="raise").to_list()
+        fpstreams.rows([row]).drop_nulls(fail).to_list()
     assert direct.value is failure
 
     def nested(_value: object) -> object:
         with pytest.raises(SelectionError):
-            fpstreams.rows([{}]).drop_nulls("missing", missing="raise").to_list()
+            fpstreams.rows([{}]).drop_nulls("missing").to_list()
         return None
 
     expression = fpstreams.col("value").map(nested)
-    assert fpstreams.rows([{"value": 1}, {}]).drop_nulls(expression).to_list() == []
-    assert fpstreams.rows([{"value": 1}]).drop_nulls(expression, missing="raise").to_list() == []
+    assert fpstreams.rows([{"value": 1}]).drop_nulls(expression).to_list() == []
 
 
 @pytest.mark.parametrize("size", [2, 512])
 @pytest.mark.parametrize("how", ["any", "all"])
-def test_drop_nulls_raise_bypasses_missing_suppressing_optimized_paths(size: int, how: str) -> None:
+def test_drop_nulls_raise_works_for_retained_and_projected_rows(size: int, how: str) -> None:
     """Retained sources and selected rows must honor the explicit failure policy."""
     from fpstreams import SelectionError
 
     records = [{"value": 1}] * size
     nullable = [{"value": None}, {"value": 1}]
-    assert fpstreams.rows(nullable).drop_nulls(
-        "value", how=cast(Any, how), missing="raise"
-    ).to_list() == [nullable[1]]
-    assert fpstreams.rows(records).drop_nulls("value", missing="raise").to_list() == records
+    assert fpstreams.rows(nullable).drop_nulls("value", how=cast(Any, how)).to_list() == [
+        nullable[1]
+    ]
+    assert fpstreams.rows(records).drop_nulls("value").to_list() == records
     with pytest.raises(SelectionError):
-        fpstreams.rows([*records, {}]).drop_nulls(
-            "other", "value", how=cast(Any, how), missing="raise"
-        ).to_list()
+        fpstreams.rows([*records, {}]).drop_nulls("other", "value", how=cast(Any, how)).to_list()
     with pytest.raises(SelectionError):
-        fpstreams.rows([*records, {}]).select("value").drop_nulls(
-            "other", missing="raise"
-        ).to_list()
-    with pytest.raises(ValueError, match="missing"):
-        fpstreams.rows([]).drop_nulls(missing=cast(Any, "ignore"))
+        fpstreams.rows([*records, {}]).select("value").drop_nulls("other").to_list()

@@ -8,8 +8,12 @@ from typing import Any, Literal, TypeAlias
 
 from fpstreams.core.expressions.row import RowExpr
 from fpstreams.core.expressions.row_eval import LazyRowEvaluator, RowProgram
-from fpstreams.core.expressions.row_ir import Binary, Field, Unary
-from fpstreams.core.expressions.row_ir import Literal as RowLiteral
+from fpstreams.core.expressions.row_ir import (
+    Binary,
+    Field,
+    Literal as RowLiteral,
+    Unary,
+)
 from fpstreams.engine.planning.backends.arrow import _row_stage_descriptor
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp
@@ -226,7 +230,11 @@ def _direct_projection(
         return None
     fields: list[NumpyProjectionField] = []
     for output, field in descriptor.selectors:
-        if type(output) is not _BUILTIN_STR or type(field) is not _BUILTIN_STR or "." in field:
+        if (
+            type(output) is not _BUILTIN_STR
+            or type(field) is not _BUILTIN_STR
+            or "." in field
+        ):
             return None
         fields.append(NumpyProjectionField(output, field, current_fields.get(field)))
     expected = _BUILTIN_TUPLE((field.output, field.field) for field in fields)
@@ -251,7 +259,11 @@ def _direct_rename(
         return None
     renames: dict[str, str] = {}
     for source, target in descriptor.selectors:
-        if type(source) is not _BUILTIN_STR or type(target) is not _BUILTIN_STR or not target:
+        if (
+            type(source) is not _BUILTIN_STR
+            or type(target) is not _BUILTIN_STR
+            or not target
+        ):
             return None
         renames[source] = target
     live = _live_generated_spec(
@@ -361,7 +373,11 @@ def _direct_with_columns(
 ) -> NumpyWithColumnsSpec | None:
     """Return a live, pure computed-column stage over exact integer expressions."""
     descriptor = _row_stage_descriptor(operation.function)
-    if descriptor is None or descriptor.kind != "with_columns" or not descriptor.selectors:
+    if (
+        descriptor is None
+        or descriptor.kind != "with_columns"
+        or not descriptor.selectors
+    ):
         return None
     live = _live_generated_spec(
         operation.function,
@@ -424,7 +440,8 @@ def _finish_numpy_prefix(
         if isinstance(source, NumpyComputedSpec)
     }
     if _BUILTIN_ANY(
-        _BUILTIN_ID(expression) not in retained_computed for expression in computed_fields
+        _BUILTIN_ID(expression) not in retained_computed
+        for expression in computed_fields
     ):
         return None
     return NumpyPrefixPlan(
@@ -449,7 +466,9 @@ def plan_numpy_prefix(plan: Pipeline) -> NumpyPrefixPlan | None:
         type(name) is not _BUILTIN_STR for name in descriptor.columns
     ):
         return None
-    current_fields: dict[str, NumpyColumnSource] = {name: name for name in descriptor.columns}
+    current_fields: dict[str, NumpyColumnSource] = {
+        name: name for name in descriptor.columns
+    }
     stages: list[NumpyStageSpec] = []
     computed = False
     computed_fields: list[NumpyComputedSpec] = []
@@ -468,7 +487,9 @@ def plan_numpy_prefix(plan: Pipeline) -> NumpyPrefixPlan | None:
             projection = _direct_projection(operation, current_fields)
             if projection is not None:
                 stages.append(projection)
-                current_fields = {field.output: field.source_field for field in projection.fields}
+                current_fields = {
+                    field.output: field.source_field for field in projection.fields
+                }
                 continue
             renamed = _direct_rename(operation, current_fields)
             if renamed is not None:

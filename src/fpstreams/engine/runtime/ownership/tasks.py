@@ -113,7 +113,9 @@ class TaskRuntime:
         """Return currently owned tasks that have not retired."""
         return len(self._live)
 
-    def create_task(self, awaitable: Awaitable[T], *, role: TaskRole) -> asyncio.Task[T]:
+    def create_task(
+        self, awaitable: Awaitable[T], *, role: TaskRole
+    ) -> asyncio.Task[T]:
         """Schedule an awaitable only after the task limit is checked."""
         return self._create_task(awaitable, role=role, dispose_on_submit_failure=False)
 
@@ -163,7 +165,9 @@ class TaskRuntime:
         if self._closed:
             raise RuntimeError("task runtime is closed")
         if len(self._live) + self._admitting >= self._limits.max_tasks:
-            raise RuntimeError(f"task limit exceeded: max_tasks={self._limits.max_tasks}")
+            raise RuntimeError(
+                f"task limit exceeded: max_tasks={self._limits.max_tasks}"
+            )
 
     def scope(self, name: str, *, max_tasks: int | None = None) -> TaskScope:
         """Create a child ownership scope while retaining the query-wide task limit."""
@@ -234,7 +238,9 @@ class TaskRuntime:
 class TaskScope:
     """Independently cancellable child ownership under a query-wide :class:`TaskRuntime`."""
 
-    def __init__(self, runtime: TaskRuntime, name: str, *, max_tasks: int | None) -> None:
+    def __init__(
+        self, runtime: TaskRuntime, name: str, *, max_tasks: int | None
+    ) -> None:
         if not name:
             raise ValueError("task scope name cannot be empty")
         if max_tasks is not None:
@@ -254,7 +260,9 @@ class TaskScope:
         """Return the tasks still owned by this scope."""
         return len(self._tasks)
 
-    def create_task(self, awaitable: Awaitable[T], *, role: TaskRole) -> asyncio.Task[T]:
+    def create_task(
+        self, awaitable: Awaitable[T], *, role: TaskRole
+    ) -> asyncio.Task[T]:
         """Take ownership and create a task subject to scope and query-wide limits."""
         try:
             if self._closed:
@@ -322,7 +330,10 @@ class TaskScope:
                 try:
                     await self._aclose_impl(protect=True)
                 except BaseException as cleanup_error:
-                    if isinstance(cleanup_error, asyncio.CancelledError) and not self._tasks:
+                    if (
+                        isinstance(cleanup_error, asyncio.CancelledError)
+                        and not self._tasks
+                    ):
                         completion.set_result(None)
                     else:
                         completion.set_exception(cleanup_error)

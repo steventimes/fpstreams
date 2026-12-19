@@ -86,7 +86,7 @@ else:
     raise AssertionError("dynamic callback bypassed runtime result validation")
 
 
-# Explicit migration: the result annotation declares the accumulator contract.
+# The result annotation declares the accumulator contract.
 def text_initial() -> str:
     return ""
 

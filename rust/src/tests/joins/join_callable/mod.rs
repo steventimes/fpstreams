@@ -45,7 +45,7 @@ fn callable_joins_reuse_a_large_homogeneous_right_schema_by_identity() {
         let shared = PyFrozenSet::empty(py).unwrap();
 
         begin_callable_right_schema_probe_count();
-        let joined = join_hashable_unique_records_v1(
+        let joined = join_hashable_unique_exact_dict_records(
             empty_left.as_any(),
             right.as_any(),
             &fixture.getattr("select").unwrap(),
@@ -65,7 +65,7 @@ fn callable_joins_reuse_a_large_homogeneous_right_schema_by_identity() {
         assert_eq!(probes.value_cache_hits, 0);
 
         begin_callable_right_schema_probe_count();
-        let joined = join_hashable_many_records_v1(
+        let joined = join_hashable_many_exact_dict_records(
             empty_left.as_any(),
             right.as_any(),
             &fixture.getattr("select").unwrap(),
@@ -137,7 +137,7 @@ fn callable_many_join_bulk_merges_a_wide_identity_homogeneous_schema() {
         let shared = PyFrozenSet::empty(py).unwrap();
 
         begin_callable_right_schema_probe_count();
-        let joined = join_hashable_many_records_v1(
+        let joined = join_hashable_many_exact_dict_records(
             left.as_any(),
             right.as_any(),
             &fixture.getattr("select").unwrap(),
@@ -211,7 +211,7 @@ fn callable_many_join_bulk_merges_a_wide_identity_homogeneous_schema() {
                 .unwrap();
         }
         begin_callable_right_schema_probe_count();
-        let direct_joined = join_hashable_many_direct_records_v1(
+        let direct_joined = join_hashable_many_direct_records(
             proxy_left.as_any(),
             proxy_right.as_any(),
             fields[0].bind(py).as_any(),
@@ -238,7 +238,7 @@ fn callable_many_join_bulk_merges_a_wide_identity_homogeneous_schema() {
             nonprefix_left.append(row).unwrap();
         }
         begin_callable_right_schema_probe_count();
-        let nonprefix_joined = join_hashable_many_records_v1(
+        let nonprefix_joined = join_hashable_many_exact_dict_records(
             nonprefix_left.as_any(),
             right.as_any(),
             &fixture.getattr("select").unwrap(),
@@ -285,7 +285,7 @@ fn callable_many_join_bulk_merges_a_wide_identity_homogeneous_schema() {
                 collision_left.append(row).unwrap();
             }
             begin_callable_right_schema_probe_count();
-            let collision_joined = join_hashable_many_records_v1(
+            let collision_joined = join_hashable_many_exact_dict_records(
                 collision_left.as_any(),
                 right.as_any(),
                 &fixture.getattr("select").unwrap(),
@@ -354,7 +354,7 @@ fn callable_many_join_keeps_narrow_schemas_out_of_bulk_merge_across_versions() {
         let shared = PyFrozenSet::empty(py).unwrap();
 
         begin_callable_right_schema_probe_count();
-        let joined = join_hashable_many_records_v1(
+        let joined = join_hashable_many_exact_dict_records(
             left.as_any(),
             right.as_any(),
             &fixture.getattr("select").unwrap(),
@@ -469,7 +469,7 @@ fn probe_callable_schema_layout(
 
         begin_callable_right_schema_probe_count();
         let joined = match cardinality {
-            CallableSchemaCardinality::Unique => join_hashable_unique_records_v1(
+            CallableSchemaCardinality::Unique => join_hashable_unique_exact_dict_records(
                 left.as_any(),
                 right.as_any(),
                 &fixture.getattr("select").unwrap(),
@@ -479,7 +479,7 @@ fn probe_callable_schema_layout(
                 PyString::new(py, "_right").as_any(),
                 shared.as_any(),
             ),
-            CallableSchemaCardinality::Many => join_hashable_many_records_v1(
+            CallableSchemaCardinality::Many => join_hashable_many_exact_dict_records(
                 left.as_any(),
                 right.as_any(),
                 &fixture.getattr("select").unwrap(),
@@ -593,14 +593,14 @@ fn callable_right_schema_value_mismatch_permanently_disables_the_cache() {
 }
 
 #[test]
-fn callable_unique_join_v2_accepts_exact_mappingproxy_and_nominal_mapping_tokens() {
+fn callable_unique_join_accepts_exact_mappingproxy_and_nominal_mapping_tokens() {
     Python::initialize();
     Python::attach(|py| {
         let fixture = PyModule::from_code(
             py,
             c"from collections.abc import Mapping\nfrom types import MappingProxyType\n\nevents = []\n\nclass Record(Mapping):\n    def __init__(self, values):\n        self.values = values\n    def __getitem__(self, name):\n        return self.values[name]\n    def __iter__(self):\n        return iter(self.values)\n    def __len__(self):\n        return len(self.values)\n\nleft = [MappingProxyType({'id': 1, 'left': 'L'})]\nright = (Record({'id': 1, 'right': 'R'}),)\n\ndef select(row):\n    events.append(f\"select:{row['id']}\")\n    return row['id']\n\ndef as_record(row):\n    events.append(f\"adapt:{row['id']}\")\n    return dict(row)\n",
-            c"callable_mapping_v2_fixture.py",
-            c"callable_mapping_v2_fixture",
+            c"callable_mapping_fixture.py",
+            c"callable_mapping_fixture",
         )
         .unwrap();
         let shared = PyFrozenSet::empty(py).unwrap();
@@ -613,7 +613,7 @@ fn callable_unique_join_v2_accepts_exact_mappingproxy_and_nominal_mapping_tokens
         )
         .unwrap();
 
-        let joined = join_hashable_unique_records_v2(
+        let joined = join_hashable_unique_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -675,7 +675,7 @@ fn callable_unique_mappingproxy_snapshot_requires_the_builtin_dict_adapter() {
             PyTuple::new(py, [fixture.getattr("MappingProxyType").unwrap()]).unwrap();
 
         begin_callable_right_schema_probe_count();
-        let canonical = join_hashable_unique_records_v2(
+        let canonical = join_hashable_unique_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -706,7 +706,7 @@ fn callable_unique_mappingproxy_snapshot_requires_the_builtin_dict_adapter() {
             .unwrap();
 
         begin_callable_right_schema_probe_count();
-        let optimized = join_hashable_unique_records_v2(
+        let optimized = join_hashable_unique_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -735,7 +735,7 @@ fn callable_unique_mappingproxy_snapshot_requires_the_builtin_dict_adapter() {
 }
 
 #[test]
-fn callable_unique_join_v2_declines_unlisted_exact_types_before_callbacks() {
+fn callable_unique_join_declines_unlisted_exact_types_before_callbacks() {
     Python::initialize();
     Python::attach(|py| {
         let fixture = PyModule::from_code(
@@ -749,7 +749,7 @@ fn callable_unique_join_v2_declines_unlisted_exact_types_before_callbacks() {
         let allowed_types = PyTuple::new(py, [fixture.getattr("Allowed").unwrap()]).unwrap();
 
         assert!(
-            join_hashable_unique_records_v2(
+            join_hashable_unique_records(
                 &fixture.getattr("left").unwrap(),
                 &fixture.getattr("right").unwrap(),
                 &fixture.getattr("select").unwrap(),
@@ -764,7 +764,7 @@ fn callable_unique_join_v2_declines_unlisted_exact_types_before_callbacks() {
             .is_none()
         );
         assert!(
-            join_hashable_unique_records_v1(
+            join_hashable_unique_exact_dict_records(
                 &fixture.getattr("left").unwrap(),
                 &fixture.getattr("right_allowed").unwrap(),
                 &fixture.getattr("select").unwrap(),
@@ -789,7 +789,7 @@ fn callable_unique_join_v2_declines_unlisted_exact_types_before_callbacks() {
 }
 
 #[test]
-fn callable_unique_join_v2_uses_canonical_fallback_for_unlisted_types() {
+fn callable_unique_join_uses_canonical_fallback_for_unlisted_types() {
     Python::initialize();
     Python::attach(|py| {
         let fixture = PyModule::from_code(
@@ -810,7 +810,7 @@ fn callable_unique_join_v2_uses_canonical_fallback_for_unlisted_types() {
         )
         .unwrap();
 
-        let joined = join_hashable_unique_records_v2(
+        let joined = join_hashable_unique_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -848,7 +848,7 @@ fn callable_unique_join_v2_uses_canonical_fallback_for_unlisted_types() {
 }
 
 #[test]
-fn callable_unique_join_v2_validates_exact_type_tuple_before_callbacks() {
+fn callable_unique_join_validates_exact_type_tuple_before_callbacks() {
     Python::initialize();
     Python::attach(|py| {
         let fixture = PyModule::from_code(
@@ -864,7 +864,7 @@ fn callable_unique_join_v2_validates_exact_type_tuple_before_callbacks() {
 
         for tokens in [invalid_container.as_any(), invalid_item.as_any()] {
             assert!(
-                join_hashable_unique_records_v2(
+                join_hashable_unique_records(
                     &fixture.getattr("left").unwrap(),
                     &fixture.getattr("right").unwrap(),
                     &fixture.getattr("select").unwrap(),
@@ -884,7 +884,7 @@ fn callable_unique_join_v2_validates_exact_type_tuple_before_callbacks() {
         let unsafe_pair = PyTuple::new(py, [unsafe_type.as_any(), synthetic_mro.as_any()]).unwrap();
         let unsafe_tokens = PyTuple::new(py, [unsafe_pair.as_any()]).unwrap();
         assert!(
-            join_hashable_unique_records_v2(
+            join_hashable_unique_records(
                 &fixture.getattr("left").unwrap(),
                 &fixture.getattr("right").unwrap(),
                 &fixture.getattr("select").unwrap(),
@@ -910,7 +910,7 @@ fn callable_unique_join_v2_validates_exact_type_tuple_before_callbacks() {
 }
 
 #[test]
-fn callable_unique_join_v2_reads_mro_without_metaclass_descriptor_dispatch() {
+fn callable_unique_join_reads_mro_without_metaclass_descriptor_dispatch() {
     Python::initialize();
     Python::attach(|py| {
         let fixture = PyModule::from_code(
@@ -929,7 +929,7 @@ fn callable_unique_join_v2_reads_mro_without_metaclass_descriptor_dispatch() {
         let tokens = PyTuple::new(py, [pair.as_any()]).unwrap();
         let shared = PyFrozenSet::empty(py).unwrap();
 
-        let joined = join_hashable_unique_records_v2(
+        let joined = join_hashable_unique_records(
             &fixture.getattr("left").unwrap(),
             &fixture.getattr("right").unwrap(),
             &fixture.getattr("select").unwrap(),
@@ -960,7 +960,7 @@ fn callable_unique_join_v2_reads_mro_without_metaclass_descriptor_dispatch() {
         let fake_pair = PyTuple::new(py, [row_type, fixture.getattr("fake_mro").unwrap()]).unwrap();
         let fake_tokens = PyTuple::new(py, [fake_pair.as_any()]).unwrap();
         assert!(
-            join_hashable_unique_records_v2(
+            join_hashable_unique_records(
                 &fixture.getattr("left").unwrap(),
                 &fixture.getattr("right").unwrap(),
                 &fixture.getattr("select").unwrap(),

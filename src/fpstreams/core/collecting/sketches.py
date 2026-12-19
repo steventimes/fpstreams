@@ -57,7 +57,9 @@ def quantiles(
     backend = _backend()
 
     def initialize() -> _SketchState:
-        return _SketchState(("kll-doubles-v1", precision), backend.kll_doubles_sketch(precision))
+        return _SketchState(
+            ("kll-doubles", precision), backend.kll_doubles_sketch(precision)
+        )
 
     def step(state: _SketchState, item: Any) -> _SketchState:
         value = select(item)
@@ -93,11 +95,15 @@ def _cardinality_token(value: Any) -> str:
     elif kind is bytes:
         raw = b"b" + value
     else:
-        raise TypeError("approximate distinct requires builtin bool, int, float, str, or bytes")
-    return hashlib.blake2b(raw, digest_size=16, person=b"fpstreams-hll-v1").hexdigest()
+        raise TypeError(
+            "approximate distinct requires builtin bool, int, float, str, or bytes"
+        )
+    return hashlib.blake2b(raw, digest_size=16, person=b"fpstreams-hll").hexdigest()
 
 
-def distinct_count(selector: Selector | None, lg_k: SupportsIndex) -> Collector[Any, Any, float]:
+def distinct_count(
+    selector: Selector | None, lg_k: SupportsIndex
+) -> Collector[Any, Any, float]:
     """Build a mergeable HLL union over explicitly encoded scalar identities."""
     precision = operator.index(lg_k)
     if not 7 <= precision <= 21:
@@ -106,7 +112,7 @@ def distinct_count(selector: Selector | None, lg_k: SupportsIndex) -> Collector[
     backend = _backend()
 
     def initialize() -> _SketchState:
-        return _SketchState(("hll-scalar-v1", precision), backend.hll_union(precision))
+        return _SketchState(("hll-scalar", precision), backend.hll_union(precision))
 
     def step(state: _SketchState, item: Any) -> _SketchState:
         value = select(item)
@@ -119,4 +125,6 @@ def distinct_count(selector: Selector | None, lg_k: SupportsIndex) -> Collector[
         left.kernel.update(right.kernel.get_result())
         return left
 
-    return Collector(initialize, step, lambda state: float(state.kernel.get_estimate()), merge)
+    return Collector(
+        initialize, step, lambda state: float(state.kernel.get_estimate()), merge
+    )

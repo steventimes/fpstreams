@@ -26,12 +26,6 @@ from fpstreams.core.expressions.row_ir import (
     analyze_row_node,
 )
 from fpstreams.core.expressions.selectors import Selector, compile_selector
-from fpstreams.errors import (
-    SelectionError,
-    _record_user_selection_error,
-    _SelectionTracking,
-    _user_selection_error,
-)
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -70,19 +64,7 @@ class RowExpr:
         Selector failures, operator errors, and exceptions from user callables propagate from
         the underlying evaluator.
         """
-        evaluator = self._evaluate
-        tracking = _user_selection_error.get()
-        if isinstance(tracking, _SelectionTracking):
-            tracking.depth += 1
-        try:
-            return evaluator(row)
-        except SelectionError as error:
-            if type(evaluator) is not LazyRowEvaluator:
-                _record_user_selection_error(error)
-            raise
-        finally:
-            if isinstance(tracking, _SelectionTracking):
-                tracking.depth -= 1
+        return self._evaluate(row)
 
     def inspect(self) -> Any:
         """Analyze field use and execution properties without evaluating the expression."""
@@ -245,7 +227,9 @@ class RowExpr:
 
     def __getitem__(self, key: object) -> RowExpr:
         """Build a GetItem node that indexes the produced value with the supplied literal key."""
-        return RowExpr._from_node(GetItem(self._node, Literal(key)), f"{self.label}[{key!r}]")
+        return RowExpr._from_node(
+            GetItem(self._node, Literal(key)), f"{self.label}[{key!r}]"
+        )
 
     def __bool__(self) -> bool:
         """Reject eager truth testing so expressions must be combined with ampersand or pipe."""
@@ -257,7 +241,9 @@ class RowExpr:
         The callable is stored as a PythonUDF, so structural inspection marks the resulting graph
         opaque and cannot infer its field dependencies.
         """
-        return RowExpr._from_node(PythonUDF(function, (self._node,)), f"map({self.label})")
+        return RowExpr._from_node(
+            PythonUDF(function, (self._node,)), f"map({self.label})"
+        )
 
     def cast(self, target: Callable[[Any], Any]) -> RowExpr:
         """Call target with this expression's value during row evaluation.

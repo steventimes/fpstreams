@@ -11,9 +11,11 @@ from typing import Any, Literal, TypeVar, cast
 from weakref import ReferenceType, ref
 
 from fpstreams.core.expressions.row import RowExpr
-from fpstreams.core.expressions.row_ir import Binary, Field
-from fpstreams.core.expressions.row_ir import Literal as RowLiteral
-from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource, RangePredicate
+from fpstreams.core.expressions.row_ir import Binary, Field, Literal as RowLiteral
+from fpstreams.engine.planning.backends.arrow.source import (
+    ArrowBatchSource,
+    RangePredicate,
+)
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp
 
@@ -86,7 +88,9 @@ def _row_stage_registry() -> tuple[
     metadata: dict[int, _RowStageMetadata] = {}
     lock = RLock()
 
-    def register(function: _RowFunction, descriptor: RowStageDescriptor) -> _RowFunction:
+    def register(
+        function: _RowFunction, descriptor: RowStageDescriptor
+    ) -> _RowFunction:
         """Register an exact function and return that same callable unchanged."""
         if type(function) is not FunctionType:
             raise TypeError("planned row stages require an exact Python function")
@@ -164,7 +168,8 @@ def _projection_is_current(prefix: ArrowPrefixPlan) -> bool:
     if prefix.projection is None:
         return True
     return (
-        bool(prefix.operations) and _direct_projection(prefix.operations[-1]) == prefix.projection
+        bool(prefix.operations)
+        and _direct_projection(prefix.operations[-1]) == prefix.projection
     )
 
 
@@ -310,7 +315,9 @@ def plan_arrow_reduction_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
     map is the only initial shape whose batch evaluation cannot run user code or introduce a
     later expression error before the terminal observes an earlier value.
     """
-    if plan.engine != "auto" or not isinstance(plan.source.native_data, ArrowBatchSource):
+    if plan.engine != "auto" or not isinstance(
+        plan.source.native_data, ArrowBatchSource
+    ):
         return None
     operations = plan.operations
     if plan.parallel is not None or not operations or operations[1:]:
@@ -325,7 +332,11 @@ def plan_arrow_reduction_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
     if type(root) is not Field or type(root.name) is not str or "." in root.name:
         return None
     prefix = plan_arrow_prefix(plan)
-    if prefix is None or prefix.operation_count != 1 or prefix.operations[0] is not operation:
+    if (
+        prefix is None
+        or prefix.operation_count != 1
+        or prefix.operations[0] is not operation
+    ):
         return None
     return prefix
 
@@ -354,7 +365,9 @@ def plan_arrow_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
             )
         # A final direct select may follow only guarded primitive comparisons. Other
         # expression stages can expose Python overflow, null, cast, or callback protocols.
-        callable_node = getattr(operation, "function", getattr(operation, "predicate", None))
+        callable_node = getattr(
+            operation, "function", getattr(operation, "predicate", None)
+        )
         if type(callable_node) is RowExpr:
             if isinstance(operation, FilterOp) and operation.negate:
                 return ArrowPrefixPlan(
@@ -400,7 +413,9 @@ def plan_arrow_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
         return ArrowPrefixPlan(
             len(accepted), tuple(accepted), ArrowBoundaryReason.OPAQUE_EXPRESSION, True
         )
-    return ArrowPrefixPlan(len(accepted), tuple(accepted), ArrowBoundaryReason.FULL_PREFIX, True)
+    return ArrowPrefixPlan(
+        len(accepted), tuple(accepted), ArrowBoundaryReason.FULL_PREFIX, True
+    )
 
 
 def supports_arrow_table_materialization(prefix: ArrowPrefixPlan) -> bool:

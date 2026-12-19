@@ -2,9 +2,7 @@
 
 use super::*;
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::frequencies_exact_prefix_v1;
-#[cfg(not(Py_GIL_DISABLED))]
-use crate::frequencies_iter_prefix_v1;
+use crate::{frequencies_exact_prefix, frequencies_iter_prefix};
 
 #[test]
 #[cfg(not(Py_GIL_DISABLED))]
@@ -18,7 +16,7 @@ fn iterator_frequency_prefix_opens_once_and_leaves_custom_boundary_unhashed() {
             c"iterator_frequency",
         ).unwrap();
         let source = fixture.getattr("values").unwrap();
-        let (counts, boundary, exhausted) = frequencies_iter_prefix_v1(&source).unwrap().unwrap();
+        let (counts, boundary, exhausted) = frequencies_iter_prefix(&source).unwrap().unwrap();
         assert!(!exhausted);
         assert!(
             boundary
@@ -489,7 +487,7 @@ fn exact_i64_frequencies_preserve_first_key_identity_and_order() {
         assert!(!first.is(&equal));
         let source = PyList::new(py, [&first, &later, &equal]).unwrap();
 
-        let result = frequencies_i64_exact_v1(source.as_any()).unwrap().unwrap();
+        let result = frequencies_i64_exact(source.as_any()).unwrap().unwrap();
         let counts = result.bind(py).cast_exact::<PyDict>().unwrap();
 
         assert_eq!(counts.len(), 2);
@@ -530,7 +528,7 @@ fn exact_i64_frequencies_decline_protocol_values_without_hashing() {
         let trap = fixture.getattr("trap").unwrap();
         let source = PyList::new(py, [&trap]).unwrap();
 
-        let partial = frequencies_i64_exact_v1(source.as_any())
+        let partial = frequencies_i64_exact(source.as_any())
             .unwrap()
             .expect("an exact container should return resumable state");
         let partial = partial.bind(py).cast::<PyTuple>().unwrap();
@@ -549,7 +547,7 @@ fn exact_i64_frequencies_decline_protocol_values_without_hashing() {
 
         let boolean_source = PyList::new(py, [true]).unwrap();
         assert!(
-            frequencies_i64_exact_v1(boolean_source.as_any())
+            frequencies_i64_exact(boolean_source.as_any())
                 .unwrap()
                 .unwrap()
                 .bind(py)
@@ -558,7 +556,7 @@ fn exact_i64_frequencies_decline_protocol_values_without_hashing() {
         let huge = py.eval(c"1 << 100", None, None).unwrap();
         let huge_source = PyList::new(py, [&huge]).unwrap();
         assert!(
-            frequencies_i64_exact_v1(huge_source.as_any())
+            frequencies_i64_exact(huge_source.as_any())
                 .unwrap()
                 .unwrap()
                 .bind(py)
@@ -572,7 +570,7 @@ fn exact_i64_frequencies_handle_256_distinct_groups() {
     Python::initialize();
     Python::attach(|py| {
         let source = PyList::new(py, 0_i64..256).unwrap();
-        let counts = frequencies_i64_exact_v1(source.as_any())
+        let counts = frequencies_i64_exact(source.as_any())
             .unwrap()
             .expect("a bounded exact-i64 distribution should stay native");
 
@@ -594,7 +592,7 @@ fn frequency_continuation_stops_before_observing_a_custom_key() {
         let values = fixture.getattr("values").unwrap();
         let iterator = values.try_iter().unwrap();
         let counts = PyDict::new(py);
-        let (boundary, exhausted) = frequencies_exact_prefix_v1(counts.as_any(), iterator.as_any())
+        let (boundary, exhausted) = frequencies_exact_prefix(counts.as_any(), iterator.as_any())
             .unwrap()
             .unwrap();
         assert!(!exhausted);
@@ -643,7 +641,7 @@ fn frequency_continuation_rejects_unsafe_seeds_and_iterators_before_consumption(
         let counts = PyDict::new(py);
         counts.set_item(1, &trap).unwrap();
         assert!(
-            frequencies_exact_prefix_v1(counts.as_any(), iterator.as_any())
+            frequencies_exact_prefix(counts.as_any(), iterator.as_any())
                 .unwrap()
                 .is_none()
         );
@@ -657,7 +655,7 @@ fn frequency_continuation_rejects_unsafe_seeds_and_iterators_before_consumption(
         );
         counts.clear();
         assert!(
-            frequencies_exact_prefix_v1(counts.as_any(), &trap)
+            frequencies_exact_prefix(counts.as_any(), &trap)
                 .unwrap()
                 .is_none()
         );
@@ -673,7 +671,7 @@ fn frequency_continuation_returns_the_boundary_before_count_overflow() {
         counts.set_item("key", usize::MAX).unwrap();
         let values = PyList::new(py, ["key", "tail"]).unwrap();
         let iterator = values.as_any().try_iter().unwrap();
-        let (boundary, exhausted) = frequencies_exact_prefix_v1(counts.as_any(), iterator.as_any())
+        let (boundary, exhausted) = frequencies_exact_prefix(counts.as_any(), iterator.as_any())
             .unwrap()
             .unwrap();
         assert!(!exhausted);
@@ -706,7 +704,7 @@ fn exact_i64_frequencies_return_resumable_state_at_the_257th_group() {
     Python::initialize();
     Python::attach(|py| {
         let source = PyList::new(py, 0_i64..258).unwrap();
-        let partial = frequencies_i64_exact_v1(source.as_any())
+        let partial = frequencies_i64_exact(source.as_any())
             .unwrap()
             .expect("an exact container should return resumable state");
         let partial = partial.bind(py).cast::<PyTuple>().unwrap();

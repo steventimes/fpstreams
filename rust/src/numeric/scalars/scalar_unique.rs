@@ -171,7 +171,7 @@ where
 /// Python numeric equality. The first other or arbitrary-precision value is returned untouched so
 /// the Python caller can resume canonical mixed-type semantics.
 #[pyfunction]
-pub(crate) fn unique_i64_exact_prefix_v1(
+pub(crate) fn unique_i64_exact_prefix(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
 ) -> PyResult<Option<UniquePrefix>> {
@@ -193,7 +193,7 @@ pub(crate) fn unique_i64_exact_prefix_v1(
 
 /// Deduplicate a sampled low-cardinality exact-integer prefix with a tiny direct cache.
 #[pyfunction]
-pub(crate) fn unique_i64_exact_prefix_cached_v1(
+pub(crate) fn unique_i64_exact_prefix_cached(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
 ) -> PyResult<Option<UniquePrefix>> {
@@ -222,7 +222,7 @@ pub(crate) fn unique_i64_exact_prefix_cached_v1(
 
 /// Deduplicate low-cardinality exact integers whose repeated values reuse object identities.
 #[pyfunction]
-pub(crate) fn unique_i64_exact_prefix_identity_cached_v1(
+pub(crate) fn unique_i64_exact_prefix_identity_cached(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
 ) -> PyResult<Option<UniquePrefix>> {
@@ -278,7 +278,7 @@ mod tests {
             let output = PyList::empty(py);
 
             let (incompatible, completed) =
-                unique_i64_exact_prefix_v1(output.as_any(), source.as_any())
+                unique_i64_exact_prefix(output.as_any(), source.as_any())
                     .unwrap()
                     .unwrap();
 
@@ -302,7 +302,7 @@ mod tests {
             let output = PyList::empty(py);
 
             let (incompatible, completed) =
-                unique_i64_exact_prefix_v1(output.as_any(), source.as_any())
+                unique_i64_exact_prefix(output.as_any(), source.as_any())
                     .unwrap()
                     .unwrap();
 
@@ -328,7 +328,7 @@ mod tests {
             let output = PyList::empty(py);
 
             let (incompatible, completed) =
-                unique_i64_exact_prefix_v1(output.as_any(), source.as_any())
+                unique_i64_exact_prefix(output.as_any(), source.as_any())
                     .unwrap()
                     .unwrap();
 
@@ -366,7 +366,7 @@ mod tests {
             let output = PyList::empty(py);
 
             let (incompatible, completed) =
-                unique_i64_exact_prefix_cached_v1(output.as_any(), source.as_any())
+                unique_i64_exact_prefix_cached(output.as_any(), source.as_any())
                     .unwrap()
                     .unwrap();
 
@@ -407,7 +407,7 @@ mod tests {
             let output = PyList::empty(py);
 
             let (incompatible, completed) =
-                unique_i64_exact_prefix_identity_cached_v1(output.as_any(), source.as_any())
+                unique_i64_exact_prefix_identity_cached(output.as_any(), source.as_any())
                     .unwrap()
                     .unwrap();
 

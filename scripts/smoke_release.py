@@ -9,8 +9,7 @@ import hashlib
 import importlib.util
 import json
 from collections.abc import Callable
-from importlib.metadata import distribution
-from importlib.metadata import version as distribution_version
+from importlib.metadata import distribution, version as distribution_version
 from pathlib import Path
 from typing import Any
 

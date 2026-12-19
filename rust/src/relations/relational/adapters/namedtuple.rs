@@ -7,11 +7,9 @@ use super::super::join_exact::{join_allocation_error, set_dict_item};
 use super::super::*;
 #[cfg(not(Py_GIL_DISABLED))]
 use super::{
-    ExpectedReferentSequence, FixedReferents, collect_fixed_referents,
-    match_expected_referent_sequence,
+    ExpectedReferentSequence, FixedReferents, SingleReferent, call_one_arg, collect_fixed_referents,
+    collect_single_referent, match_expected_referent_sequence,
 };
-#[cfg(not(Py_GIL_DISABLED))]
-use super::{SingleReferent, call_one_arg, collect_single_referent};
 
 #[cfg(not(Py_GIL_DISABLED))]
 struct StandardNamedTupleTypeCapability {
@@ -689,7 +687,7 @@ fn standard_namedtuple_record_adapter_method() -> PyResult<*mut ffi::PyMethodDef
     // SAFETY: candidate points to writable storage for exactly one PyMethodDef.
     unsafe {
         candidate.write(ffi::PyMethodDef {
-            ml_name: c"_fpstreams_standard_namedtuple_record_adapter_v1".as_ptr(),
+            ml_name: c"_fpstreams_standard_namedtuple_record_adapter".as_ptr(),
             ml_meth: ffi::PyMethodDefPointer {
                 PyCFunction: pyo3::get_trampoline_function!(
                     binaryfunc,
@@ -756,7 +754,7 @@ pub(in crate::relational) fn standard_namedtuple_snapshot_capability(
 #[cfg(not(Py_GIL_DISABLED))]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn standard_namedtuple_record_adapter_v1(
+pub(crate) fn standard_namedtuple_record_adapter(
     record_types: &Bound<'_, PyAny>,
     fallback_adapter: &Bound<'_, PyAny>,
     get_cache_token: &Bound<'_, PyAny>,
@@ -1060,7 +1058,7 @@ pub(crate) fn standard_namedtuple_record_adapter_v1(
 #[cfg(Py_GIL_DISABLED)]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn standard_namedtuple_record_adapter_v1(
+pub(crate) fn standard_namedtuple_record_adapter(
     _record_types: &Bound<'_, PyAny>,
     _fallback_adapter: &Bound<'_, PyAny>,
     _get_cache_token: &Bound<'_, PyAny>,

@@ -45,7 +45,9 @@ def _dataframe_table_factory(
     pa, _dataset, _parquet = _arrow_modules()
     size = positive_size(batch_size)
     if not callable(getattr(frame, "__dataframe__", None)):
-        raise TypeError("from_dataframe() expects an object implementing __dataframe__()")
+        raise TypeError(
+            "from_dataframe() expects an object implementing __dataframe__()"
+        )
 
     def table() -> Any:
         """Convert on consumption while preserving the existing copy policy and index rules."""
@@ -54,7 +56,9 @@ def _dataframe_table_factory(
             _schema_names(result.schema)
             return result
         if allow_copy and _is_pandas_dataframe(frame):
-            result = _without_pandas_index(pa.Table.from_pandas(frame, preserve_index=False))
+            result = _without_pandas_index(
+                pa.Table.from_pandas(frame, preserve_index=False)
+            )
             _schema_names(result.schema)
             return result
         interchange = cast(Any, import_module("pyarrow.interchange"))
@@ -70,7 +74,9 @@ def _dataframe_table_factory(
     return table, size
 
 
-def _dataframe_rows(table: Callable[[], Any], size: int) -> Callable[[], Iterator[dict[str, Any]]]:
+def _dataframe_rows(
+    table: Callable[[], Any], size: int
+) -> Callable[[], Iterator[dict[str, Any]]]:
     """Keep the established row conversion available for Python execution and iteration."""
 
     def records() -> Iterator[dict[str, Any]]:

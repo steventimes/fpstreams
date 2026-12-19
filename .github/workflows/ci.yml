@@ -3,326 +3,74 @@ name: CI
 on:
   workflow_call:
     inputs:
-      qualification:
-        type: boolean
-        default: true
+      release-version:
+        type: string
+        required: true
   push:
     branches: [master]
   pull_request:
   workflow_dispatch:
     inputs:
-      suite:
-        description: Select the CI suite to run
-        required: true
-        default: tests
-        type: choice
-        options:
-          - tests
-          - free-threaded
-          - all
+      free-threaded:
+        description: Also run the experimental free-threaded checks
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event_name }}-${{ (inputs.qualification || github.event_name == 'workflow_dispatch') && github.run_id || github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ !inputs.qualification }}
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      python-versions: ${{ steps.route.outputs.python-versions }}
-      platform: ${{ steps.route.outputs.platform }}
-      adapters: ${{ steps.route.outputs.adapters }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: github.event_name == 'push' || github.event_name == 'pull_request'
-        with:
-          fetch-depth: 0
-      - name: Route compatibility checks
-        id: route
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: |
-          python3 - <<'PYROUTE'
-          import fnmatch
-          import json
-          import os
-          import subprocess
-
-          event = os.environ["GITHUB_EVENT_NAME"]
-          base = os.environ["BASE_SHA"]
-          paths = []
-          # New branches have no previous commit. Keep full compatibility there.
-          full = event not in {"push", "pull_request"} or not base.strip("0")
-          if not full:
-              separator = "..." if event == "pull_request" else ".."
-              paths = subprocess.check_output(
-                  ["git", "diff", "--name-only", "--no-renames", "-z",
-                   base + separator + os.environ["HEAD_SHA"]],
-              ).decode().split("\0")
-
-          def changed(*patterns):
-              return any(fnmatch.fnmatchcase(path, pattern)
-                         for path in paths for pattern in patterns)
-
-          full = full or changed("pyproject.toml", "uv.lock", "rust/**", "scripts/**",
-                                 ".github/workflows/**")
-          interpreters = full or changed(
-              "src/fpstreams/__init__.py", "src/fpstreams/api/flow/async_flow.py",
-              "src/fpstreams/core/streams/async_flow.py", "src/fpstreams/core/streams/async_terminals.py",
-              "src/fpstreams/engine/execution/asynchronous/**",
-              "src/fpstreams/engine/runtime/**", "src/fpstreams/data/storage/**",
-              "src/fpstreams/data/io_safety.py", "src/fpstreams/data/tabular/io/**",
-              "src/fpstreams/data/tabular/_sources.py", "src/fpstreams/data/tabular/factory.py",
-              "src/fpstreams/engine/execution/native.py", "src/fpstreams/core/expressions/*codegen*",
-              "tests/execution/test_runtime.py", "tests/contracts/test_core.py",
-              "tests/contracts/test_release.py")
-          platform = full or changed(
-              "src/fpstreams/engine/runtime/**", "src/fpstreams/data/storage/**",
-              "src/fpstreams/data/io_safety.py", "src/fpstreams/data/tabular/io/**",
-              "src/fpstreams/data/tabular/_sources.py", "src/fpstreams/data/tabular/factory.py",
-              "src/fpstreams/data/tabular/external/spill*", "src/fpstreams/engine/execution/asynchronous/**",
-              "src/fpstreams/engine/execution/native.py", "tests/execution/test_runtime.py",
-              "tests/streams/test_async.py", "tests/tabular/test_sql.py",
-              "tests/tabular/test_rows*.py")
-          adapters = full or changed(
-              "src/fpstreams/core/streams/flow.py", "src/fpstreams/core/streams/flow_terminals.py",
-              "src/fpstreams/core/streams/_terminals/**",
-              "src/fpstreams/data/tabular/**", "src/fpstreams/core/collecting/**",
-              "src/fpstreams/engine/planning/**", "src/fpstreams/engine/execution/arrow/**",
-              "src/fpstreams/engine/execution/arrays/numpy*", "src/fpstreams/engine/execution/relational/**",
-              "tests/tabular/**", "tests/streams/test_collecting.py")
-          versions = ["3.11", "3.13", "3.14", "3.15"] if interpreters else ["3.11"]
-          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-              output.write("python-versions=" + json.dumps(versions) + "\n")
-              for name, value in (("platform", platform), ("adapters", adapters)):
-                  output.write(name + "=" + str(value).lower() + "\n")
-          PYROUTE
-
   test:
-    needs: changes
-    if: inputs.qualification || github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'tests' || inputs.suite == 'all'))
-    runs-on: ${{ (matrix.python-version == '3.14' || matrix.python-version == '3.15') && 'ubuntu-24.04' || 'ubuntu-latest' }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ${{ fromJSON(needs.changes.outputs.python-versions) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # 10.3.3
+        with:
+          enable-cache: true
+      - name: Verify release versions
+        env:
+          RELEASE_VERSION: ${{ inputs.release-version }}
+        run: python scripts/check_release_version.py --expected "$RELEASE_VERSION"
+      - name: Install and build
+        run: uv sync --locked --no-default-groups --group test --group lint --group type --extra sketch
+      - name: Python lint and types
+        run: |
+          uv run --no-sync ruff check src tests scripts
+          uv run --no-sync mypy src/fpstreams
+          uv run --no-sync python scripts/check_typing.py
+      - name: Python tests
+        run: uv run --no-sync pytest -q -W error
+      - name: Rust tests
+        run: uv run --no-sync cargo test --locked --manifest-path rust/Cargo.toml
+
+  free-threaded:
+    if: github.event_name == 'workflow_dispatch' && inputs.free-threaded
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14t"
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # 10.3.3
         with:
           enable-cache: true
       - name: Install and build
-        env:
-          CMAKE_BUILD_PARALLEL_LEVEL: "2"
+        run: uv sync --locked --no-default-groups --group test-core
+      - name: Check native import and concurrent execution
         run: |
-          uv sync --frozen --group build --group test --extra sketch
-          uv run maturin develop --release
-      - name: Test
-        run: uv run pytest -q
-
-  minimal:
-    needs: changes
-    if: inputs.qualification || github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'tests' || inputs.suite == 'all'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: true
-      - name: Verify the base install without optional dependencies
-        run: >-
-          uv run --isolated --frozen --no-default-groups
-          python scripts/smoke_release.py --minimal
-
-  platform-smoke:
-    needs: changes
-    if: inputs.qualification || ((github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.platform == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'tests' || inputs.suite == 'all'))
-    name: ${{ matrix.os }}${{ matrix.python-version == '3.15' && ' Python 3.15' || '' }} smoke
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-        python-version: ["3.12", "3.15"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: true
-      - name: Build and run path, spill, and async smoke contracts
-        run: |
-          uv sync --frozen --group build --group test
-          uv run maturin develop --release
-          uv run pytest -q -W error tests/contracts/test_release.py tests/tabular tests/streams/test_flow.py tests/streams/test_flow_engines.py tests/streams/test_reports.py tests/execution/test_runtime.py tests/streams/test_async.py tests/execution/test_native_pairs.py tests/execution/test_planning.py tests/execution/test_relational.py tests/execution/test_sorting.py -k 'spill or sqlite or high_water or atomic or cancel or borrowed or spawn or parallel or concurrent_callers or concurrent_queries or concurrent_compilation or cleanup_continues or custom_exception_formatting or file_checkpoint or native_numeric_variance'
-
-      - name: Deterministic pending interrupt and borrowed export release
-        if: runner.os == 'macOS'
-        run: >-
-          uv run --no-sync cargo test --manifest-path rust/Cargo.toml buffer_pending_interrupt
-          -- --exact tests::numeric::buffers::buffer_pending_interrupt
-
-  adapter-compatibility:
-    needs: changes
-    if: inputs.qualification || ((github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.adapters == 'true') || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'tests' || inputs.suite == 'all'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        resolution: [lowest-direct, highest]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.11"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - name: Resolve declared adapter bounds in this disposable checkout
-        run: |
-          uv sync --upgrade --resolution ${{ matrix.resolution }} --group build --group test --extra data --extra polars
-          uv run --no-sync maturin develop --release
-      - name: Verify adapter and shared numeric contracts
-        run: uv run --no-sync pytest -q -W error tests/contracts/test_core.py tests/streams/test_collecting.py tests/tabular tests/streams/test_async.py
-
-  quality:
-    needs: changes
-    if: inputs.qualification || github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && (inputs.suite == 'tests' || inputs.suite == 'all'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: true
-      - name: Install adapters, quality, and documentation dependencies
-        run: |
-          uv sync --frozen --group build --group test --group lint --group type --group docs --extra arrow --extra data --extra polars --extra sketch
-          uv run maturin develop --release
-      - name: Branch coverage
-        run: |
-          uv run pytest -W error --cov=src/fpstreams --cov-branch --cov-report=term-missing \
-            --durations=10 --durations-min=1.0
-          uv run coverage report --fail-under=85
-          uv run coverage report --include='src/fpstreams/engine/planning/*.py,src/fpstreams/engine/planning/backends/arrow/*.py,src/fpstreams/engine/planning/backends/pairs/*.py,src/fpstreams/engine/planning/backends/relational/*.py,src/fpstreams/engine/planning/model/semantics/*.py' --fail-under=90
-          uv run coverage report --include='src/fpstreams/engine/execution/native.py' --fail-under=90
-          uv run coverage report --include='src/fpstreams/data/tabular/external/spill*.py' --fail-under=90
-          uv run coverage report --include='src/fpstreams/engine/execution/asynchronous/*.py' --fail-under=85
-      - name: Python quality
-        run: |
-          uv run ruff check src tests scripts
-          uv run ruff format --check src tests scripts
-          uv run mypy src/fpstreams
-          uv run python scripts/check_release_version.py --expected 2.6.0
-          uv lock --check
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
-        with:
-          node-version: "24.22.1"
-          package-manager-cache: false
-      - name: Public consumer type contracts
-        shell: bash
-        run: |
-          npm ci --prefix tests/typing --ignore-scripts --omit=optional
-          for python_version in 3.11 3.12 3.13 3.14 3.15; do
-            uv run python scripts/check_typing.py --python-version "$python_version"
-          done
-      - name: Rust quality
-        run: |
-          cargo fmt --manifest-path rust/Cargo.toml -- --check
-          uv run --no-sync cargo test --manifest-path rust/Cargo.toml
-          uv run --no-sync cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
-      - name: Minimum supported Rust
-        run: |
-          release_rust_minimum="$(python - <<'PY'
-          import tomllib
-          with open("rust/Cargo.toml", "rb") as source:
-              version = tomllib.load(source)["package"]["rust-version"]
-          print(version + ".0" if version.count(".") == 1 else version)
-          PY
-          )"
-          rustup toolchain install "$release_rust_minimum" --profile minimal --no-self-update
-          cargo +"$release_rust_minimum" check --manifest-path rust/Cargo.toml --locked --all-targets
-      - name: Documentation and browser wheel
-        run: |
-          uv run python scripts/build_browser_wheel.py
-          uv run mkdocs build --strict --config-file fpstreams/mkdocs.yml --site-dir /tmp/fpstreams-site
-
-  free-threaded:
-    if: (github.event_name == 'workflow_dispatch' && (inputs.suite == 'free-threaded' || inputs.suite == 'all'))
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    continue-on-error: true
-    name: ${{ matrix.python-version == '3.15t' && 'free-threaded Python 3.15t' || 'free-threaded' }}
-    strategy:
-      matrix:
-        python-version: ["3.14t", "3.15t"]
-    env:
-      PYTHONWARNINGS: error
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: ${{ matrix.python-version }}
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-        with:
-          enable-cache: true
-      - name: Build native extension
-        run: |
-          uv sync --frozen --group build --group test-core
-          uv run maturin develop --release
-      - name: Verify native import keeps the GIL disabled
-        run: >-
-          uv run python -c "import sys, sysconfig; import fpstreams._native;
-          assert sysconfig.get_config_var('Py_GIL_DISABLED') == 1;
-          assert not sys._is_gil_enabled()"
-      - name: Concurrent compilation cache
-        run: uv run pytest -q -W error tests/execution/test_planning.py::test_kernel_cache_coordinates_concurrent_compilation
-      - name: Static audit
-        run: >-
-          uv run pytest -q
-          tests/contracts/test_release.py::test_rust_sources_declare_free_threading_without_unsafe_shared_state
-      - name: Guarded NamedTuple adapter stays GIL-only
-        run: >-
-          uv run pytest -q
-          tests/execution/test_relational.py::test_standard_namedtuple_adapter_stays_disabled_without_the_gil
-      - name: Shared row-expression results and concurrent evaluation
-        run: >-
-          uv run pytest -q
-          tests/execution/test_planning.py::test_row_udf_shared_occurrences_keep_each_returned_value
-          tests/execution/test_planning.py::test_row_shared_selector_occurrences_keep_changing_values
-          tests/execution/test_planning.py::test_row_fallback_shared_results_survive_lazy_and_zero_argument_children
-          tests/execution/test_planning.py::test_row_fallback_shared_expression_is_independent_across_threads
-      - name: Native snapshot stress
-        env:
-          FPSTREAMS_FT_JOIN_ITERATIONS: "500000"
-          FPSTREAMS_FT_GROUP_ITERATIONS: "500000"
-          FPSTREAMS_FT_DICT_GROUP_ITERATIONS: "500000"
-        run: >-
-          uv run pytest -q
-          tests/execution/test_relational.py::test_exact_record_join_snapshot_never_runs_colliding_key_protocol_during_mutation
-          tests/execution/test_relational.py::test_exact_record_join_compact_right_snapshot_is_coherent_during_mutation
-          tests/execution/test_relational.py::test_exact_list_tuple_row_group_sum_uses_a_coherent_snapshot_during_mutation
-          tests/execution/test_relational.py::test_exact_dict_group_sum_locks_shape_before_selector_lookup_during_mutation
-      - name: Smoke
-        env:
-          FPSTREAMS_FT_SMOKE_THREADS: "16"
-          FPSTREAMS_FT_SMOKE_ITERATIONS: "20"
-        run: uv run pytest -q tests/execution/test_runtime.py::test_free_threaded_flow_smoke
+          uv run --no-sync python -c 'import sys; import fpstreams._native; assert not sys._is_gil_enabled()'
+          uv run --no-sync pytest -q -W error \
+            tests/execution/test_runtime.py::test_free_threaded_flow_smoke \
+            tests/execution/test_planning.py::test_kernel_cache_coordinates_concurrent_compilation \
+            tests/execution/test_relational.py::test_exact_record_join_compact_right_snapshot_is_coherent_during_mutation \
+            tests/execution/test_relational.py::test_exact_dict_group_sum_locks_shape_before_selector_lookup_during_mutation

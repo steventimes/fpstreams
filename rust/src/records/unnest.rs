@@ -1,14 +1,11 @@
 //! Streaming exact-dictionary unnest with a lossless Python fallback boundary.
 
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::common::{exact_dict_has_only_string_keys_interruptible, is_exact_sequence_iterator};
+use crate::common::{ exact_dict_has_only_string_keys_interruptible, is_exact_sequence_iterator };
 
 use pyo3::prelude::*;
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::{
-    ffi,
-    types::{PyList, PyString, PyTuple},
-};
+use pyo3::{ ffi, types::{ PyList, PyString, PyTuple } };
 
 type UnnestPrefix = (Option<Py<PyAny>>, bool);
 
@@ -24,7 +21,7 @@ struct ExactUnnestRow {
 #[inline]
 fn concatenate_fstring_parts(
     prefix: &Bound<'_, PyAny>,
-    name: *mut ffi::PyObject,
+    name: *mut ffi::PyObject
 ) -> PyResult<Py<PyAny>> {
     let py = prefix.py();
     // SAFETY: both operands are live exact strings and these length queries cannot dispatch.
@@ -44,11 +41,7 @@ fn concatenate_fstring_parts(
         // without passing through UTF-8. CPython caches one-character results created by
         // PyUnicode_FromWideChar, so retain PyUnicode_Join for that narrow identity boundary.
         // Join also scales better once the copied payload is no longer small.
-        let nonempty = if prefix_length == 0 {
-            name
-        } else {
-            prefix.as_ptr()
-        };
+        let nonempty = if prefix_length == 0 { name } else { prefix.as_ptr() };
         let nonempty_length = prefix_length.max(name_length);
         if nonempty_length == 1 || nonempty_length > UNNEST_WIDE_COPY_MAX_CODE_POINTS {
             let separator = PyString::new(py, "");
@@ -56,7 +49,9 @@ fn concatenate_fstring_parts(
             let name = unsafe { Bound::from_borrowed_ptr(py, name) };
             let parts = PyTuple::new(py, [prefix.as_any(), &name])?;
             // SAFETY: separator and both tuple entries are live exact Unicode objects.
-            unsafe { ffi::PyUnicode_Join(separator.as_ptr(), parts.as_ptr()) }
+            unsafe {
+                ffi::PyUnicode_Join(separator.as_ptr(), parts.as_ptr())
+            }
         } else {
             let mut wide_length = 0;
             // SAFETY: nonempty is a live exact Unicode object. The returned buffer is allocated
@@ -68,15 +63,19 @@ fn concatenate_fstring_parts(
             // SAFETY: wide contains exactly wide_length initialized wchar_t values. FromWideChar
             // copies them into a fresh exact Unicode object before the buffer is released.
             let target = unsafe { ffi::PyUnicode_FromWideChar(wide, wide_length) };
-            unsafe { ffi::PyMem_Free(wide.cast()) };
+            unsafe {
+                ffi::PyMem_Free(wide.cast());
+            }
             target
         }
     } else {
         // SAFETY: both operands are live exact Unicode objects.
-        unsafe { ffi::PyUnicode_Concat(prefix.as_ptr(), name) }
+        unsafe {
+            ffi::PyUnicode_Concat(prefix.as_ptr(), name)
+        }
     };
     // SAFETY: both constructors return one owned reference or set an exception.
-    Ok(unsafe { Bound::from_owned_ptr_or_err(py, target)? }.unbind())
+    Ok((unsafe { Bound::from_owned_ptr_or_err(py, target)? }).unbind())
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
@@ -84,12 +83,13 @@ fn concatenate_fstring_parts(
 fn probe_exact_unnest_row(
     py: Python<'_>,
     row: *mut ffi::PyObject,
-    column: *mut ffi::PyObject,
+    column: *mut ffi::PyObject
 ) -> PyResult<Option<ExactUnnestRow>> {
     // Prove the complete outer key set before lookup so replaying an incompatible row cannot
     // repeat custom hash/equality protocols.
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0
-        || !exact_dict_has_only_string_keys_interruptible(py, row)?
+    if
+        (unsafe { ffi::PyDict_CheckExact(row) }) == 0 ||
+        !exact_dict_has_only_string_keys_interruptible(py, row)?
     {
         return Ok(None);
     }
@@ -98,12 +98,12 @@ fn probe_exact_unnest_row(
     // the missing-column boundary that Python must translate canonically.
     let nested = unsafe { ffi::PyDict_GetItemWithError(row, column) };
     if nested.is_null() {
-        if unsafe { !ffi::PyErr_Occurred().is_null() } {
+        if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
             return Err(PyErr::fetch(py));
         }
         return Ok(None);
     }
-    if unsafe { ffi::PyDict_CheckExact(nested) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(nested) }) == 0 {
         return Ok(None);
     }
 
@@ -118,13 +118,13 @@ fn append_probed_exact_unnest_row(
     row: *mut ffi::PyObject,
     nested: *mut ffi::PyObject,
     column: *mut ffi::PyObject,
-    prefix: &Bound<'_, PyAny>,
+    prefix: &Bound<'_, PyAny>
 ) -> PyResult<bool> {
     // Build privately and append only after the whole nested row is known compatible. This
     // keeps every row atomic if allocation, signal handling, or collision fallback interrupts it.
     let record = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyDict_Copy(row))? };
     // SAFETY: the preceding lookup proved column exists in this private exact copy.
-    if unsafe { ffi::PyDict_DelItem(record.as_ptr(), column) } != 0 {
+    if (unsafe { ffi::PyDict_DelItem(record.as_ptr(), column) }) != 0 {
         return Err(PyErr::fetch(py));
     }
 
@@ -141,10 +141,10 @@ fn append_probed_exact_unnest_row(
         if field_index != 0 && field_index % 4096 == 0 {
             py.check_signals()?;
         }
-        if unsafe { ffi::PyDict_Next(nested, &mut position, &mut name, &mut value) } == 0 {
+        if (unsafe { ffi::PyDict_Next(nested, &mut position, &mut name, &mut value) }) == 0 {
             return Ok(false);
         }
-        if unsafe { ffi::PyUnicode_CheckExact(name) } == 0 {
+        if (unsafe { ffi::PyUnicode_CheckExact(name) }) == 0 {
             return Ok(false);
         }
         let target = concatenate_fstring_parts(prefix, name)?;
@@ -157,13 +157,13 @@ fn append_probed_exact_unnest_row(
             return Ok(false);
         }
         // SAFETY: record is private; target and value are live, and PyDict_SetItem retains them.
-        if unsafe { ffi::PyDict_SetItem(record.as_ptr(), target.bind(py).as_ptr(), value) } != 0 {
+        if (unsafe { ffi::PyDict_SetItem(record.as_ptr(), target.bind(py).as_ptr(), value) }) != 0 {
             return Err(PyErr::fetch(py));
         }
     }
 
     // SAFETY: output is an exact list and PyList_Append retains its own reference.
-    if unsafe { ffi::PyList_Append(output, record.as_ptr()) } != 0 {
+    if (unsafe { ffi::PyList_Append(output, record.as_ptr()) }) != 0 {
         return Err(PyErr::fetch(py));
     }
     Ok(true)
@@ -174,11 +174,11 @@ fn append_probed_exact_unnest_row(
 /// The first noncanonical, missing-column, nested-record, or colliding row is returned
 /// unprocessed so Python can resume with its public conversion and exception semantics.
 #[pyfunction]
-pub(crate) fn unnest_exact_dict_prefix_v1(
+pub(crate) fn unnest_exact_dict_prefix(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
     column: &Bound<'_, PyAny>,
-    prefix: &Bound<'_, PyAny>,
+    prefix: &Bound<'_, PyAny>
 ) -> PyResult<Option<UnnestPrefix>> {
     #[cfg(Py_GIL_DISABLED)]
     {
@@ -188,10 +188,11 @@ pub(crate) fn unnest_exact_dict_prefix_v1(
 
     #[cfg(not(Py_GIL_DISABLED))]
     {
-        if output.cast_exact::<PyList>().is_err()
-            || unsafe { ffi::PyUnicode_CheckExact(column.as_ptr()) } == 0
-            || unsafe { ffi::PyUnicode_CheckExact(prefix.as_ptr()) } == 0
-            || !is_exact_sequence_iterator(output.py(), source)?
+        if
+            output.cast_exact::<PyList>().is_err() ||
+            (unsafe { ffi::PyUnicode_CheckExact(column.as_ptr()) }) == 0 ||
+            (unsafe { ffi::PyUnicode_CheckExact(prefix.as_ptr()) }) == 0 ||
+            !is_exact_sequence_iterator(output.py(), source)?
         {
             return Ok(None);
         }
@@ -207,7 +208,7 @@ pub(crate) fn unnest_exact_dict_prefix_v1(
             // target lifetime at the source boundary.
             let row = unsafe { ffi::PyIter_Next(source.as_ptr()) };
             if row.is_null() {
-                if unsafe { !ffi::PyErr_Occurred().is_null() } {
+                if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
                     return Err(PyErr::fetch(py));
                 }
                 drop(previous);
@@ -219,14 +220,16 @@ pub(crate) fn unnest_exact_dict_prefix_v1(
             let Some(probed) = probe_exact_unnest_row(py, row.as_ptr(), column.as_ptr())? else {
                 return Ok(Some((Some(row.unbind()), false)));
             };
-            if !append_probed_exact_unnest_row(
-                py,
-                output.as_ptr(),
-                row.as_ptr(),
-                probed.nested,
-                column.as_ptr(),
-                prefix,
-            )? {
+            if
+                !append_probed_exact_unnest_row(
+                    py,
+                    output.as_ptr(),
+                    row.as_ptr(),
+                    probed.nested,
+                    column.as_ptr(),
+                    prefix
+                )?
+            {
                 return Ok(Some((Some(row.unbind()), false)));
             }
             previous = Some(row.unbind());

@@ -52,7 +52,8 @@ def curry(function: Callable[..., T]) -> Callable[..., Any]:
         name
         for name, parameter in signature.parameters.items()
         if parameter.default is inspect.Parameter.empty
-        and parameter.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        and parameter.kind
+        not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
     )
 
     @functools.wraps(function)

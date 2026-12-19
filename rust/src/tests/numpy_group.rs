@@ -2,9 +2,9 @@
 
 use crate::common::{AGGREGATE_COUNT, AGGREGATE_MAXIMUM, AGGREGATE_MINIMUM, AGGREGATE_TOTAL};
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::numpy_group::numpy_group_strided_partial_v2;
+use crate::numpy_group::numpy_group_strided_partial;
 use crate::numpy_group::{
-    numpy_group_commit_v1, numpy_group_finalize_v1, numpy_group_partial_v1, numpy_group_state_v1,
+    numpy_group_commit, numpy_group_finalize, numpy_group_partial, numpy_group_state,
 };
 #[cfg(not(Py_GIL_DISABLED))]
 use pyo3::exceptions::PyBufferError;
@@ -178,7 +178,7 @@ fn strided_view<'py>(
 fn state<'py>(py: Python<'py>, mask: u8) -> Py<NumpyGroupStateForTests> {
     // Keep the test helper's concrete type local to this module while constructing through
     // the public ABI. The alias below deliberately exposes no implementation fields.
-    Py::new(py, numpy_group_state_v1(mask).unwrap()).unwrap()
+    Py::new(py, numpy_group_state(mask).unwrap()).unwrap()
 }
 
 type NumpyGroupStateForTests = crate::numpy_group::NumpyGroupState;
@@ -194,7 +194,7 @@ fn i64_partials_are_discardable_transactional_and_first_seen() {
         let first_values = i64_array(py, &[10, 20, -3]);
         let first = Py::new(
             py,
-            numpy_group_partial_v1(&first_keys, Some(&first_values), mask)
+            numpy_group_partial(&first_keys, Some(&first_values), mask)
                 .unwrap()
                 .unwrap(),
         )
@@ -202,27 +202,27 @@ fn i64_partials_are_discardable_transactional_and_first_seen() {
 
         let discarded_keys = i64_array(py, &[99]);
         let discarded_values = i64_array(py, &[999]);
-        let _discarded = numpy_group_partial_v1(&discarded_keys, Some(&discarded_values), mask)
+        let _discarded = numpy_group_partial(&discarded_keys, Some(&discarded_values), mask)
             .unwrap()
             .unwrap();
 
         // The partial owns a stable snapshot; mutating the exporter before commit is harmless.
         first_keys.call_method1("__setitem__", (0, 999)).unwrap();
         first_values.call_method1("__setitem__", (0, 999)).unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), first.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), first.bind(py).borrow_mut()).unwrap();
 
         let second_keys = i64_array(py, &[1, 3, 2]);
         let second_values = i64_array(py, &[5, 8, 100]);
         let second = Py::new(
             py,
-            numpy_group_partial_v1(&second_keys, Some(&second_values), mask)
+            numpy_group_partial(&second_keys, Some(&second_values), mask)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), second.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), second.bind(py).borrow_mut()).unwrap();
 
-        let result = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap();
         let result = result.bind(py);
         assert_eq!(
             result.get_item(0).unwrap().extract::<Vec<i64>>().unwrap(),
@@ -245,7 +245,7 @@ fn i64_partials_are_discardable_transactional_and_first_seen() {
             vec![100, 20, 8]
         );
 
-        let finalized = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap_err();
+        let finalized = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap_err();
         assert!(finalized.is_instance_of::<PyRuntimeError>(py));
     });
 }
@@ -260,14 +260,14 @@ fn uint64_sum_uses_widened_unsigned_state() {
         let values = u64_array(py, &[u64::MAX, u64::MAX, u64::MAX]);
         let partial = Py::new(
             py,
-            numpy_group_partial_v1(&keys, Some(&values), mask)
+            numpy_group_partial(&keys, Some(&values), mask)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
 
-        let result = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap();
         let result = result.bind(py);
         assert_eq!(
             result.get_item(0).unwrap().extract::<Vec<u64>>().unwrap(),
@@ -290,14 +290,14 @@ fn bool_keys_and_extrema_remain_python_booleans() {
         let values = bool_buffer(py, &[true, true, false]);
         let partial = Py::new(
             py,
-            numpy_group_partial_v1(&keys, Some(&values), mask)
+            numpy_group_partial(&keys, Some(&values), mask)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
 
-        let result = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap();
         let result = result.bind(py);
         assert_eq!(
             result.get_item(0).unwrap().extract::<Vec<bool>>().unwrap(),
@@ -330,13 +330,13 @@ fn count_only_accepts_no_values_and_unsupported_buffers_decline() {
         let keys = i64_array(py, &[3, 3, -1]);
         let partial = Py::new(
             py,
-            numpy_group_partial_v1(&keys, None, AGGREGATE_COUNT)
+            numpy_group_partial(&keys, None, AGGREGATE_COUNT)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
-        let result = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap();
         let result = result.bind(py);
         assert_eq!(
             result.get_item(0).unwrap().extract::<Vec<i64>>().unwrap(),
@@ -350,7 +350,7 @@ fn count_only_accepts_no_values_and_unsupported_buffers_decline() {
             assert!(result.get_item(index).unwrap().is_none());
         }
 
-        let sum_without_values = numpy_group_partial_v1(&keys, None, AGGREGATE_TOTAL).unwrap();
+        let sum_without_values = numpy_group_partial(&keys, None, AGGREGATE_TOTAL).unwrap();
         assert!(sum_without_values.is_none());
 
         let i32_keys = PyModule::import(py, "array")
@@ -360,14 +360,14 @@ fn count_only_accepts_no_values_and_unsupported_buffers_decline() {
             .call1(("i", vec![1_i32, 2]))
             .unwrap();
         assert!(
-            numpy_group_partial_v1(&i32_keys, None, AGGREGATE_COUNT)
+            numpy_group_partial(&i32_keys, None, AGGREGATE_COUNT)
                 .unwrap()
                 .is_none()
         );
 
         let short_values = i64_array(py, &[1, 2]);
         assert!(
-            numpy_group_partial_v1(&keys, Some(&short_values), AGGREGATE_TOTAL)
+            numpy_group_partial(&keys, Some(&short_values), AGGREGATE_TOTAL)
                 .unwrap()
                 .is_none()
         );
@@ -384,15 +384,15 @@ fn failed_or_duplicate_commit_leaves_state_logically_unchanged() {
         let values = i64_array(py, &[10]);
         let partial = Py::new(
             py,
-            numpy_group_partial_v1(&keys, Some(&values), mask)
+            numpy_group_partial(&keys, Some(&values), mask)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
 
         let duplicate =
-            numpy_group_commit_v1(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut())
+            numpy_group_commit(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut())
                 .unwrap_err();
         assert!(duplicate.is_instance_of::<PyRuntimeError>(py));
 
@@ -400,12 +400,12 @@ fn failed_or_duplicate_commit_leaves_state_logically_unchanged() {
         let unsigned_values = u64_array(py, &[20]);
         let incompatible = Py::new(
             py,
-            numpy_group_partial_v1(&unsigned_keys, Some(&unsigned_values), mask)
+            numpy_group_partial(&unsigned_keys, Some(&unsigned_values), mask)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        let mismatch = numpy_group_commit_v1(
+        let mismatch = numpy_group_commit(
             state.bind(py).borrow_mut(),
             incompatible.bind(py).borrow_mut(),
         )
@@ -416,13 +416,13 @@ fn failed_or_duplicate_commit_leaves_state_logically_unchanged() {
         let next_values = i64_array(py, &[5]);
         let next = Py::new(
             py,
-            numpy_group_partial_v1(&next_keys, Some(&next_values), mask)
+            numpy_group_partial(&next_keys, Some(&next_values), mask)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), next.bind(py).borrow_mut()).unwrap();
-        let result = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), next.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap();
         assert_eq!(
             result
                 .bind(py)
@@ -440,11 +440,11 @@ fn invalid_lane_masks_are_rejected_before_state_or_partial_work() {
     Python::initialize();
     Python::attach(|py| {
         for mask in [0, 1 << 4, u8::MAX] {
-            let state_error = numpy_group_state_v1(mask).err().unwrap();
+            let state_error = numpy_group_state(mask).err().unwrap();
             assert!(state_error.is_instance_of::<PyValueError>(py));
 
             let keys = i64_array(py, &[1]);
-            let partial_error = numpy_group_partial_v1(&keys, None, mask).err().unwrap();
+            let partial_error = numpy_group_partial(&keys, None, mask).err().unwrap();
             assert!(partial_error.is_instance_of::<PyValueError>(py));
         }
     });
@@ -452,7 +452,7 @@ fn invalid_lane_masks_are_rejected_before_state_or_partial_work() {
 
 #[cfg(not(Py_GIL_DISABLED))]
 #[test]
-fn strided_partial_v2_scans_positive_stride_and_owns_its_snapshot() {
+fn strided_partial_scans_positive_stride_and_owns_its_snapshot() {
     Python::initialize();
     Python::attach(|py| {
         let mask = AGGREGATE_COUNT | AGGREGATE_TOTAL | AGGREGATE_MINIMUM | AGGREGATE_MAXIMUM;
@@ -464,7 +464,7 @@ fn strided_partial_v2_scans_positive_stride_and_owns_its_snapshot() {
 
         let partial = Py::new(
             py,
-            numpy_group_strided_partial_v2(&keys, Some(&values), mask)
+            numpy_group_strided_partial(&keys, Some(&values), mask)
                 .unwrap()
                 .unwrap(),
         )
@@ -475,9 +475,9 @@ fn strided_partial_v2_scans_positive_stride_and_owns_its_snapshot() {
         value_exporter
             .call_method1("__setitem__", (0, 777))
             .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
 
-        let result = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap();
         let result = result.bind(py);
         assert_eq!(
             result.get_item(0).unwrap().extract::<Vec<i64>>().unwrap(),
@@ -504,7 +504,7 @@ fn strided_partial_v2_scans_positive_stride_and_owns_its_snapshot() {
 
 #[cfg(not(Py_GIL_DISABLED))]
 #[test]
-fn strided_partial_v2_scans_negative_stride_in_logical_order() {
+fn strided_partial_scans_negative_stride_in_logical_order() {
     Python::initialize();
     Python::attach(|py| {
         let mask = AGGREGATE_COUNT | AGGREGATE_TOTAL;
@@ -515,18 +515,18 @@ fn strided_partial_v2_scans_negative_stride_in_logical_order() {
         let values = strided_view(py, &value_exporter, -1);
         let partial = Py::new(
             py,
-            numpy_group_strided_partial_v2(&keys, Some(&values), mask)
+            numpy_group_strided_partial(&keys, Some(&values), mask)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(
+        numpy_group_commit(
             group_state.bind(py).borrow_mut(),
             partial.bind(py).borrow_mut(),
         )
         .unwrap();
 
-        let result = numpy_group_finalize_v1(py, group_state.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, group_state.bind(py).borrow_mut()).unwrap();
         let result = result.bind(py);
         assert_eq!(
             result.get_item(0).unwrap().extract::<Vec<u64>>().unwrap(),
@@ -540,17 +540,17 @@ fn strided_partial_v2_scans_negative_stride_in_logical_order() {
         let count_state = state(py, AGGREGATE_COUNT);
         let count_partial = Py::new(
             py,
-            numpy_group_strided_partial_v2(&keys, None, AGGREGATE_COUNT)
+            numpy_group_strided_partial(&keys, None, AGGREGATE_COUNT)
                 .unwrap()
                 .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(
+        numpy_group_commit(
             count_state.bind(py).borrow_mut(),
             count_partial.bind(py).borrow_mut(),
         )
         .unwrap();
-        let counts = numpy_group_finalize_v1(py, count_state.bind(py).borrow_mut()).unwrap();
+        let counts = numpy_group_finalize(py, count_state.bind(py).borrow_mut()).unwrap();
         assert_eq!(
             counts
                 .bind(py)
@@ -565,7 +565,7 @@ fn strided_partial_v2_scans_negative_stride_in_logical_order() {
 
 #[cfg(not(Py_GIL_DISABLED))]
 #[test]
-fn strided_partial_v2_accepts_direct_zero_stride_bool_buffers() {
+fn strided_partial_accepts_direct_zero_stride_bool_buffers() {
     Python::initialize();
     Python::attach(|py| {
         let mask = AGGREGATE_COUNT | AGGREGATE_TOTAL | AGGREGATE_MINIMUM | AGGREGATE_MAXIMUM;
@@ -598,7 +598,7 @@ fn strided_partial_v2_accepts_direct_zero_stride_bool_buffers() {
         .unwrap();
         let partial = Py::new(
             py,
-            numpy_group_strided_partial_v2(
+            numpy_group_strided_partial(
                 keys.bind(py).as_any(),
                 Some(values.bind(py).as_any()),
                 mask,
@@ -607,9 +607,9 @@ fn strided_partial_v2_accepts_direct_zero_stride_bool_buffers() {
             .unwrap(),
         )
         .unwrap();
-        numpy_group_commit_v1(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
+        numpy_group_commit(state.bind(py).borrow_mut(), partial.bind(py).borrow_mut()).unwrap();
 
-        let result = numpy_group_finalize_v1(py, state.bind(py).borrow_mut()).unwrap();
+        let result = numpy_group_finalize(py, state.bind(py).borrow_mut()).unwrap();
         let result = result.bind(py);
         assert_eq!(
             result.get_item(0).unwrap().extract::<Vec<bool>>().unwrap(),
@@ -636,7 +636,7 @@ fn strided_partial_v2_accepts_direct_zero_stride_bool_buffers() {
 
 #[cfg(not(Py_GIL_DISABLED))]
 #[test]
-fn strided_partial_v2_declines_indirect_misaligned_or_mismatched_buffers() {
+fn strided_partial_declines_indirect_misaligned_or_mismatched_buffers() {
     Python::initialize();
     Python::attach(|py| {
         let indirect = Py::new(
@@ -653,7 +653,7 @@ fn strided_partial_v2_declines_indirect_misaligned_or_mismatched_buffers() {
         )
         .unwrap();
         assert!(
-            numpy_group_strided_partial_v2(indirect.bind(py).as_any(), None, AGGREGATE_COUNT,)
+            numpy_group_strided_partial(indirect.bind(py).as_any(), None, AGGREGATE_COUNT,)
                 .unwrap()
                 .is_none()
         );
@@ -672,7 +672,7 @@ fn strided_partial_v2_declines_indirect_misaligned_or_mismatched_buffers() {
         )
         .unwrap();
         assert!(
-            numpy_group_strided_partial_v2(misaligned.bind(py).as_any(), None, AGGREGATE_COUNT,)
+            numpy_group_strided_partial(misaligned.bind(py).as_any(), None, AGGREGATE_COUNT,)
                 .unwrap()
                 .is_none()
         );
@@ -691,7 +691,7 @@ fn strided_partial_v2_declines_indirect_misaligned_or_mismatched_buffers() {
         )
         .unwrap();
         assert!(
-            numpy_group_strided_partial_v2(
+            numpy_group_strided_partial(
                 misaligned_stride.bind(py).as_any(),
                 None,
                 AGGREGATE_COUNT,
@@ -703,14 +703,14 @@ fn strided_partial_v2_declines_indirect_misaligned_or_mismatched_buffers() {
         let keys = i64_array(py, &[1, 2, 3]);
         let short_values = i64_array(py, &[10, 20]);
         assert!(
-            numpy_group_strided_partial_v2(&keys, Some(&short_values), AGGREGATE_TOTAL)
+            numpy_group_strided_partial(&keys, Some(&short_values), AGGREGATE_TOTAL)
                 .unwrap()
                 .is_none()
         );
 
         let unsigned_values = u64_array(py, &[10, 20, 30]);
         assert!(
-            numpy_group_strided_partial_v2(&keys, Some(&unsigned_values), AGGREGATE_TOTAL)
+            numpy_group_strided_partial(&keys, Some(&unsigned_values), AGGREGATE_TOTAL)
                 .unwrap()
                 .is_none()
         );

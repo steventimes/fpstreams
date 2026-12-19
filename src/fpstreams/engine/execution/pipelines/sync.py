@@ -11,9 +11,22 @@ from typing import Any, cast
 from fpstreams.core.expressions.scalar import _compile_scalar_callable
 from fpstreams.engine.execution.pipelines._rows_fusion import execute_rows_fusion
 from fpstreams.engine.execution.pipelines.sync_ops import apply_operation
-from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor, PairMapDescriptor
-from fpstreams.engine.planning.model.sync import FilterOp, GatherOp, MapOp, Operation, TakeOp, TapOp
-from fpstreams.engine.runtime.ownership.iterators import _IteratorIdentities, closing_iterators
+from fpstreams.engine.planning.backends.pairs import (
+    PairFilterDescriptor,
+    PairMapDescriptor,
+)
+from fpstreams.engine.planning.model.sync import (
+    FilterOp,
+    GatherOp,
+    MapOp,
+    Operation,
+    TakeOp,
+    TapOp,
+)
+from fpstreams.engine.runtime.ownership.iterators import (
+    _IteratorIdentities,
+    closing_iterators,
+)
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
 _EXACT_SIZED_ITERATORS: tuple[type[Any], ...] = (
@@ -57,7 +70,9 @@ def _fused(
     """
     from fpstreams.engine.runtime.failpoints import hit
 
-    compiled = tuple((operation, _operation_function(operation)) for operation in operations)
+    compiled = tuple(
+        (operation, _operation_function(operation)) for operation in operations
+    )
     for item in iterator:
         current = item
         accepted = True
@@ -86,7 +101,9 @@ def _operation_function(
     operation: MapOp | FilterOp | TapOp,
 ) -> Callable[[Any], Any]:
     """Return an operation callback, compiling Expr and FExpr evaluators once."""
-    function = operation.predicate if isinstance(operation, FilterOp) else operation.function
+    function = (
+        operation.predicate if isinstance(operation, FilterOp) else operation.function
+    )
     return cast(Callable[[Any], Any], _compile_scalar_callable(function))
 
 
@@ -355,7 +372,9 @@ def open_operations(
     from fpstreams.engine.runtime.failpoints import has_active_failpoints
 
     instrumented = has_active_failpoints()
-    iterator: Iterator[Any] = _after_pull(source_iterator) if instrumented else source_iterator
+    iterator: Iterator[Any] = (
+        _after_pull(source_iterator) if instrumented else source_iterator
+    )
     managed_iterators = [source_iterator]
     owned_cursors = _IteratorIdentities()
     _remember_iterator(managed_iterators, iterator)
@@ -375,18 +394,26 @@ def open_operations(
                     operations[end], (MapOp, FilterOp, TapOp)
                 ):
                     end += 1
-                fused_operations = cast(tuple[MapOp | FilterOp | TapOp, ...], operations[index:end])
+                fused_operations = cast(
+                    tuple[MapOp | FilterOp | TapOp, ...], operations[index:end]
+                )
                 if not instrumented and all(
-                    isinstance(candidate, (MapOp, FilterOp)) for candidate in fused_operations
+                    isinstance(candidate, (MapOp, FilterOp))
+                    for candidate in fused_operations
                 ):
                     iterator = _map_filter_chain(
                         iterator,
                         cast(tuple[MapOp | FilterOp, ...], fused_operations),
-                        eager=not (end < len(operations) and isinstance(operations[end], TakeOp)),
+                        eager=not (
+                            end < len(operations)
+                            and isinstance(operations[end], TakeOp)
+                        ),
                         fuse_callable_map_filter=fuse_callable_map_filter,
                     )
                 else:
-                    iterator = _fused(iterator, fused_operations, instrumented=instrumented)
+                    iterator = _fused(
+                        iterator, fused_operations, instrumented=instrumented
+                    )
                 _remember_iterator(managed_iterators, iterator)
                 index = end
                 continue
@@ -397,7 +424,9 @@ def open_operations(
                     next_operation = cast(GatherOp, operations[end])
                     gatherer = gatherer.and_then(next_operation.gatherer)
                     end += 1
-                iterator = apply_operation(iterator, GatherOp(gatherer), runtime=runtime)
+                iterator = apply_operation(
+                    iterator, GatherOp(gatherer), runtime=runtime
+                )
                 _remember_iterator(managed_iterators, iterator)
                 index = end
                 continue

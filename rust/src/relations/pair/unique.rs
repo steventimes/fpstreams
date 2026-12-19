@@ -18,7 +18,7 @@ use pyo3::{
 /// canonical uniqueness state from `output` and resume at that boundary without hashing the
 /// incompatible key inside this endpoint.
 #[pyfunction]
-pub(crate) fn pair_unique_exact_prefix_v1(
+pub(crate) fn pair_unique_exact_prefix(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
 ) -> PyResult<Option<PairPrefix>> {
@@ -111,7 +111,7 @@ mod tests {
             let source = rows.as_any().call_method0("__iter__").unwrap();
             let output = PyDict::new(py);
 
-            let result = pair_unique_exact_prefix_v1(output.as_any(), &source)
+            let result = pair_unique_exact_prefix(output.as_any(), &source)
                 .unwrap()
                 .unwrap();
 
@@ -153,7 +153,7 @@ mod tests {
             let source = rows.as_any().call_method0("__iter__").unwrap();
             let output = PyDict::new(py);
 
-            let (returned, completed) = pair_unique_exact_prefix_v1(output.as_any(), &source)
+            let (returned, completed) = pair_unique_exact_prefix(output.as_any(), &source)
                 .unwrap()
                 .unwrap();
 
@@ -187,7 +187,7 @@ mod tests {
             let rows = PyList::new(py, [PyTuple::new(py, [1, 2]).unwrap()]).unwrap();
             let source = rows.as_any().call_method0("__iter__").unwrap();
             assert!(
-                pair_unique_exact_prefix_v1(PyList::empty(py).as_any(), &source)
+                pair_unique_exact_prefix(PyList::empty(py).as_any(), &source)
                     .unwrap()
                     .is_none()
             );
@@ -202,7 +202,7 @@ mod tests {
 
             let output = PyDict::new(py);
             assert!(
-                pair_unique_exact_prefix_v1(output.as_any(), rows.as_any())
+                pair_unique_exact_prefix(output.as_any(), rows.as_any())
                     .unwrap()
                     .is_none()
             );

@@ -1,9 +1,18 @@
 //! Floating-point kernels that fuse pipeline stages into streaming materializers and terminals.
 
 use crate::common::{
-    AGGREGATE_COUNT, AGGREGATE_FIRST, AGGREGATE_LAST, AGGREGATE_M2, AGGREGATE_MAXIMUM,
-    AGGREGATE_MEAN, AGGREGATE_MINIMUM, AGGREGATE_TOTAL, CompensatedSum, KernelError,
-    OnlineStatistics, validate_aggregate_mask,
+    AGGREGATE_COUNT,
+    AGGREGATE_FIRST,
+    AGGREGATE_LAST,
+    AGGREGATE_M2,
+    AGGREGATE_MAXIMUM,
+    AGGREGATE_MEAN,
+    AGGREGATE_MINIMUM,
+    AGGREGATE_TOTAL,
+    CompensatedSum,
+    KernelError,
+    OnlineStatistics,
+    validate_aggregate_mask,
 };
 use crate::numeric_mean::CompensatedMean;
 use std::ops::ControlFlow;
@@ -16,13 +25,28 @@ pub(crate) use rolling::RollingStatistics;
 
 pub(crate) use affine_pair::run_f64_affine_comparison_pair_sum;
 pub(crate) use endpoints::{
-    aggregate_f64, aggregate_f64_buffer_masked_v1, aggregate_f64_buffer_masked_v2,
-    aggregate_f64_masked, aggregate_f64_range, aggregate_f64_range_masked, count_f64,
-    count_f64_range, execute_f64, execute_f64_buffer_v1, execute_f64_range, materialize_f64,
-    materialize_f64_buffer_v1, materialize_f64_range, mean_f64, mean_f64_buffer_v1,
-    mean_f64_buffer_v2, mean_f64_range, sequential_f64_aggregate_total_v1, statistics_f64,
-    statistics_f64_range, terminal_f64, terminal_f64_buffer_v1, terminal_f64_buffer_v2,
-    terminal_f64_probe, terminal_f64_range,
+    aggregate_f64,
+    aggregate_f64_buffer_masked,
+    aggregate_f64_masked,
+    aggregate_f64_range,
+    aggregate_f64_range_masked,
+    count_f64,
+    count_f64_range,
+    execute_f64,
+    execute_f64_buffer,
+    execute_f64_range,
+    materialize_f64,
+    materialize_f64_buffer,
+    materialize_f64_range,
+    mean_f64,
+    mean_f64_buffer,
+    mean_f64_range,
+    statistics_f64,
+    statistics_f64_range,
+    terminal_f64,
+    terminal_f64_buffer,
+    terminal_f64_probe,
+    terminal_f64_range,
 };
 
 pub(crate) type FloatInstruction = (u8, f64);
@@ -72,7 +96,10 @@ pub(crate) struct FloatComparison {
 
 pub(crate) enum PreparedFloatExpression {
     /// An exact ``fitem * multiplier + offset`` map without interpreter dispatch.
-    Affine { multiplier: f64, offset: f64 },
+    Affine {
+        multiplier: f64,
+        offset: f64,
+    },
     /// One direct item/constant comparison.
     Comparison(FloatComparison),
     /// Two direct comparisons combined by boolean and/or.
@@ -87,22 +114,40 @@ pub(crate) enum PreparedFloatExpression {
 
 fn parse_float_comparison(code: &[FloatInstruction]) -> Option<FloatComparison> {
     match code {
-        [(0, _), (1, operand), (opcode @ 8..=13, _)] => Some(FloatComparison {
-            item_left: true,
-            opcode: *opcode,
-            operand: *operand,
-        }),
-        [(1, operand), (0, _), (opcode @ 8..=13, _)] => Some(FloatComparison {
-            item_left: false,
-            opcode: *opcode,
-            operand: *operand,
-        }),
+        [
+            (0, _),
+            (1, operand),
+            (opcode @ 8..=13, _),
+        ] =>
+            Some(FloatComparison {
+                item_left: true,
+                opcode: *opcode,
+                operand: *operand,
+            }),
+        [
+            (1, operand),
+            (0, _),
+            (opcode @ 8..=13, _),
+        ] =>
+            Some(FloatComparison {
+                item_left: false,
+                opcode: *opcode,
+                operand: *operand,
+            }),
         _ => None,
     }
 }
 
 pub(crate) fn prepare_float_expression(code: Vec<FloatInstruction>) -> PreparedFloatExpression {
-    if let [(0, _), (1, multiplier), (4, _), (1, offset), (2, _)] = code.as_slice() {
+    if
+        let [
+            (0, _),
+            (1, multiplier),
+            (4, _),
+            (1, offset),
+            (2, _),
+        ] = code.as_slice()
+    {
         return PreparedFloatExpression::Affine {
             multiplier: *multiplier,
             offset: *offset,
@@ -113,10 +158,12 @@ pub(crate) fn prepare_float_expression(code: Vec<FloatInstruction>) -> PreparedF
     }
     if let [left @ .., (boolean_opcode @ (14 | 15), _)] = code.as_slice() {
         if left.len() == 6 {
-            if let (Some(left), Some(right)) = (
-                parse_float_comparison(&left[..3]),
-                parse_float_comparison(&left[3..]),
-            ) {
+            if
+                let (Some(left), Some(right)) = (
+                    parse_float_comparison(&left[..3]),
+                    parse_float_comparison(&left[3..]),
+                )
+            {
                 return PreparedFloatExpression::ComparisonPair {
                     left,
                     right,
@@ -154,18 +201,16 @@ impl PreparedFloatExpression {
         match self {
             Self::Affine { multiplier, offset } => Ok(value * *multiplier + *offset),
             Self::Comparison(comparison) => Ok(f64::from(comparison.evaluate(value))),
-            Self::ComparisonPair {
-                left,
-                right,
-                boolean_opcode,
-            } => {
+            Self::ComparisonPair { left, right, boolean_opcode } => {
                 let left = left.evaluate(value);
                 let right = right.evaluate(value);
-                Ok(f64::from(match boolean_opcode {
-                    14 => left && right,
-                    15 => left || right,
-                    _ => unreachable!("prepared float boolean has an invalid opcode"),
-                }))
+                Ok(
+                    f64::from(match boolean_opcode {
+                        14 => left && right,
+                        15 => left || right,
+                        _ => unreachable!("prepared float boolean has an invalid opcode"),
+                    })
+                )
             }
             Self::Bytecode(code) => evaluate_f64(value, code, stack),
         }
@@ -185,7 +230,7 @@ impl FloatStage {
 pub(crate) fn evaluate_f64(
     value: f64,
     code: &[FloatInstruction],
-    stack: &mut Vec<f64>,
+    stack: &mut Vec<f64>
 ) -> Result<f64, KernelError> {
     stack.clear();
     for &(opcode, operand) in code {
@@ -233,20 +278,14 @@ pub(crate) fn evaluate_f64(
                 });
             }
             _ => {
-                return Err(KernelError::InvalidProgram(
-                    "unknown float expression opcode",
-                ));
+                return Err(KernelError::InvalidProgram("unknown float expression opcode"));
             }
         }
     }
     if stack.len() != 1 {
-        return Err(KernelError::InvalidProgram(
-            "expression must leave exactly one value",
-        ));
+        return Err(KernelError::InvalidProgram("expression must leave exactly one value"));
     }
-    stack
-        .pop()
-        .ok_or(KernelError::InvalidProgram("expression stack underflow"))
+    stack.pop().ok_or(KernelError::InvalidProgram("expression stack underflow"))
 }
 
 fn prepare_f64(program: FloatProgram) -> Result<Vec<FloatStage>, KernelError> {
@@ -259,8 +298,7 @@ fn prepare_f64(program: FloatProgram) -> Result<Vec<FloatStage>, KernelError> {
             let remaining = if kind == 3 || kind == 4 {
                 let count = code
                     .first()
-                    .ok_or(KernelError::InvalidProgram("missing take/drop count"))?
-                    .1;
+                    .ok_or(KernelError::InvalidProgram("missing take/drop count"))?.1;
                 if !count.is_finite() || count < 0.0 || count.fract() != 0.0 {
                     return Err(KernelError::InvalidProgram("invalid take/drop count"));
                 }
@@ -268,8 +306,9 @@ fn prepare_f64(program: FloatProgram) -> Result<Vec<FloatStage>, KernelError> {
             } else {
                 0
             };
-            let expression =
-                matches!(kind, 0 | 1 | 2 | 6 | 7 | 8).then(|| prepare_float_expression(code));
+            let expression = matches!(kind, 0 | 1 | 2 | 6 | 7 | 8).then(||
+                prepare_float_expression(code)
+            );
             Ok(FloatStage {
                 kind,
                 expression,
@@ -281,12 +320,10 @@ fn prepare_f64(program: FloatProgram) -> Result<Vec<FloatStage>, KernelError> {
 }
 
 fn prepare_stateless_f64_map_filter(
-    program: FloatProgram,
+    program: FloatProgram
 ) -> Result<StatelessFloatMapFilter, KernelError> {
     let mut stages = program.into_iter();
-    let (_, mapper) = stages
-        .next()
-        .ok_or(KernelError::InvalidProgram("missing float map stage"))?;
+    let (_, mapper) = stages.next().ok_or(KernelError::InvalidProgram("missing float map stage"))?;
     let (filter_kind, predicate) = stages
         .next()
         .ok_or(KernelError::InvalidProgram("missing float filter stage"))?;
@@ -307,10 +344,9 @@ fn process_f64_value<F>(
     stages: &mut [FloatStage],
     source_value: f64,
     stack: &mut Vec<f64>,
-    emit: &mut F,
+    emit: &mut F
 ) -> Result<ControlFlow<FloatProcessStop>, KernelError>
-where
-    F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>,
+    where F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>
 {
     let mut value = source_value;
     let mut emit_value = true;
@@ -379,11 +415,14 @@ where
 
 #[inline]
 fn process_f64<I, F>(values: I, program: FloatProgram, mut emit: F) -> Result<(), KernelError>
-where
-    I: IntoIterator<Item = f64>,
-    F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>,
+    where I: IntoIterator<Item = f64>, F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>
 {
-    if matches!(program.as_slice(), [(0, _), (1 | 2, _)]) {
+    if
+        matches!(program.as_slice(), [
+            (0, _),
+            (1 | 2, _),
+        ])
+    {
         let map_filter = prepare_stateless_f64_map_filter(program)?;
         return process_stateless_f64_map_filter(values, map_filter, &mut emit);
     }
@@ -394,17 +433,13 @@ where
 fn process_general_f64<I, F>(
     values: I,
     program: FloatProgram,
-    mut emit: F,
-) -> Result<(), KernelError>
-where
-    I: IntoIterator<Item = f64>,
-    F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>,
+    mut emit: F
+)
+    -> Result<(), KernelError>
+    where I: IntoIterator<Item = f64>, F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>
 {
     let mut stages = prepare_f64(program)?;
-    if stages
-        .iter()
-        .any(|stage| stage.kind == 3 && stage.remaining == 0)
-    {
+    if stages.iter().any(|stage| stage.kind == 3 && stage.remaining == 0) {
         return Ok(());
     }
 
@@ -421,17 +456,12 @@ where
 fn process_stateless_f64_map_filter<I, F>(
     values: I,
     map_filter: StatelessFloatMapFilter,
-    emit: &mut F,
-) -> Result<(), KernelError>
-where
-    I: IntoIterator<Item = f64>,
-    F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>,
+    emit: &mut F
+)
+    -> Result<(), KernelError>
+    where I: IntoIterator<Item = f64>, F: FnMut(f64) -> Result<ControlFlow<()>, KernelError>
 {
-    let StatelessFloatMapFilter {
-        mapper,
-        predicate,
-        negated,
-    } = map_filter;
+    let StatelessFloatMapFilter { mapper, predicate, negated } = map_filter;
     match (&mapper, &predicate) {
         (
             PreparedFloatExpression::Affine { multiplier, offset },
@@ -450,11 +480,7 @@ where
         }
         (
             PreparedFloatExpression::Affine { multiplier, offset },
-            PreparedFloatExpression::ComparisonPair {
-                left,
-                right,
-                boolean_opcode,
-            },
+            PreparedFloatExpression::ComparisonPair { left, right, boolean_opcode },
         ) => {
             for source_value in values {
                 let value = source_value * *multiplier + *offset;
@@ -492,8 +518,7 @@ where
 }
 
 pub(crate) fn run_f64<I>(values: I, program: FloatProgram) -> Result<Vec<f64>, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut output = Vec::new();
     process_f64(values, program, |value| {
@@ -505,7 +530,7 @@ where
 
 pub(crate) fn run_f64_buffer_materialization(
     values: Vec<f64>,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> Result<Vec<f64>, KernelError> {
     if program.is_empty() {
         return Ok(values);
@@ -514,8 +539,7 @@ pub(crate) fn run_f64_buffer_materialization(
 }
 
 pub(crate) fn run_f64_count<I>(values: I, program: FloatProgram) -> Result<u64, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut count = 0_u64;
     process_f64(values, program, |_value| {
@@ -528,10 +552,9 @@ where
 pub(crate) fn run_f64_terminal<I>(
     values: I,
     program: FloatProgram,
-    terminal: u8,
+    terminal: u8
 ) -> Result<Option<f64>, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     run_f64_terminal_state::<_, false>(values, program, terminal).map(|(_emitted, result)| result)
 }
@@ -539,14 +562,15 @@ where
 fn run_f64_terminal_state<I, const TRACK_EMITTED: bool>(
     values: I,
     program: FloatProgram,
-    terminal: u8,
+    terminal: u8
 ) -> Result<(u64, Option<f64>), KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let values = if terminal == 1 {
         match run_f64_affine_comparison_pair_sum::<_, TRACK_EMITTED>(values, &program) {
-            Ok(result) => return result,
+            Ok(result) => {
+                return result;
+            }
             Err(values) => values,
         }
     } else {
@@ -584,21 +608,19 @@ where
                 ControlFlow::Continue(())
             }
             2 => {
-                result = Some(result.map_or(
-                    value,
-                    |current| {
+                result = Some(
+                    result.map_or(value, |current| {
                         if value < current { value } else { current }
-                    },
-                ));
+                    })
+                );
                 ControlFlow::Continue(())
             }
             3 => {
-                result = Some(result.map_or(
-                    value,
-                    |current| {
+                result = Some(
+                    result.map_or(value, |current| {
                         if value > current { value } else { current }
-                    },
-                ));
+                    })
+                );
                 ControlFlow::Continue(())
             }
             4 => {
@@ -630,10 +652,9 @@ where
 
 pub(crate) fn run_f64_identity_terminal<I>(
     values: I,
-    terminal: u8,
+    terminal: u8
 ) -> Result<(u64, Option<f64>), KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut result = match terminal {
         1 | 6 | 8 => Some(0.0),
@@ -665,21 +686,19 @@ where
                 false
             }
             2 => {
-                result = Some(result.map_or(
-                    value,
-                    |current| {
+                result = Some(
+                    result.map_or(value, |current| {
                         if value < current { value } else { current }
-                    },
-                ));
+                    })
+                );
                 false
             }
             3 => {
-                result = Some(result.map_or(
-                    value,
-                    |current| {
+                result = Some(
+                    result.map_or(value, |current| {
                         if value > current { value } else { current }
-                    },
-                ));
+                    })
+                );
                 false
             }
             4 => {
@@ -713,10 +732,9 @@ where
 
 pub(crate) fn run_f64_statistics<I>(
     values: I,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> Result<(u64, f64, f64), KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut statistics = OnlineStatistics::default();
     process_f64(values, program, |value| {
@@ -727,8 +745,7 @@ where
 }
 
 pub(crate) fn run_f64_mean<I>(values: I, program: FloatProgram) -> Result<Option<f64>, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut mean = CompensatedMean::default();
     process_f64(values, program, |value| {
@@ -739,8 +756,7 @@ where
 }
 
 pub(crate) fn run_f64_identity_mean<I>(values: I) -> Result<Option<f64>, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut mean = CompensatedMean::default();
     for value in values {
@@ -751,10 +767,9 @@ where
 
 pub(crate) fn run_f64_aggregate<I>(
     values: I,
-    program: FloatProgram,
+    program: FloatProgram
 ) -> Result<F64AggregateSnapshot, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut minimum = None;
     let mut maximum = None;
@@ -763,18 +778,16 @@ where
     let mut total = 0.0;
     let mut statistics = OnlineStatistics::default();
     process_f64(values, program, |value| {
-        minimum = Some(minimum.map_or(
-            value,
-            |current: f64| {
+        minimum = Some(
+            minimum.map_or(value, |current: f64| {
                 if value < current { value } else { current }
-            },
-        ));
-        maximum = Some(maximum.map_or(
-            value,
-            |current: f64| {
+            })
+        );
+        maximum = Some(
+            maximum.map_or(value, |current: f64| {
                 if value > current { value } else { current }
-            },
-        ));
+            })
+        );
         first.get_or_insert(value);
         last = Some(value);
         total += value;
@@ -782,28 +795,18 @@ where
         Ok(ControlFlow::Continue(()))
     })?;
     let (count, mean, squared_deviations) = statistics.snapshot();
-    Ok((
-        count,
-        total,
-        minimum,
-        maximum,
-        first,
-        last,
-        mean,
-        squared_deviations,
-    ))
+    Ok((count, total, minimum, maximum, first, last, mean, squared_deviations))
 }
 
 pub(crate) fn run_f64_aggregate_masked<I>(
     values: I,
     program: FloatProgram,
-    mask: u8,
+    mask: u8
 ) -> Result<F64AggregateSnapshot, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mask = validate_aggregate_mask(mask)?;
-    let needs_statistics = mask & (AGGREGATE_MEAN | AGGREGATE_M2) != 0;
+    let needs_statistics = (mask & (AGGREGATE_MEAN | AGGREGATE_M2)) != 0;
     let mut count = 0_u64;
     let mut total = 0.0;
     let mut minimum = None;
@@ -816,33 +819,31 @@ where
         if needs_statistics {
             statistics.accept(value)?;
         } else {
-            if mask & AGGREGATE_COUNT != 0 {
+            if (mask & AGGREGATE_COUNT) != 0 {
                 count = count.checked_add(1).ok_or(KernelError::Overflow)?;
             }
         }
-        if mask & AGGREGATE_TOTAL != 0 {
+        if (mask & AGGREGATE_TOTAL) != 0 {
             total += value;
         }
-        if mask & AGGREGATE_MINIMUM != 0 {
-            minimum = Some(minimum.map_or(
-                value,
-                |current: f64| {
+        if (mask & AGGREGATE_MINIMUM) != 0 {
+            minimum = Some(
+                minimum.map_or(value, |current: f64| {
                     if value < current { value } else { current }
-                },
-            ));
+                })
+            );
         }
-        if mask & AGGREGATE_MAXIMUM != 0 {
-            maximum = Some(maximum.map_or(
-                value,
-                |current: f64| {
+        if (mask & AGGREGATE_MAXIMUM) != 0 {
+            maximum = Some(
+                maximum.map_or(value, |current: f64| {
                     if value > current { value } else { current }
-                },
-            ));
+                })
+            );
         }
-        if mask & AGGREGATE_FIRST != 0 {
+        if (mask & AGGREGATE_FIRST) != 0 {
             first.get_or_insert(value);
         }
-        if mask & AGGREGATE_LAST != 0 {
+        if (mask & AGGREGATE_LAST) != 0 {
             last = Some(value);
         }
         Ok(ControlFlow::Continue(()))
@@ -854,46 +855,29 @@ where
         (0, 0.0, 0.0)
     };
     Ok((
-        if mask & AGGREGATE_COUNT != 0 {
-            if needs_statistics {
-                statistics_count
-            } else {
-                count
-            }
+        if (mask & AGGREGATE_COUNT) != 0 {
+            if needs_statistics { statistics_count } else { count }
         } else {
             0
         },
-        if mask & AGGREGATE_TOTAL != 0 {
-            total
-        } else {
-            0.0
-        },
+        if (mask & AGGREGATE_TOTAL) != 0 { total } else { 0.0 },
         minimum,
         maximum,
         first,
         last,
-        if mask & AGGREGATE_MEAN != 0 {
-            mean
-        } else {
-            0.0
-        },
-        if mask & AGGREGATE_M2 != 0 {
-            squared_deviations
-        } else {
-            0.0
-        },
+        if (mask & AGGREGATE_MEAN) != 0 { mean } else { 0.0 },
+        if (mask & AGGREGATE_M2) != 0 { squared_deviations } else { 0.0 },
     ))
 }
 
 pub(crate) fn run_f64_identity_aggregate_masked<I>(
     values: I,
-    mask: u8,
+    mask: u8
 ) -> Result<F64AggregateSnapshot, KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mask = validate_aggregate_mask(mask)?;
-    let needs_statistics = mask & (AGGREGATE_MEAN | AGGREGATE_M2) != 0;
+    let needs_statistics = (mask & (AGGREGATE_MEAN | AGGREGATE_M2)) != 0;
     let mut count = 0_u64;
     let mut total = 0.0;
     let mut minimum = None;
@@ -906,33 +890,31 @@ where
         if needs_statistics {
             statistics.accept(value)?;
         } else {
-            if mask & AGGREGATE_COUNT != 0 {
+            if (mask & AGGREGATE_COUNT) != 0 {
                 count = count.checked_add(1).ok_or(KernelError::Overflow)?;
             }
         }
-        if mask & AGGREGATE_TOTAL != 0 {
+        if (mask & AGGREGATE_TOTAL) != 0 {
             total += value;
         }
-        if mask & AGGREGATE_MINIMUM != 0 {
-            minimum = Some(minimum.map_or(
-                value,
-                |current: f64| {
+        if (mask & AGGREGATE_MINIMUM) != 0 {
+            minimum = Some(
+                minimum.map_or(value, |current: f64| {
                     if value < current { value } else { current }
-                },
-            ));
+                })
+            );
         }
-        if mask & AGGREGATE_MAXIMUM != 0 {
-            maximum = Some(maximum.map_or(
-                value,
-                |current: f64| {
+        if (mask & AGGREGATE_MAXIMUM) != 0 {
+            maximum = Some(
+                maximum.map_or(value, |current: f64| {
                     if value > current { value } else { current }
-                },
-            ));
+                })
+            );
         }
-        if mask & AGGREGATE_FIRST != 0 {
+        if (mask & AGGREGATE_FIRST) != 0 {
             first.get_or_insert(value);
         }
-        if mask & AGGREGATE_LAST != 0 {
+        if (mask & AGGREGATE_LAST) != 0 {
             last = Some(value);
         }
     }
@@ -943,33 +925,24 @@ where
         (0, 0.0, 0.0)
     };
     Ok((
-        if mask & AGGREGATE_COUNT != 0 {
-            if needs_statistics {
-                statistics_count
-            } else {
-                count
-            }
+        if (mask & AGGREGATE_COUNT) != 0 {
+            if needs_statistics { statistics_count } else { count }
         } else {
             0
         },
-        if mask & AGGREGATE_TOTAL != 0 {
-            total
-        } else {
-            0.0
-        },
+        if (mask & AGGREGATE_TOTAL) != 0 { total } else { 0.0 },
         minimum,
         maximum,
         first,
         last,
-        if mask & AGGREGATE_MEAN != 0 {
-            mean
-        } else {
-            0.0
-        },
-        if mask & AGGREGATE_M2 != 0 {
-            squared_deviations
-        } else {
-            0.0
-        },
+        if (mask & AGGREGATE_MEAN) != 0 { mean } else { 0.0 },
+        if (mask & AGGREGATE_M2) != 0 { squared_deviations } else { 0.0 },
     ))
 }
+
+#[cfg(test)]
+pub(crate) use endpoints::{
+    aggregate_f64_buffer_masked_snapshot,
+    mean_f64_buffer_snapshot,
+    terminal_f64_buffer_snapshot,
+};

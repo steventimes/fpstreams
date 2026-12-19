@@ -21,7 +21,7 @@ from fpstreams.engine.execution.pipelines._rows_fusion import (
 )
 from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
 from fpstreams.engine.execution.pipelines.sync import open_operations
-from fpstreams.engine.physical.plan import BackendPayload, PhysicalPlan
+from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.native import _AUTO_I64_EXTERNAL_IDENTITY_REASON
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import Source, _range_size
@@ -36,7 +36,10 @@ from fpstreams.engine.planning.model.sync import (
     UniqueOp,
     WindowOp,
 )
-from fpstreams.engine.runtime.ownership.iterators import closing_iterators, prepend_boundary
+from fpstreams.engine.runtime.ownership.iterators import (
+    closing_iterators,
+    prepend_boundary,
+)
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
 _BUILTIN_LIST: type[list[Any]] = list
@@ -47,21 +50,20 @@ _OPERATOR_ADD = operator.add
 _OPERATOR_LENGTH_HINT = operator.length_hint
 _LIST_ITERATOR_TYPE = _BUILTIN_TYPE(iter([]))
 _TUPLE_ITERATOR_TYPE = _BUILTIN_TYPE(iter(()))
-_CPYTHON_312_DIRECT_FILTER_LOOP = sys.implementation.name == "cpython" and sys.version_info[:2] == (
-    3,
-    12,
+_CPYTHON_312_DIRECT_FILTER_LOOP = (
+    sys.implementation.name == "cpython"
+    and sys.version_info[:2]
+    == (
+        3,
+        12,
+    )
 )
 _BATCHED = getattr(itertools, "batched", None)
-_NATIVE_ROWS_DROP_NULLS_MIN_ROWS = 512
 _NATIVE_ROWS_SELECT_MIN_ROWS = 2_048
 _PYTHON_ROWS_FILTER_MIN_ROWS = 16_384
 _NATIVE_I64_FILTER_MIN_ITEMS = 8
 # Keep this measured crossover synchronized with ``I64_ROW_FILTER_MAX_FIELDS`` in select.rs.
 _NATIVE_I64_ROW_FILTER_MAX_FIELDS = 2
-_DropNullsEndpoint = Callable[
-    [list[Any], Iterator[Any], str],
-    tuple[Any | None, bool] | None,
-]
 _I64RowFilterEndpoint = Callable[
     [list[Any], Iterator[Any], str, tuple[tuple[int, int], ...], bool],
     tuple[Any | None, bool] | None,
@@ -76,8 +78,13 @@ _ROWS_FILTER_STRATEGY_REASONS = {
     ("rust_python_hybrid", False): (
         "a Rust-filtered exact dictionary prefix continued through Python"
     ),
-    ("python_direct", True): ("retained exact dictionary rows used the direct RowExpr filter sink"),
-    ("python_direct", False): "an exact dictionary prefix used the direct RowExpr filter sink",
+    ("python_direct", True): (
+        "retained exact dictionary rows used the direct RowExpr filter sink"
+    ),
+    (
+        "python_direct",
+        False,
+    ): "an exact dictionary prefix used the direct RowExpr filter sink",
 }
 
 
@@ -91,7 +98,7 @@ def _native_i64_row_filter_endpoint(
         from fpstreams import _native
     except ImportError:
         return None
-    raw_endpoint = getattr(_native, "filter_i64_expr_exact_dict_prefix_v1", None)
+    raw_endpoint = getattr(_native, "filter_i64_expr_exact_dict_prefix", None)
     if not callable(raw_endpoint):
         return None
     return cast(_I64RowFilterEndpoint, raw_endpoint)
@@ -203,11 +210,17 @@ def _try_direct_i64_expr_filter_list(
         return False, None
     raw_operation = operations[0]
     raw_logical = pipeline.operations[0]
-    if _BUILTIN_TYPE(raw_operation) is not FilterOp or _BUILTIN_TYPE(raw_logical) is not FilterOp:
+    if (
+        _BUILTIN_TYPE(raw_operation) is not FilterOp
+        or _BUILTIN_TYPE(raw_logical) is not FilterOp
+    ):
         return False, None
     operation = cast(FilterOp, raw_operation)
     logical = cast(FilterOp, raw_logical)
-    if _BUILTIN_TYPE(logical.predicate) is not Expr or operation.negate != logical.negate:
+    if (
+        _BUILTIN_TYPE(logical.predicate) is not Expr
+        or operation.negate != logical.negate
+    ):
         return False, None
     predicate = cast(Expr, logical.predicate)
 
@@ -219,8 +232,8 @@ def _try_direct_i64_expr_filter_list(
         return False, None
     exact_source = cast("list[Any] | tuple[Any, ...]", source)
     payload = physical.backend_payload
-    decision = payload.native_decision if isinstance(payload, BackendPayload) else None
-    if not isinstance(payload, BackendPayload) or (
+    decision = payload.native_decision if payload is not None else None
+    if payload is None or (
         payload.arrow_prefix is not None
         or decision is None
         or decision.engine != "python"
@@ -293,7 +306,7 @@ def _try_direct_python_filter_list(
     source_size = _BUILTIN_LEN(source)
 
     payload = physical.backend_payload
-    if not isinstance(payload, BackendPayload) or (
+    if payload is None or (
         payload.arrow_prefix is not None
         or payload.native_decision is None
         or payload.native_decision.engine != "python"
@@ -316,7 +329,8 @@ def _try_direct_python_filter_list(
                 and _BUILTIN_TYPE(pipeline.source) is Source
                 and pipeline.source.retained_sequence() is source
                 and _BUILTIN_LEN(source) == source_size
-                and _BUILTIN_TYPE(source_iterator) in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+                and _BUILTIN_TYPE(source_iterator)
+                in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
                 and not has_active_failpoints()
             )
             if not direct:
@@ -403,7 +417,7 @@ def _try_direct_rows_filter_list(
         return False, None
 
     payload = physical.backend_payload
-    if not isinstance(payload, BackendPayload) or (
+    if payload is None or (
         payload.arrow_prefix is not None
         or payload.native_decision is None
         or payload.native_decision.engine != "python"
@@ -424,32 +438,37 @@ def _try_direct_rows_filter_list(
             direct = (
                 len(pipeline.operations) == 1
                 and pipeline.operations[0] is logical
-                and not logical.negate
-                and isinstance(logical.predicate, RowExpr)
                 and _BUILTIN_TYPE(pipeline.source) is Source
                 and pipeline.source.retained_sequence() is source
                 and _BUILTIN_LEN(source) == source_size
-                and _BUILTIN_TYPE(source_iterator) in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+                and _BUILTIN_TYPE(source_iterator)
+                in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
                 and not has_active_failpoints()
             )
             if direct:
                 exact_first, native_first_row = _first_row_filter_shape(source)
                 if not exact_first:
-                    with open_operations(source_iterator, operations, runtime=runtime) as iterator:
+                    with open_operations(
+                        source_iterator, operations, runtime=runtime
+                    ) as iterator:
                         output.extend(iterator)
                     return True, output
                 sink = compile_rows_filter_sink(operation)
                 if sink is None:
-                    with open_operations(source_iterator, operations, runtime=runtime) as iterator:
+                    with open_operations(
+                        source_iterator, operations, runtime=runtime
+                    ) as iterator:
                         output.extend(iterator)
                     return True, output
                 with closing_iterators((source_iterator,)):
-                    first_incompatible, completed, strategy = _drain_i64_then_python_row_filter(
-                        output,
-                        source_iterator,
-                        sink,
-                        i64_plan if native_first_row else None,
-                        native_endpoint,
+                    first_incompatible, completed, strategy = (
+                        _drain_i64_then_python_row_filter(
+                            output,
+                            source_iterator,
+                            sink,
+                            i64_plan if native_first_row else None,
+                            native_endpoint,
+                        )
                     )
                     if completed:
                         _record_direct_strategy(
@@ -462,7 +481,9 @@ def _try_direct_rows_filter_list(
                         first_incompatible, source_iterator
                     )
                     del first_incompatible
-                    with open_operations(values, operations, runtime=runtime) as iterator:
+                    with open_operations(
+                        values, operations, runtime=runtime
+                    ) as iterator:
                         output.extend(iterator)
                     _record_direct_strategy(
                         physical,
@@ -470,7 +491,9 @@ def _try_direct_rows_filter_list(
                         _ROWS_FILTER_STRATEGY_REASONS[(strategy, False)],
                     )
             else:
-                with open_operations(source_iterator, operations, runtime=runtime) as iterator:
+                with open_operations(
+                    source_iterator, operations, runtime=runtime
+                ) as iterator:
                     output.extend(iterator)
     except StopIteration as error:
         output.clear()
@@ -564,7 +587,7 @@ def _try_direct_flat_map_list(
     if len(operations) != 1 or type(operation := operations[0]) is not FlatMapOp:
         return False, None
     payload = physical.backend_payload
-    if not isinstance(payload, BackendPayload):
+    if payload is None:
         return False, None
     if (
         payload.arrow_prefix is not None
@@ -625,7 +648,7 @@ def _try_direct_scan_list(
         return False, None
 
     payload = physical.backend_payload
-    if not isinstance(payload, BackendPayload):
+    if payload is None:
         return False, None
     if (
         payload.arrow_prefix is not None
@@ -660,147 +683,15 @@ def _try_direct_scan_list(
                 if function is _OPERATOR_ADD:
                     output = [state := state + item for item in source_iterator]
                 else:
-                    output = [state := function(state, item) for item in source_iterator]
+                    output = [
+                        state := function(state, item) for item in source_iterator
+                    ]
             except StopIteration as error:
                 output.clear()
                 raise RuntimeError("generator raised StopIteration") from error
             except BaseException:
                 output.clear()
                 raise
-    return True, output
-
-
-def _native_drop_nulls_endpoint(
-    pipeline: Pipeline,
-    source: list[Any] | tuple[Any, ...],
-    predicate: object,
-) -> tuple[_DropNullsEndpoint | None, str | None]:
-    """Resolve one guarded native endpoint without weakening the Python direct sink."""
-    if pipeline.engine != "auto" or _BUILTIN_LEN(source) < _NATIVE_ROWS_DROP_NULLS_MIN_ROWS:
-        return None, None
-    fields = getattr(predicate, "fields", None)
-    if _BUILTIN_TYPE(fields) is not _BUILTIN_TUPLE:
-        return None, None
-    direct_fields = cast(tuple[Any, ...], fields)
-    if _BUILTIN_LEN(direct_fields) != 1 or _BUILTIN_TYPE(direct_fields[0]) is not str:
-        return None, None
-    try:
-        from fpstreams import _native
-    except ImportError:
-        return None, None
-    raw_endpoint = getattr(_native, "drop_nulls_exact_dict_prefix_v1", None)
-    if not callable(raw_endpoint):
-        return None, None
-    return cast(_DropNullsEndpoint, raw_endpoint), cast(str, direct_fields[0])
-
-
-def _invoke_native_drop_nulls_prefix(
-    output: list[Any],
-    source: Iterator[Any],
-    endpoint: _DropNullsEndpoint | None,
-    field: str | None,
-) -> tuple[Any | None, bool] | None:
-    """Run the optional native exact-dictionary prefix."""
-    if endpoint is None or field is None:
-        return None
-    return endpoint(output, source, field)
-
-
-def _try_direct_drop_nulls_list(
-    physical: PhysicalPlan,
-    pipeline: Pipeline | None,
-) -> tuple[bool, list[Any] | None]:
-    """Collect one sealed field-null filter directly from a retained sequence."""
-    from fpstreams.data.tabular.rows import _materialized_drop_nulls_appender
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-    from fpstreams.engine.runtime.report import _record_direct_strategy
-
-    if (
-        physical.root is not None
-        or pipeline is None
-        or physical.parallel is not None
-        or has_active_failpoints()
-    ):
-        return False, None
-    operations = operations_from_physical_nodes(physical.nodes)
-    if len(operations) != 1 or type(operation := operations[0]) is not FilterOp or operation.negate:
-        return False, None
-    source = _retained_sequence(pipeline.source)
-    if _BUILTIN_TYPE(source) not in (_BUILTIN_LIST, _BUILTIN_TUPLE):
-        return False, None
-
-    payload = physical.backend_payload
-    if not isinstance(payload, BackendPayload):
-        return False, None
-    if (
-        payload.arrow_prefix is not None
-        or payload.native_decision is None
-        or payload.native_decision.engine != "python"
-    ):
-        return False, None
-    append_materialized = _materialized_drop_nulls_appender(operation.predicate)
-    if append_materialized is None:
-        return False, None
-
-    endpoint, field = _native_drop_nulls_endpoint(
-        pipeline,
-        cast(list[Any] | tuple[Any, ...], source),
-        operation.predicate,
-    )
-
-    output: list[Any] = []
-    try:
-        with QueryRuntime() as runtime:
-            source_iterator = pipeline.source.open()
-            if has_active_failpoints() or _BUILTIN_TYPE(source_iterator) not in (
-                _LIST_ITERATOR_TYPE,
-                _TUPLE_ITERATOR_TYPE,
-            ):
-                with open_operations(
-                    source_iterator,
-                    operations,
-                    runtime=runtime,
-                ) as iterator:
-                    try:
-                        output.extend(iterator)
-                    except BaseException:
-                        output.clear()
-                        raise
-            else:
-                with closing_iterators((source_iterator,)):
-                    native = _invoke_native_drop_nulls_prefix(
-                        output,
-                        source_iterator,
-                        endpoint,
-                        field,
-                    )
-                    if native is None:
-                        append_materialized(output, source_iterator)
-                    else:
-                        first_incompatible, completed = native
-                        if completed:
-                            _record_direct_strategy(
-                                physical,
-                                "rust_direct",
-                                "retained exact dictionary rows were null-filtered by the Rust "
-                                "direct sink",
-                            )
-                        else:
-                            _record_direct_strategy(
-                                physical,
-                                "rust_python_hybrid",
-                                "a Rust-filtered exact dictionary prefix continued through Python",
-                            )
-                            append_materialized(
-                                output,
-                                itertools.chain((first_incompatible,), source_iterator),
-                            )
-    except StopIteration as error:
-        output.clear()
-        raise RuntimeError("generator raised StopIteration") from error
-    except BaseException:
-        output.clear()
-        raise
     return True, output
 
 
@@ -840,7 +731,7 @@ def _try_direct_rows_unnest_list(
     operation = cast(MapOp, candidate)
     payload = physical.backend_payload
     if (
-        not isinstance(payload, BackendPayload)
+        payload is None
         or payload.arrow_prefix is not None
         or payload.native_decision is None
         or payload.native_decision.engine != "python"
@@ -848,7 +739,9 @@ def _try_direct_rows_unnest_list(
         return False, None
 
     allow_native = pipeline.engine == "auto"
-    append_materialized = _materialized_unnest_appender(operation.function, allow_native)
+    append_materialized = _materialized_unnest_appender(
+        operation.function, allow_native
+    )
     if append_materialized is None:
         return False, None
 
@@ -916,7 +809,7 @@ def _try_direct_rows_select_list(
     operation = cast(MapOp, candidate)
     payload = physical.backend_payload
     if (
-        not isinstance(payload, BackendPayload)
+        payload is None
         or payload.arrow_prefix is not None
         or payload.native_decision is None
         or payload.native_decision.engine != "python"
@@ -931,12 +824,18 @@ def _try_direct_rows_select_list(
         from fpstreams import _native
     except ImportError:
         return False, None
-    raw_endpoint = getattr(_native, "select_exact_dict_prefix_v1", None)
+    raw_endpoint = getattr(_native, "select_exact_dict_prefix", None)
     if not callable(raw_endpoint):
         return False, None
     endpoint = cast(
         Callable[
-            [list[Any], Iterator[Any], tuple[str, ...], tuple[str, ...], type[BaseException]],
+            [
+                list[Any],
+                Iterator[Any],
+                tuple[str, ...],
+                tuple[str, ...],
+                type[BaseException],
+            ],
             tuple[Any | None, bool] | None,
         ],
         raw_endpoint,
@@ -984,7 +883,9 @@ def _try_direct_rows_select_list(
                         "rust_python_hybrid",
                         "a Rust-projected exact dictionary prefix continued through Python",
                     )
-                    values: Iterator[Any] = itertools.chain((first_incompatible,), source_iterator)
+                    values: Iterator[Any] = itertools.chain(
+                        (first_incompatible,), source_iterator
+                    )
                 else:
                     values = source_iterator
                 with open_operations(values, operations, runtime=runtime) as iterator:
@@ -1007,7 +908,7 @@ def _retained_grouping_operation(
     from fpstreams.engine.runtime.failpoints import has_active_failpoints
 
     payload = physical.backend_payload
-    python_selected = isinstance(payload, BackendPayload) and (
+    python_selected = payload is not None and (
         payload.arrow_prefix is None
         and payload.native_decision is not None
         and payload.native_decision.engine == "python"
@@ -1136,7 +1037,7 @@ def _try_direct_filter_list(
         if not _CPYTHON_312_DIRECT_FILTER_LOOP:
             return False, None
         return _try_direct_python_filter_list(physical, pipeline)
-    return _try_direct_drop_nulls_list(physical, pipeline)
+    return False, None
 
 
 def try_direct_python_structural_list(
@@ -1149,7 +1050,9 @@ def try_direct_python_structural_list(
     operation = pipeline.operations[0]
     operation_type = type(operation)
     if operation_type in (TakeOp, DropOp):
-        windowed, output = try_direct_retained_sequence_window(physical, pipeline, "list")
+        windowed, output = try_direct_retained_sequence_window(
+            physical, pipeline, "list"
+        )
         if windowed:
             return True, output
         return False, None

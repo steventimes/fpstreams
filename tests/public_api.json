@@ -1,9 +1,5 @@
 {
-  "aliases": {
-    "AsyncStream": "AsyncFlow",
-    "ParallelStream": "Flow",
-    "Stream": "Flow"
-  },
+  "aliases": {},
   "items": {
     "Aggregator": {
       "callables": {},
@@ -8534,7 +8530,7 @@
             "name": "initializer"
           },
           {
-            "annotation": "LegacyIntegrator[S, T, R]",
+            "annotation": "PushIntegrator[S, T, R]",
             "default": {
               "required": true,
               "value": null
@@ -8543,13 +8539,31 @@
             "name": "integrator"
           },
           {
-            "annotation": "LegacyFinisher[S, R]",
+            "annotation": "PushFinisher[S, R]",
             "default": {
               "required": false,
               "value": "<builtins.function>"
             },
             "kind": "POSITIONAL_OR_KEYWORD",
             "name": "finisher"
+          },
+          {
+            "annotation": "Combiner[S] | None",
+            "default": {
+              "required": false,
+              "value": null
+            },
+            "kind": "KEYWORD_ONLY",
+            "name": "combiner"
+          },
+          {
+            "annotation": "bool",
+            "default": {
+              "required": false,
+              "value": false
+            },
+            "kind": "KEYWORD_ONLY",
+            "name": "greedy"
           }
         ],
         "return": "None"
@@ -10743,15 +10757,6 @@
               },
               "kind": "KEYWORD_ONLY",
               "name": "how"
-            },
-            {
-              "annotation": "Literal['legacy', 'raise']",
-              "default": {
-                "required": false,
-                "value": "legacy"
-              },
-              "kind": "KEYWORD_ONLY",
-              "name": "missing"
             }
           ],
           "return": "Rows[T]"
@@ -10784,15 +10789,6 @@
               },
               "kind": "KEYWORD_ONLY",
               "name": "how"
-            },
-            {
-              "annotation": "Literal['legacy', 'raise']",
-              "default": {
-                "required": false,
-                "value": "legacy"
-              },
-              "kind": "KEYWORD_ONLY",
-              "name": "missing"
             }
           ],
           "return": "Rows[T]"
@@ -14838,7 +14834,6 @@
   "root_exports": [
     "Aggregator",
     "AsyncFlow",
-    "AsyncStream",
     "BoundedExecutor",
     "BufferLimitError",
     "Collector",
@@ -14863,7 +14858,6 @@
     "Ok",
     "Option",
     "Pairs",
-    "ParallelStream",
     "Reducer",
     "ReducerAggregator",
     "ReducerLawError",
@@ -14874,7 +14868,6 @@
     "Rows",
     "SelectionError",
     "SpillLimits",
-    "Stream",
     "SummaryStatistics",
     "__version__",
     "aflow",

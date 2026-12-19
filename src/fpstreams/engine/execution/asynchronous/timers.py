@@ -30,24 +30,21 @@ class TimerHandle:
         self._task: asyncio.Task[None] | None = None
 
     @property
-    def armed(self) -> bool:
-        """Return whether this handle currently owns a live or completed delay task."""
-        return self._task is not None
-
-    @property
     def task(self) -> asyncio.Task[None] | None:
         """Expose the single owned task for a scheduler wait set."""
         return self._task
 
-    async def arm(self, delay: float) -> None:
+    async def arm(self, delay: float) -> asyncio.Task[None]:
         """Replace the current timer after draining it, then arm one new delay."""
         from fpstreams.engine.runtime.failpoints import hit
 
         if not delay >= 0:
             raise ValueError("timer delay cannot be negative")
         await self.cancel()
-        self._task = self._scope.create_task(asyncio.sleep(delay), role=TaskRole.OPERATOR)
+        task = self._scope.create_task(asyncio.sleep(delay), role=TaskRole.OPERATOR)
+        self._task = task
         hit("timer.arm.after")
+        return task
 
     async def take(self) -> None:
         """Wait for the armed timer and make the handle reusable."""
@@ -82,9 +79,10 @@ async def _execute_timeout(
     """Race each source pull against one reset timer and cancel the loser."""
     while True:
         pull = scope.create_task(_pull(source), role=TaskRole.SOURCE)
-        await timer.arm(operation.seconds)
-        assert timer.task is not None
-        done, _ = await asyncio.wait((pull, timer.task), return_when=asyncio.FIRST_COMPLETED)
+        timer_task = await timer.arm(operation.seconds)
+        done, _ = await asyncio.wait(
+            (pull, timer_task), return_when=asyncio.FIRST_COMPLETED
+        )
         if pull in done:
             await timer.cancel()
             try:
@@ -104,18 +102,16 @@ async def _execute_debounce(
     timer: TimerHandle,
 ) -> AsyncIterator[Any]:
     """Publish only the latest value after one quiet interval or source completion."""
-    pull: asyncio.Task[Any] | None = scope.create_task(_pull(source), role=TaskRole.SOURCE)
+    pull = scope.create_task(_pull(source), role=TaskRole.SOURCE)
     latest: Any = _MISSING
-    while pull is not None:
+    while True:
         waiting = {pull}
         if timer.task is not None:
             waiting.add(timer.task)
         done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
         if pull in done:
-            completed_pull = pull
-            pull = None
             try:
-                latest = await scope.take_result(completed_pull)
+                latest = await scope.take_result(pull)
             except StopAsyncIteration:
                 await timer.cancel()
                 if latest is not _MISSING:
@@ -138,18 +134,16 @@ async def _execute_buffer_timeout(
     timer: TimerHandle,
 ) -> AsyncIterator[Any]:
     """Flush a bounded batch when either its count or first-item timer wins."""
-    pull: asyncio.Task[Any] | None = scope.create_task(_pull(source), role=TaskRole.SOURCE)
+    pull = scope.create_task(_pull(source), role=TaskRole.SOURCE)
     batch: list[Any] = []
-    while pull is not None:
+    while True:
         waiting = {pull}
         if timer.task is not None:
             waiting.add(timer.task)
         done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
         if pull in done:
-            completed_pull = pull
-            pull = None
             try:
-                item = await scope.take_result(completed_pull)
+                item = await scope.take_result(pull)
             except StopAsyncIteration:
                 await timer.cancel()
                 if batch:
@@ -179,18 +173,16 @@ async def _execute_session_window(
     timer: TimerHandle,
 ) -> AsyncIterator[Any]:
     """Flush a bounded session after each quiet interval, count cap, or source end."""
-    pull: asyncio.Task[Any] | None = scope.create_task(_pull(source), role=TaskRole.SOURCE)
+    pull = scope.create_task(_pull(source), role=TaskRole.SOURCE)
     batch: list[Any] = []
-    while pull is not None:
+    while True:
         waiting = {pull}
         if timer.task is not None:
             waiting.add(timer.task)
         done, _ = await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
         if pull in done:
-            completed_pull = pull
-            pull = None
             try:
-                item = await scope.take_result(completed_pull)
+                item = await scope.take_result(pull)
             except StopAsyncIteration:
                 await timer.cancel()
                 if batch:
@@ -267,11 +259,9 @@ async def execute_async_timer(
         elif isinstance(operation, _Delay):
             async for item in _execute_delay(source, operation, timer):
                 yield item
-        elif isinstance(operation, _Throttle):
+        else:
             async for item in _execute_throttle(source, operation, timer):
                 yield item
-        else:  # pragma: no cover - the physical compiler constrains this union.
-            raise TypeError(f"unsupported async timer operation: {type(operation).__name__}")
     except BaseException as error:
         active_error = error
         raise

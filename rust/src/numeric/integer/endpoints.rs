@@ -2,19 +2,23 @@
 
 use super::*;
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::common::{acquire_i64_buffer, is_exact_sequence_iterator};
+use crate::common::{ acquire_i64_buffer, is_exact_sequence_iterator };
 use crate::common::{
-    extract_i64_buffer, extract_i64_container, kernel_error, materialize_target,
-    materialize_values, snapshot_exact_container_prefix,
+    extract_i64_buffer,
+    extract_i64_container,
+    kernel_error,
+    materialize_target,
+    materialize_values,
+    snapshot_exact_container_prefix,
 };
-use crate::numeric_mean::{mean_i64_container, sum_i64_container};
+use crate::numeric_mean::{ mean_i64_container, sum_i64_container };
 #[cfg(not(Py_GIL_DISABLED))]
 use pyo3::exceptions::PyOverflowError;
-use pyo3::exceptions::{PyMemoryError, PyTypeError, PyValueError};
+use pyo3::exceptions::{ PyMemoryError, PyTypeError, PyValueError };
 #[cfg(not(Py_GIL_DISABLED))]
 use pyo3::ffi;
 use pyo3::prelude::*;
-use pyo3::types::{PyDict, PyDictMethods, PyInt, PyIterator, PyList, PyTuple};
+use pyo3::types::{ PyDict, PyDictMethods, PyInt, PyIterator, PyList, PyTuple };
 use std::collections::HashMap;
 
 pub(crate) struct I64Range {
@@ -75,9 +79,7 @@ impl Iterator for InterruptibleRange<'_> {
 }
 
 pub(crate) fn run_interruptible_range<R, F>(py: Python<'_>, values: I64Range, run: F) -> PyResult<R>
-where
-    R: Send,
-    F: FnOnce(InterruptibleRange<'_>) -> Result<R, KernelError> + Send,
+    where R: Send, F: FnOnce(InterruptibleRange<'_>) -> Result<R, KernelError> + Send
 {
     let result = py.detach(move || {
         let mut polling = RangePolling {
@@ -116,7 +118,7 @@ fn frequency_allocation_error(_error: std::collections::TryReserveError) -> PyEr
 fn add_exact_i64_frequency(
     item: &Bound<'_, PyAny>,
     positions: &mut HashMap<i64, usize, SeededI64BuildHasher>,
-    groups: &mut Vec<I64FrequencyGroup>,
+    groups: &mut Vec<I64FrequencyGroup>
 ) -> PyResult<bool> {
     if !item.is_exact_instance_of::<PyInt>() {
         return Ok(false);
@@ -132,9 +134,7 @@ fn add_exact_i64_frequency(
         return Ok(false);
     }
 
-    positions
-        .try_reserve(1)
-        .map_err(frequency_allocation_error)?;
+    positions.try_reserve(1).map_err(frequency_allocation_error)?;
     groups.try_reserve(1).map_err(frequency_allocation_error)?;
     let position = groups.len();
     positions.insert(value, position);
@@ -147,7 +147,7 @@ fn add_exact_i64_frequency(
 
 fn materialize_frequency_groups<'py>(
     py: Python<'py>,
-    groups: Vec<I64FrequencyGroup>,
+    groups: Vec<I64FrequencyGroup>
 ) -> PyResult<Bound<'py, PyDict>> {
     let counts = PyDict::new(py);
     for group in groups {
@@ -159,7 +159,7 @@ fn materialize_frequency_groups<'py>(
 fn partial_frequency_result(
     source: &Bound<'_, PyAny>,
     groups: Vec<I64FrequencyGroup>,
-    resume_at: usize,
+    resume_at: usize
 ) -> PyResult<Option<Py<PyAny>>> {
     let py = source.py();
     let counts = materialize_frequency_groups(py, groups)?;
@@ -171,7 +171,7 @@ fn partial_frequency_result(
 
 /// Count a bounded exact-i64 prefix, retaining resumable state for a canonical fallback.
 #[pyfunction]
-pub(crate) fn frequencies_i64_exact_v1(source: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
+pub(crate) fn frequencies_i64_exact(source: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
     let mut positions = HashMap::with_hasher(SeededI64BuildHasher::random());
     let mut groups = Vec::new();
     if let Ok(values) = source.cast_exact::<PyList>() {
@@ -199,12 +199,12 @@ fn callback_free_frequency_key(value: &Bound<'_, PyAny>) -> bool {
     // SAFETY: value owns a live Python reference. Exact builtins cannot override hashing or
     // equality, and every key already in the result is checked against this same set.
     unsafe {
-        ffi::PyLong_CheckExact(value.as_ptr()) != 0
-            || ffi::PyBool_Check(value.as_ptr()) != 0
-            || ffi::PyUnicode_CheckExact(value.as_ptr()) != 0
-            || ffi::PyBytes_CheckExact(value.as_ptr()) != 0
-            || ffi::PyFloat_CheckExact(value.as_ptr()) != 0
-            || value.is_none()
+        ffi::PyLong_CheckExact(value.as_ptr()) != 0 ||
+            ffi::PyBool_Check(value.as_ptr()) != 0 ||
+            ffi::PyUnicode_CheckExact(value.as_ptr()) != 0 ||
+            ffi::PyBytes_CheckExact(value.as_ptr()) != 0 ||
+            ffi::PyFloat_CheckExact(value.as_ptr()) != 0 ||
+            value.is_none()
     }
 }
 
@@ -212,9 +212,9 @@ type FrequencyPrefix = (Option<Py<PyAny>>, bool);
 
 /// Continue counting exact builtin keys in the final dictionary, without a second group table.
 #[pyfunction]
-pub(crate) fn frequencies_exact_prefix_v1(
+pub(crate) fn frequencies_exact_prefix(
     counts: &Bound<'_, PyAny>,
-    source: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>
 ) -> PyResult<Option<FrequencyPrefix>> {
     #[cfg(not(Py_GIL_DISABLED))]
     if counts.cast_exact::<PyDict>().is_err() || !is_exact_sequence_iterator(source.py(), source)? {
@@ -227,17 +227,22 @@ type OwnedFrequencyPrefix = (Py<PyDict>, Option<Py<PyAny>>, bool);
 
 /// Count an iterator's builtin prefix without exposing the accumulating dictionary to callbacks.
 #[pyfunction]
-pub(crate) fn frequencies_iter_prefix_v1(
-    source: &Bound<'_, PyAny>,
+pub(crate) fn frequencies_iter_prefix(
+    source: &Bound<'_, PyAny>
 ) -> PyResult<Option<OwnedFrequencyPrefix>> {
     let counts = PyDict::new(source.py());
-    Ok(count_frequency_prefix(counts.as_any(), source)?
-        .map(|(boundary, exhausted)| (counts.unbind(), boundary, exhausted)))
+    Ok(
+        count_frequency_prefix(counts.as_any(), source)?.map(|(boundary, exhausted)| (
+            counts.unbind(),
+            boundary,
+            exhausted,
+        ))
+    )
 }
 
 fn count_frequency_prefix(
     counts: &Bound<'_, PyAny>,
-    source: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>
 ) -> PyResult<Option<FrequencyPrefix>> {
     #[cfg(Py_GIL_DISABLED)]
     {
@@ -251,9 +256,10 @@ fn count_frequency_prefix(
         };
         let py = source.py();
         for (key, count) in counts.iter() {
-            if !callback_free_frequency_key(&key)
-                || !count.is_exact_instance_of::<PyInt>()
-                || count.extract::<usize>().is_err()
+            if
+                !callback_free_frequency_key(&key) ||
+                !count.is_exact_instance_of::<PyInt>() ||
+                count.extract::<usize>().is_err()
             {
                 return Ok(None);
             }
@@ -270,18 +276,18 @@ fn count_frequency_prefix(
             // dispatch user protocols, so the borrowed count stays valid through conversion.
             let previous = unsafe { ffi::PyDict_GetItemWithError(counts.as_ptr(), item.as_ptr()) };
             let count = if previous.is_null() {
-                if !unsafe { ffi::PyErr_Occurred() }.is_null() {
+                if !(unsafe { ffi::PyErr_Occurred() }).is_null() {
                     return Err(PyErr::fetch(py));
                 }
                 1
             } else {
-                if unsafe { ffi::PyLong_CheckExact(previous) } == 0 {
+                if (unsafe { ffi::PyLong_CheckExact(previous) }) == 0 {
                     return Ok(Some((Some(item.unbind()), false)));
                 }
                 // SAFETY: previous is an exact int, so conversion cannot call __index__.
                 let previous = unsafe { ffi::PyLong_AsSize_t(previous) };
                 if previous == usize::MAX {
-                    if !unsafe { ffi::PyErr_Occurred() }.is_null() {
+                    if !(unsafe { ffi::PyErr_Occurred() }).is_null() {
                         drop(PyErr::fetch(py));
                     }
                     // Python must perform the increment if the count exceeds this ABI's
@@ -318,23 +324,21 @@ impl Iterator for I64Range {
 pub(crate) fn execute_i64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: Program,
+    program: Program
 ) -> PyResult<Vec<i64>> {
     let values = extract_i64_container(values)?;
-    py.detach(move || run_values(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_values(values, program)).map_err(kernel_error)
 }
 
 /// Snapshot an external i64 buffer before running a fused pipeline.
 #[pyfunction]
-pub(crate) fn execute_i64_buffer_v1(
+pub(crate) fn execute_i64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: Program,
+    program: Program
 ) -> PyResult<Vec<i64>> {
     let values = extract_i64_buffer(values)?;
-    py.detach(move || run_values(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_values(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -343,7 +347,7 @@ pub(crate) fn execute_i64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: Program,
+    program: Program
 ) -> PyResult<Vec<i64>> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -362,19 +366,17 @@ pub(crate) fn materialize_i64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: Program,
-    target: u8,
+    target: u8
 ) -> PyResult<Py<PyAny>> {
     let target = materialize_target(target)?;
     let values = extract_i64_container(values)?;
-    let output = py
-        .detach(move || run_values(values, program))
-        .map_err(kernel_error)?;
+    let output = py.detach(move || run_values(values, program)).map_err(kernel_error)?;
     materialize_values(py, output, target)
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
 fn validate_direct_i64_expression(
-    instructions: &[Instruction],
+    instructions: &[Instruction]
 ) -> Result<(usize, bool), KernelError> {
     let mut depth = 0_usize;
     let mut stack_capacity = 0_usize;
@@ -382,9 +384,9 @@ fn validate_direct_i64_expression(
     for &(opcode, _) in instructions {
         match opcode {
             0 | 1 => {
-                depth = depth.checked_add(1).ok_or(KernelError::InvalidProgram(
-                    "expression stack capacity overflow",
-                ))?;
+                depth = depth
+                    .checked_add(1)
+                    .ok_or(KernelError::InvalidProgram("expression stack capacity overflow"))?;
                 stack_capacity = stack_capacity.max(depth);
                 contains_item |= opcode == 0;
             }
@@ -399,13 +401,13 @@ fn validate_direct_i64_expression(
                     return Err(KernelError::InvalidProgram("expression stack underflow"));
                 }
             }
-            _ => return Err(KernelError::InvalidProgram("unknown expression opcode")),
+            _ => {
+                return Err(KernelError::InvalidProgram("unknown expression opcode"));
+            }
         }
     }
     if depth != 1 {
-        return Err(KernelError::InvalidProgram(
-            "expression must leave exactly one value",
-        ));
+        return Err(KernelError::InvalidProgram("expression must leave exactly one value"));
     }
     Ok((stack_capacity, contains_item))
 }
@@ -414,14 +416,14 @@ fn validate_direct_i64_expression(
 fn validate_direct_i64_map(instructions: &[Instruction]) -> Result<usize, KernelError> {
     let (stack_capacity, contains_item) = validate_direct_i64_expression(instructions)?;
     if !contains_item {
-        return Err(KernelError::InvalidProgram(
-            "direct map expression must reference item",
-        ));
+        return Err(KernelError::InvalidProgram("direct map expression must reference item"));
     }
     if !matches!(instructions.last(), Some((2..=5 | 7, _))) {
-        return Err(KernelError::InvalidProgram(
-            "direct map expression root must be add, subtract, multiply, floor-divide, or negate",
-        ));
+        return Err(
+            KernelError::InvalidProgram(
+                "direct map expression root must be add, subtract, multiply, floor-divide, or negate"
+            )
+        );
     }
     Ok(stack_capacity)
 }
@@ -429,13 +431,15 @@ fn validate_direct_i64_map(instructions: &[Instruction]) -> Result<usize, Kernel
 #[cfg(not(Py_GIL_DISABLED))]
 fn direct_i64_expression_stack(
     expression: &PreparedExpression,
-    stack_capacity: usize,
+    stack_capacity: usize
 ) -> PyResult<Vec<i64>> {
     let mut stack = Vec::new();
     if matches!(expression, PreparedExpression::Bytecode(_)) {
-        stack.try_reserve_exact(stack_capacity).map_err(|_| {
-            PyMemoryError::new_err("could not allocate direct i64 expression stack")
-        })?;
+        stack
+            .try_reserve_exact(stack_capacity)
+            .map_err(|_| {
+                PyMemoryError::new_err("could not allocate direct i64 expression stack")
+            })?;
     }
     Ok(stack)
 }
@@ -443,10 +447,10 @@ fn direct_i64_expression_stack(
 /// Materialize one validated exact-integer map directly into a fresh Python list.
 #[cfg(not(Py_GIL_DISABLED))]
 #[pyfunction]
-pub(crate) fn materialize_i64_map_exact_list_v1(
+pub(crate) fn materialize_i64_map_exact_list(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
-    instructions: Vec<Instruction>,
+    instructions: Vec<Instruction>
 ) -> PyResult<Option<Py<PyAny>>> {
     let stack_capacity = validate_direct_i64_map(&instructions).map_err(kernel_error)?;
     let is_list = if source.cast_exact::<PyList>().is_ok() {
@@ -463,11 +467,7 @@ pub(crate) fn materialize_i64_map_exact_list_v1(
     // The attached fill itself contains no callbacks, signal checks, or detached work.
     py.check_signals()?;
     let length = unsafe {
-        if is_list {
-            ffi::PyList_Size(source.as_ptr())
-        } else {
-            ffi::PyTuple_Size(source.as_ptr())
-        }
+        if is_list { ffi::PyList_Size(source.as_ptr()) } else { ffi::PyTuple_Size(source.as_ptr()) }
     };
     if length < 0 {
         return Err(PyErr::fetch(py));
@@ -489,11 +489,11 @@ pub(crate) fn materialize_i64_map_exact_list_v1(
         if item.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if unsafe { ffi::PyLong_CheckExact(item) } == 0 {
+        if (unsafe { ffi::PyLong_CheckExact(item) }) == 0 {
             return Ok(None);
         }
         let value = unsafe { ffi::PyLong_AsLongLong(item) };
-        if value == -1 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+        if value == -1 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
             let error = PyErr::fetch(py);
             if error.is_instance_of::<PyOverflowError>(py) {
                 return Ok(None);
@@ -502,8 +502,12 @@ pub(crate) fn materialize_i64_map_exact_list_v1(
         }
         let mapped = match expression.evaluate(value, &mut stack) {
             Ok(mapped) => mapped,
-            Err(KernelError::Overflow | KernelError::DivisionByZero) => return Ok(None),
-            Err(error @ KernelError::InvalidProgram(_)) => return Err(kernel_error(error)),
+            Err(KernelError::Overflow | KernelError::DivisionByZero) => {
+                return Ok(None);
+            }
+            Err(error @ KernelError::InvalidProgram(_)) => {
+                return Err(kernel_error(error));
+            }
         };
         // LP64 exposes the narrower PyLong constructor while LLP64 retains the full-width ABI.
         let mapped_pointer = unsafe {
@@ -516,7 +520,7 @@ pub(crate) fn materialize_i64_map_exact_list_v1(
         let mapped_object = unsafe { Bound::from_owned_ptr_or_err(py, mapped_pointer)? };
         // SAFETY: index names a null slot in this new list. Stable-ABI PyList_SetItem steals
         // mapped_object on both success and failure, so no Rust owner may wrap that pointer.
-        if unsafe { ffi::PyList_SetItem(output.as_ptr(), index, mapped_object.into_ptr()) } != 0 {
+        if (unsafe { ffi::PyList_SetItem(output.as_ptr(), index, mapped_object.into_ptr()) }) != 0 {
             return Err(PyErr::fetch(py));
         }
     }
@@ -527,14 +531,13 @@ pub(crate) fn materialize_i64_map_exact_list_v1(
 /// Filter one exact-integer sequence directly into a list of its original Python objects.
 #[cfg(not(Py_GIL_DISABLED))]
 #[pyfunction]
-pub(crate) fn materialize_i64_filter_exact_list_v1(
+pub(crate) fn materialize_i64_filter_exact_list(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
     instructions: Vec<Instruction>,
-    negated: bool,
+    negated: bool
 ) -> PyResult<Option<Py<PyAny>>> {
-    let (stack_capacity, _) =
-        validate_direct_i64_expression(&instructions).map_err(kernel_error)?;
+    let (stack_capacity, _) = validate_direct_i64_expression(&instructions).map_err(kernel_error)?;
     let is_list = if source.cast_exact::<PyList>().is_ok() {
         true
     } else if source.cast_exact::<PyTuple>().is_ok() {
@@ -547,11 +550,7 @@ pub(crate) fn materialize_i64_filter_exact_list_v1(
 
     py.check_signals()?;
     let length = unsafe {
-        if is_list {
-            ffi::PyList_Size(source.as_ptr())
-        } else {
-            ffi::PyTuple_Size(source.as_ptr())
-        }
+        if is_list { ffi::PyList_Size(source.as_ptr()) } else { ffi::PyTuple_Size(source.as_ptr()) }
     };
     if length < 0 {
         return Err(PyErr::fetch(py));
@@ -573,11 +572,11 @@ pub(crate) fn materialize_i64_filter_exact_list_v1(
         if item.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if unsafe { ffi::PyLong_CheckExact(item) } == 0 {
+        if (unsafe { ffi::PyLong_CheckExact(item) }) == 0 {
             return Ok(None);
         }
         let value = unsafe { ffi::PyLong_AsLongLong(item) };
-        if value == -1 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+        if value == -1 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
             let error = PyErr::fetch(py);
             if error.is_instance_of::<PyOverflowError>(py) {
                 return Ok(None);
@@ -586,15 +585,19 @@ pub(crate) fn materialize_i64_filter_exact_list_v1(
         }
         let predicate = match expression.evaluate(value, &mut stack) {
             Ok(predicate) => predicate != 0,
-            Err(KernelError::Overflow | KernelError::DivisionByZero) => return Ok(None),
-            Err(error @ KernelError::InvalidProgram(_)) => return Err(kernel_error(error)),
+            Err(KernelError::Overflow | KernelError::DivisionByZero) => {
+                return Ok(None);
+            }
+            Err(error @ KernelError::InvalidProgram(_)) => {
+                return Err(kernel_error(error));
+            }
         };
         if predicate == negated {
             continue;
         }
         // SAFETY: output is the private exact list created above. Stable-ABI PyList_Append
         // borrows item and increments its reference on success; it never steals this pointer.
-        if unsafe { ffi::PyList_Append(output.as_ptr(), item) } != 0 {
+        if (unsafe { ffi::PyList_Append(output.as_ptr(), item) }) != 0 {
             return Err(PyErr::fetch(py));
         }
     }
@@ -604,11 +607,11 @@ pub(crate) fn materialize_i64_filter_exact_list_v1(
 
 /// Snapshot an external i64 buffer and build its fused terminal collection once.
 #[pyfunction]
-pub(crate) fn materialize_i64_buffer_v1(
+pub(crate) fn materialize_i64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: Program,
-    target: u8,
+    target: u8
 ) -> PyResult<Py<PyAny>> {
     let target = materialize_target(target)?;
     let values = extract_i64_buffer(values)?;
@@ -626,7 +629,7 @@ pub(crate) fn materialize_i64_range(
     stop: i64,
     step: i64,
     program: Program,
-    target: u8,
+    target: u8
 ) -> PyResult<Py<PyAny>> {
     let target = materialize_target(target)?;
     if step == 0 {
@@ -646,23 +649,19 @@ pub(crate) fn terminal_i64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: Program,
-    terminal: u8,
+    terminal: u8
 ) -> PyResult<Option<i128>> {
     if program.is_empty() && terminal == 1 {
         return sum_i64_container(values).map(Some);
     }
     let values = extract_i64_container(values)?;
-    let result = py
-        .detach(move || run_terminal(values, program, terminal))
-        .map_err(kernel_error)?;
+    let result = py.detach(move || run_terminal(values, program, terminal)).map_err(kernel_error)?;
     Ok(result.map(i128::from))
 }
 
 fn extract_i64_item(value: &Bound<'_, PyAny>) -> PyResult<i64> {
     if !value.is_exact_instance_of::<PyInt>() {
-        return Err(PyTypeError::new_err(
-            "native i64 container probes require exact integers",
-        ));
+        return Err(PyTypeError::new_err("native i64 container probes require exact integers"));
     }
     value.extract()
 }
@@ -677,12 +676,12 @@ pub(crate) fn terminal_i64_probe(
     values: &Bound<'_, PyAny>,
     program: Program,
     terminal: u8,
-    max_items: usize,
+    max_items: usize
 ) -> PyResult<(bool, Option<i64>)> {
     if !(5..=7).contains(&terminal) {
-        return Err(kernel_error(KernelError::InvalidProgram(
-            "container probes require first, any, or all",
-        )));
+        return Err(
+            kernel_error(KernelError::InvalidProgram("container probes require first, any, or all"))
+        );
     }
     let (items, exhausted) = snapshot_exact_container_prefix(values, max_items)?;
     let mut stages = prepare(program).map_err(kernel_error)?;
@@ -692,10 +691,7 @@ pub(crate) fn terminal_i64_probe(
         7 => Some(1),
         _ => unreachable!(),
     };
-    if stages
-        .iter()
-        .any(|stage| stage.kind == 3 && stage.remaining == 0)
-    {
+    if stages.iter().any(|stage| stage.kind == 3 && stage.remaining == 0) {
         return Ok((true, result));
     }
 
@@ -719,15 +715,12 @@ pub(crate) fn terminal_i64_probe(
                 6 | 7 => false,
                 _ => unreachable!(),
             };
-            Ok(if stop {
-                ControlFlow::Break(())
-            } else {
-                ControlFlow::Continue(())
-            })
+            Ok(if stop { ControlFlow::Break(()) } else { ControlFlow::Continue(()) })
         };
-        if process_value(&mut stages, value, &mut stack, &mut emit)
-            .map_err(kernel_error)?
-            .is_break()
+        if
+            process_value(&mut stages, value, &mut stack, &mut emit)
+                .map_err(kernel_error)?
+                .is_break()
         {
             return Ok((true, result));
         }
@@ -742,7 +735,7 @@ pub(crate) fn terminal_i64_range(
     stop: i64,
     step: i64,
     program: Program,
-    terminal: u8,
+    terminal: u8
 ) -> PyResult<Option<i64>> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -752,20 +745,17 @@ pub(crate) fn terminal_i64_range(
         stop,
         step,
     };
-    run_interruptible_range(py, values, move |values| {
-        run_terminal(values, program, terminal)
-    })
+    run_interruptible_range(py, values, move |values| { run_terminal(values, program, terminal) })
 }
 
 #[pyfunction]
 pub(crate) fn statistics_i64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: Program,
+    program: Program
 ) -> PyResult<(u64, f64, f64)> {
     let values = extract_i64_container(values)?;
-    py.detach(move || run_i64_statistics(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_i64_statistics(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -774,7 +764,7 @@ pub(crate) fn statistics_i64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: Program,
+    program: Program
 ) -> PyResult<(u64, f64, f64)> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -784,23 +774,20 @@ pub(crate) fn statistics_i64_range(
         stop,
         step,
     };
-    run_interruptible_range(py, values, move |values| {
-        run_i64_statistics(values, program)
-    })
+    run_interruptible_range(py, values, move |values| { run_i64_statistics(values, program) })
 }
 
 #[pyfunction]
 pub(crate) fn mean_i64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: Program,
+    program: Program
 ) -> PyResult<Option<f64>> {
     if program.is_empty() {
         return mean_i64_container(values);
     }
     let values = extract_i64_container(values)?;
-    py.detach(move || run_i64_mean(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_i64_mean(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -809,7 +796,7 @@ pub(crate) fn mean_i64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: Program,
+    program: Program
 ) -> PyResult<Option<f64>> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -823,11 +810,11 @@ pub(crate) fn mean_i64_range(
 }
 
 /// Reduce an owned snapshot of a validated external i64 buffer through the compensated mean state.
-#[pyfunction]
-pub(crate) fn mean_i64_buffer_v1(
+#[cfg(any(test, Py_GIL_DISABLED))]
+pub(crate) fn mean_i64_buffer_snapshot(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: Program,
+    program: Program
 ) -> PyResult<Option<f64>> {
     let values = extract_i64_buffer(values)?;
     if program.is_empty() {
@@ -835,8 +822,7 @@ pub(crate) fn mean_i64_buffer_v1(
             .detach(move || run_i64_identity_mean_by(&values, |value| *value))
             .map_err(kernel_error);
     }
-    py.detach(move || run_i64_mean(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_i64_mean(values, program)).map_err(kernel_error)
 }
 
 /// Reduce an i64 buffer without allocating on GIL-enabled builds.
@@ -845,10 +831,10 @@ pub(crate) fn mean_i64_buffer_v1(
 /// under the GIL. Free-threaded Python retains the owned-snapshot path because attachment alone
 /// does not exclude concurrent writers.
 #[pyfunction]
-pub(crate) fn mean_i64_buffer_v2(
+pub(crate) fn mean_i64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: Program,
+    program: Program
 ) -> PyResult<Option<f64>> {
     #[cfg(not(Py_GIL_DISABLED))]
     {
@@ -858,10 +844,11 @@ pub(crate) fn mean_i64_buffer_v2(
                 if buffer.item_count() == 0 {
                     run_i64_identity_mean(std::iter::empty())
                 } else {
-                    let slice = crate::common::contiguous_buffer_values(Some(&buffer), py)
+                    let slice = crate::common
+                        ::contiguous_buffer_values(Some(&buffer), py)
                         .ok_or_else(|| {
                             PyTypeError::new_err(
-                                "native i64 buffers require one C-contiguous dimension",
+                                "native i64 buffers require one C-contiguous dimension"
                             )
                         })?;
                     run_i64_identity_mean(slice)
@@ -875,13 +862,13 @@ pub(crate) fn mean_i64_buffer_v2(
             if buffer.item_count() == 0 {
                 run_i64_mean(std::iter::empty(), program)
             } else {
-                let slice = crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(
-                    || {
+                let slice = crate::common
+                    ::contiguous_buffer_values(Some(&buffer), py)
+                    .ok_or_else(|| {
                         PyTypeError::new_err(
-                            "native i64 buffers require one C-contiguous dimension",
+                            "native i64 buffers require one C-contiguous dimension"
                         )
-                    },
-                )?;
+                    })?;
                 run_i64_mean(slice, program)
             }
         };
@@ -890,7 +877,7 @@ pub(crate) fn mean_i64_buffer_v2(
     }
     #[cfg(Py_GIL_DISABLED)]
     {
-        mean_i64_buffer_v1(py, values, program)
+        mean_i64_buffer_snapshot(py, values, program)
     }
 }
 
@@ -898,11 +885,10 @@ pub(crate) fn mean_i64_buffer_v2(
 pub(crate) fn aggregate_i64(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    program: Program,
+    program: Program
 ) -> PyResult<I64AggregateSnapshot> {
     let values = extract_i64_container(values)?;
-    py.detach(move || run_i64_aggregate(values, program))
-        .map_err(kernel_error)
+    py.detach(move || run_i64_aggregate(values, program)).map_err(kernel_error)
 }
 
 #[pyfunction]
@@ -911,7 +897,7 @@ pub(crate) fn aggregate_i64_range(
     start: i64,
     stop: i64,
     step: i64,
-    program: Program,
+    program: Program
 ) -> PyResult<I64AggregateSnapshot> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));
@@ -930,20 +916,19 @@ pub(crate) fn aggregate_i64_masked(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: Program,
-    mask: u8,
+    mask: u8
 ) -> PyResult<I64AggregateSnapshot> {
     let values = extract_i64_container(values)?;
-    py.detach(move || run_i64_aggregate_masked(values, program, mask))
-        .map_err(kernel_error)
+    py.detach(move || run_i64_aggregate_masked(values, program, mask)).map_err(kernel_error)
 }
 
 /// Reduce an owned snapshot of a validated external i64 buffer into requested aggregate fields.
-#[pyfunction]
-pub(crate) fn aggregate_i64_buffer_masked_v1(
+#[cfg(any(test, Py_GIL_DISABLED))]
+pub(crate) fn aggregate_i64_buffer_masked_snapshot(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: Program,
-    mask: u8,
+    mask: u8
 ) -> PyResult<I64AggregateSnapshot> {
     let values = extract_i64_buffer(values)?;
     if program.is_empty() {
@@ -951,8 +936,7 @@ pub(crate) fn aggregate_i64_buffer_masked_v1(
             .detach(move || run_i64_identity_aggregate_masked(values, mask))
             .map_err(kernel_error);
     }
-    py.detach(move || run_i64_aggregate_masked(values, program, mask))
-        .map_err(kernel_error)
+    py.detach(move || run_i64_aggregate_masked(values, program, mask)).map_err(kernel_error)
 }
 
 /// Reduce an i64 buffer directly through its pinned export on GIL-enabled builds.
@@ -960,11 +944,11 @@ pub(crate) fn aggregate_i64_buffer_masked_v1(
 /// Attached builds keep both the GIL and the export until every compiled stage finishes, then
 /// release the export before checking signals. Free-threaded builds retain the owned snapshot.
 #[pyfunction]
-pub(crate) fn aggregate_i64_buffer_masked_v2(
+pub(crate) fn aggregate_i64_buffer_masked(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     program: Program,
-    mask: u8,
+    mask: u8
 ) -> PyResult<I64AggregateSnapshot> {
     #[cfg(not(Py_GIL_DISABLED))]
     {
@@ -974,10 +958,11 @@ pub(crate) fn aggregate_i64_buffer_masked_v2(
                 if buffer.item_count() == 0 {
                     run_i64_identity_aggregate_masked(std::iter::empty(), mask)
                 } else {
-                    let slice = crate::common::contiguous_buffer_values(Some(&buffer), py)
+                    let slice = crate::common
+                        ::contiguous_buffer_values(Some(&buffer), py)
                         .ok_or_else(|| {
                             PyTypeError::new_err(
-                                "native i64 buffers require one C-contiguous dimension",
+                                "native i64 buffers require one C-contiguous dimension"
                             )
                         })?;
                     match mask {
@@ -999,13 +984,13 @@ pub(crate) fn aggregate_i64_buffer_masked_v2(
             if buffer.item_count() == 0 {
                 run_i64_aggregate_masked(std::iter::empty(), program, mask)
             } else {
-                let slice = crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(
-                    || {
+                let slice = crate::common
+                    ::contiguous_buffer_values(Some(&buffer), py)
+                    .ok_or_else(|| {
                         PyTypeError::new_err(
-                            "native i64 buffers require one C-contiguous dimension",
+                            "native i64 buffers require one C-contiguous dimension"
                         )
-                    },
-                )?;
+                    })?;
                 run_i64_aggregate_masked(slice, program, mask)
             }
         };
@@ -1014,7 +999,7 @@ pub(crate) fn aggregate_i64_buffer_masked_v2(
     }
     #[cfg(Py_GIL_DISABLED)]
     {
-        aggregate_i64_buffer_masked_v1(py, values, program, mask)
+        aggregate_i64_buffer_masked_snapshot(py, values, program, mask)
     }
 }
 
@@ -1026,7 +1011,7 @@ pub(crate) fn aggregate_i64_range_masked(
     stop: i64,
     step: i64,
     program: Program,
-    mask: u8,
+    mask: u8
 ) -> PyResult<I64AggregateSnapshot> {
     if step == 0 {
         return Err(PyValueError::new_err("range step cannot be zero"));

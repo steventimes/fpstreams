@@ -7,9 +7,11 @@ from typing import Any, cast
 
 from fpstreams.engine.execution.pipelines import sync_ops as _sync_ops
 from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
-from fpstreams.engine.execution.pipelines.sync import open_operations as _CANONICAL_OPEN_OPERATIONS
+from fpstreams.engine.execution.pipelines.sync import (
+    open_operations as _CANONICAL_OPEN_OPERATIONS,
+)
 from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
-from fpstreams.engine.physical.plan import BackendPayload, PhysicalPlan
+from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.native import _AUTO_I64_EXTERNAL_IDENTITY_REASON
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import (
@@ -44,7 +46,9 @@ _UNIQUE_SAMPLE_REJECT = 0
 _UNIQUE_SAMPLE_BASELINE = 1
 _UNIQUE_SAMPLE_CACHED = 2
 _UNIQUE_SAMPLE_IDENTITY_CACHED = 3
-_UNIQUE_LOW_CARDINALITY_SAMPLES = frozenset({_UNIQUE_SAMPLE_CACHED, _UNIQUE_SAMPLE_IDENTITY_CACHED})
+_UNIQUE_LOW_CARDINALITY_SAMPLES = frozenset(
+    {_UNIQUE_SAMPLE_CACHED, _UNIQUE_SAMPLE_IDENTITY_CACHED}
+)
 _MISSING = object()
 _CANONICAL_UNIQUE_HANDLER = _sync_ops.OPERATION_HANDLERS[UniqueOp]
 _CANONICAL_UNIQUE_CODE = cast(Any, _CANONICAL_UNIQUE_HANDLER).__code__
@@ -73,7 +77,9 @@ def _closure_values(function: Any) -> tuple[Any, ...]:
 
 
 _CANONICAL_OPEN_OPERATIONS_CLOSURE = _closure_values(_CANONICAL_OPEN_OPERATIONS)
-_CANONICAL_OPEN_OPERATIONS_WRAPPED_CLOSURE = _closure_values(_CANONICAL_OPEN_OPERATIONS_WRAPPED)
+_CANONICAL_OPEN_OPERATIONS_WRAPPED_CLOSURE = _closure_values(
+    _CANONICAL_OPEN_OPERATIONS_WRAPPED
+)
 _RANGE_ITERATOR_TYPES = (
     _BUILTIN_TYPE(iter(_BUILTIN_RANGE(0))),
     _BUILTIN_TYPE(iter(_BUILTIN_RANGE(0, 1 << 100))),
@@ -86,7 +92,8 @@ def _same_closure(function: Any, expected: tuple[Any, ...]) -> bool:
     if _BUILTIN_LEN(current) != _BUILTIN_LEN(expected):
         return False
     return _BUILTIN_ALL(
-        current[index] is expected[index] for index in _BUILTIN_RANGE(_BUILTIN_LEN(current))
+        current[index] is expected[index]
+        for index in _BUILTIN_RANGE(_BUILTIN_LEN(current))
     )
 
 
@@ -99,7 +106,8 @@ def _canonical_open_operations_intact(flow_terminals: Any) -> bool:
     return (
         _BUILTIN_GETATTR(live, "__code__", None) is _CANONICAL_OPEN_OPERATIONS_CODE
         and wrapped is _CANONICAL_OPEN_OPERATIONS_WRAPPED
-        and _BUILTIN_GETATTR(wrapped, "__code__", None) is _CANONICAL_OPEN_OPERATIONS_WRAPPED_CODE
+        and _BUILTIN_GETATTR(wrapped, "__code__", None)
+        is _CANONICAL_OPEN_OPERATIONS_WRAPPED_CODE
         and _same_closure(live, _CANONICAL_OPEN_OPERATIONS_CLOSURE)
         and _same_closure(wrapped, _CANONICAL_OPEN_OPERATIONS_WRAPPED_CLOSURE)
     )
@@ -122,7 +130,10 @@ def _resolved_unique_binding(name: str) -> Any:
     if name in globals_namespace:
         return globals_namespace[name]
     builtins_namespace = handler.__builtins__
-    if _BUILTIN_TYPE(builtins_namespace) is _BUILTIN_DICT and name in builtins_namespace:
+    if (
+        _BUILTIN_TYPE(builtins_namespace) is _BUILTIN_DICT
+        and name in builtins_namespace
+    ):
         return builtins_namespace[name]
     raise _BUILTIN_NAME_ERROR(f"name {name!r} is not defined", name=name)
 
@@ -206,7 +217,8 @@ def _canonical_sampler_intact() -> bool:
     """Reject injected sampler code before the representative scan executes."""
     return (
         _CANONICAL_SAMPLE_EXACT_I64 is _ORIGINAL_SAMPLE_EXACT_I64
-        and cast(Any, _ORIGINAL_SAMPLE_EXACT_I64).__code__ is _CANONICAL_SAMPLE_EXACT_I64_CODE
+        and cast(Any, _ORIGINAL_SAMPLE_EXACT_I64).__code__
+        is _CANONICAL_SAMPLE_EXACT_I64_CODE
     )
 
 
@@ -232,10 +244,10 @@ def _select_unique_endpoint(
 ) -> tuple[_NativeUniqueEndpoint, str]:
     """Select the narrowest endpoint proven by one live post-open sample."""
     if sample == _UNIQUE_SAMPLE_IDENTITY_CACHED and identity_cached is not None:
-        return identity_cached, "unique_i64_exact_prefix_identity_cached_v1"
+        return identity_cached, "unique_i64_exact_prefix_identity_cached"
     if sample in _UNIQUE_LOW_CARDINALITY_SAMPLES and cached is not None:
-        return cached, "unique_i64_exact_prefix_cached_v1"
-    return baseline, "unique_i64_exact_prefix_v1"
+        return cached, "unique_i64_exact_prefix_cached"
+    return baseline, "unique_i64_exact_prefix"
 
 
 def _seeded_unique_suffix(
@@ -246,7 +258,11 @@ def _seeded_unique_suffix(
     """Resume canonical keyless uniqueness inside a PEP 479 generator boundary."""
     unhashable: list[Any] = []
     for item in iterator:
-        wrapped = item if type(item) is int or type(item) is str else _sync_ops._UniqueKey(item)
+        wrapped = (
+            item
+            if type(item) is int or type(item) is str
+            else _sync_ops._UniqueKey(item)
+        )
         try:
             if wrapped in hashable:
                 continue
@@ -254,7 +270,9 @@ def _seeded_unique_suffix(
             is_hashable = False
         else:
             if unhashable:
-                live_any = cast(Callable[[object], bool], _resolved_unique_binding("any"))
+                live_any = cast(
+                    Callable[[object], bool], _resolved_unique_binding("any")
+                )
                 if live_any(seen == item for seen in unhashable):
                     continue
             try:
@@ -305,7 +323,9 @@ def _materialize_range_unique(
         closed_by_context = False
         active_error: BaseException | None = None
         try:
-            live_open_operations = cast(Any, flow_terminals.__dict__.get("open_operations"))
+            live_open_operations = cast(
+                Any, flow_terminals.__dict__.get("open_operations")
+            )
             if (
                 has_active_failpoints()
                 or not _canonical_source_access_intact()
@@ -316,14 +336,18 @@ def _materialize_range_unique(
                 or operation is not pipeline.operations[0]
                 or operation.key is not None
             ):
-                with live_open_operations(source_iterator, operations, runtime=runtime) as iterator:
+                with live_open_operations(
+                    source_iterator, operations, runtime=runtime
+                ) as iterator:
                     closed_by_context = True
                     output.extend(iterator)
                 return output
 
             live_retained = pipeline.source.retained_sequence()
             if _BUILTIN_TYPE(live_retained) is not _BUILTIN_RANGE:
-                with live_open_operations(source_iterator, operations, runtime=runtime) as iterator:
+                with live_open_operations(
+                    source_iterator, operations, runtime=runtime
+                ) as iterator:
                     closed_by_context = True
                     output.extend(iterator)
                 return output
@@ -346,13 +370,12 @@ def _materialize_range_unique(
 
 def _direct_unique_plan_is_eligible(
     physical: PhysicalPlan,
-    pipeline: Pipeline | None,
+    pipeline: Pipeline,
     flow_terminals: Any,
 ) -> bool:
     """Reject plans whose public Python execution surface is not canonical."""
     return (
         physical.root is None
-        and pipeline is not None
         and physical.parallel is None
         and _BUILTIN_TYPE(pipeline.engine) is str
         and pipeline.engine == "auto"
@@ -386,11 +409,12 @@ def _single_keyless_unique(
 
 def _native_unique_payload_is_eligible(payload: Any) -> bool:
     """Return whether the compiler selected the retained exact-i64 unique sink."""
-    if not isinstance(payload, BackendPayload) or payload.arrow_prefix is not None:
+    if payload is None or payload.arrow_prefix is not None:
         return False
     decision = payload.native_decision
     return decision is not None and (
-        decision.engine == "native" or decision.reason == _AUTO_I64_EXTERNAL_IDENTITY_REASON
+        decision.engine == "native"
+        or decision.reason == _AUTO_I64_EXTERNAL_IDENTITY_REASON
     )
 
 
@@ -417,7 +441,12 @@ def _try_range_unique(
 
 
 def _load_native_unique_endpoints() -> (
-    tuple[Any, _NativeUniqueEndpoint, _NativeUniqueEndpoint | None, _NativeUniqueEndpoint | None]
+    tuple[
+        Any,
+        _NativeUniqueEndpoint,
+        _NativeUniqueEndpoint | None,
+        _NativeUniqueEndpoint | None,
+    ]
     | None
 ):
     """Resolve optional native endpoints without making the direct sink mandatory."""
@@ -425,16 +454,21 @@ def _load_native_unique_endpoints() -> (
         from fpstreams import _native
     except ImportError:
         return None
-    raw_baseline = getattr(_native, "unique_i64_exact_prefix_v1", None)
+    raw_baseline = getattr(_native, "unique_i64_exact_prefix", None)
     if not callable(raw_baseline):
         return None
-    raw_cached = getattr(_native, "unique_i64_exact_prefix_cached_v1", None)
-    raw_identity = getattr(_native, "unique_i64_exact_prefix_identity_cached_v1", None)
+    raw_cached = getattr(_native, "unique_i64_exact_prefix_cached", None)
+    raw_identity = getattr(_native, "unique_i64_exact_prefix_identity_cached", None)
     return (
         _native,
         cast(_NativeUniqueEndpoint, raw_baseline),
-        cast(_NativeUniqueEndpoint | None, raw_cached if callable(raw_cached) else None),
-        cast(_NativeUniqueEndpoint | None, raw_identity if callable(raw_identity) else None),
+        cast(
+            _NativeUniqueEndpoint | None, raw_cached if callable(raw_cached) else None
+        ),
+        cast(
+            _NativeUniqueEndpoint | None,
+            raw_identity if callable(raw_identity) else None,
+        ),
     )
 
 
@@ -447,9 +481,10 @@ def try_direct_unique_list(
     from fpstreams.engine.runtime.failpoints import has_active_failpoints
     from fpstreams.engine.runtime.report import _record_direct_strategy
 
-    if not _direct_unique_plan_is_eligible(physical, pipeline, flow_terminals):
+    if pipeline is None or not _direct_unique_plan_is_eligible(
+        physical, pipeline, flow_terminals
+    ):
         return False, None
-    assert pipeline is not None
     unique_plan = _single_keyless_unique(physical, pipeline)
     if unique_plan is None:
         return False, None
@@ -494,9 +529,13 @@ def try_direct_unique_list(
             raise RuntimeError("generator raised StopIteration") from error
         active_error: BaseException | None = None
         try:
-            live_open_operations = cast(Any, flow_terminals.__dict__.get("open_operations"))
+            live_open_operations = cast(
+                Any, flow_terminals.__dict__.get("open_operations")
+            )
             guarded_sample = _guarded_sample_exact_i64(source_values)
-            sample = guarded_sample if guarded_sample is not None else _UNIQUE_SAMPLE_REJECT
+            sample = (
+                guarded_sample if guarded_sample is not None else _UNIQUE_SAMPLE_REJECT
+            )
             endpoint, endpoint_name = _select_unique_endpoint(
                 sample,
                 baseline_endpoint,
@@ -507,7 +546,8 @@ def try_direct_unique_list(
             if (
                 has_active_failpoints()
                 or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-                or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
+                or Source.__dict__.get("retained_sequence")
+                is not _CANONICAL_RETAINED_SEQUENCE
                 or live_open_operations is not _CANONICAL_OPEN_OPERATIONS
                 or not _canonical_unique_start_intact()
                 or guarded_sample is None
@@ -518,7 +558,9 @@ def try_direct_unique_list(
                 or live_endpoint is not endpoint
                 or sample == _UNIQUE_SAMPLE_REJECT
             ):
-                with live_open_operations(source_iterator, operations, runtime=runtime) as iterator:
+                with live_open_operations(
+                    source_iterator, operations, runtime=runtime
+                ) as iterator:
                     output.extend(iterator)
                 return True, output
 
@@ -527,7 +569,9 @@ def try_direct_unique_list(
                 # A native decline is guaranteed to happen before consuming the exact
                 # iterator.  Reuse the source we already opened so free-threaded builds and
                 # optional older endpoints do not invoke a reiterable source factory twice.
-                with live_open_operations(source_iterator, operations, runtime=runtime) as iterator:
+                with live_open_operations(
+                    source_iterator, operations, runtime=runtime
+                ) as iterator:
                     output.extend(iterator)
                 _record_direct_strategy(
                     physical,

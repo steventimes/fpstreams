@@ -28,11 +28,16 @@ from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.physical.relational import (
     JoinPhysicalNode,
     JoinStrategy,
+    NativeRecordJoinSpec,
     PhysicalRelNode,
     SourcePhysicalNode,
 )
 from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-from fpstreams.engine.runtime._distinct import dict_get, dict_set, reraise_key_type_error
+from fpstreams.engine.runtime._distinct import (
+    dict_get,
+    dict_set,
+    reraise_key_type_error,
+)
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.errors import DuplicateKeyError
@@ -53,27 +58,20 @@ def _try_native_i64_record_join(
     root: JoinPhysicalNode,
     left: list[Any] | tuple[Any, ...],
     right: list[Any] | tuple[Any, ...],
+    native: NativeRecordJoinSpec,
     max_supported_fields: int,
 ) -> list[dict[str, Any]] | None:
     """Try the narrow exact-dict integer-key ABI before broader guarded kernels."""
-    max_fields = getattr(native_module, "record_join_v1_max_fields", None)
+    max_fields = getattr(native_module, "record_join_max_fields", None)
     if type(max_fields) is not int or max_fields != max_supported_fields:
         return None
-    native = root.native_record_i64
-    assert native is not None
     left_join = root.spec.logical.how == "left"
-    many_kernel = getattr(native_module, "join_i64_many_dict_rows_v1", None)
-    if root.spec.logical.validate == "m:m" and callable(many_kernel):
-        return cast(
-            list[dict[str, Any]] | None,
-            many_kernel(
-                left,
-                right,
-                native.left_field,
-                native.right_field,
-                left_join,
-            ),
-        )
+    if root.spec.logical.validate == "m:m":
+        kernel = getattr(native_module, "join_i64_many_dict_rows", None)
+    else:
+        kernel = getattr(native_module, "join_i64_unique_dict_rows", None)
+    if not callable(kernel):
+        return None
 
     arguments = (
         left,
@@ -82,16 +80,7 @@ def _try_native_i64_record_join(
         native.right_field,
         left_join,
     )
-    borrowed_kernel = getattr(native_module, "join_i64_unique_dict_rows_v2", None)
-    if callable(borrowed_kernel):
-        joined = cast(list[dict[str, Any]] | None, borrowed_kernel(*arguments))
-        if joined is not None:
-            return joined
-
-    snapshot_kernel = getattr(native_module, "join_i64_unique_dict_rows_v1", None)
-    if not callable(snapshot_kernel):
-        return None
-    return cast(list[dict[str, Any]] | None, snapshot_kernel(*arguments))
+    return cast(list[dict[str, Any]] | None, kernel(*arguments))
 
 
 def _execute_join(
@@ -225,7 +214,8 @@ def _unique_right_join(  # noqa: C901 - keep guarded mapping snapshots inline in
                 record = row.copy()
                 direct_mapping = True
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type
+                and row_type.__mro__ is cached_mapping_mro
             ):
                 record = dict(row)
                 direct_mapping = row_type is MappingProxyType or (
@@ -237,7 +227,9 @@ def _unique_right_join(  # noqa: C901 - keep guarded mapping snapshots inline in
                 if mapping_mro is not None:
                     cached_mapping_type = row_type
                     cached_mapping_mro = mapping_mro
-                direct_mapping = mapping_mro is not None and row_type.__mro__ is mapping_mro
+                direct_mapping = (
+                    mapping_mro is not None and row_type.__mro__ is mapping_mro
+                )
             key = (
                 _select_direct_mapping_field(row, right_field)
                 if right_field is not None and direct_mapping
@@ -270,7 +262,8 @@ def _unique_right_join(  # noqa: C901 - keep guarded mapping snapshots inline in
                 left = row.copy()
                 direct_mapping = True
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type
+                and row_type.__mro__ is cached_mapping_mro
             ):
                 left = dict(row)
                 direct_mapping = row_type is MappingProxyType or (
@@ -282,7 +275,9 @@ def _unique_right_join(  # noqa: C901 - keep guarded mapping snapshots inline in
                 if mapping_mro is not None:
                     cached_mapping_type = row_type
                     cached_mapping_mro = mapping_mro
-                direct_mapping = mapping_mro is not None and row_type.__mro__ is mapping_mro
+                direct_mapping = (
+                    mapping_mro is not None and row_type.__mro__ is mapping_mro
+                )
             key = (
                 _select_direct_mapping_field(row, left_field)
                 if left_field is not None and direct_mapping
@@ -306,31 +301,21 @@ def _unique_right_join(  # noqa: C901 - keep guarded mapping snapshots inline in
                 if target_cache.enabled
                 else None
             )
-            targets = (
-                _join_targets(
-                    left,
-                    columns,
-                    shared_names=shared_names,
-                    suffix=suffix,
+            if plan is None:
+                targets = _join_targets(
+                    left, columns, shared_names=shared_names, suffix=suffix
                 )
-                if plan is None
-                else None
-            )
-            if right is not None:
-                if plan is None:
-                    assert targets is not None
+                if right is not None:
                     yield _merge_join_snapshot(left, right, targets, shared_names)
                 else:
-                    yield _merge_join_plan_snapshot(left, right, plan, shared_names, suffix)
-            else:
-                if plan is None:
-                    assert targets is not None
                     for name, target in targets:
                         if name not in shared_names:
                             left[target] = None
                     yield left
-                else:
-                    yield _fill_unmatched_join_plan(left, plan, shared_names, suffix)
+            elif right is not None:
+                yield _merge_join_plan_snapshot(left, right, plan, shared_names, suffix)
+            else:
+                yield _fill_unmatched_join_plan(left, plan, shared_names, suffix)
 
 
 def _retained_arrow_join_table(pa: Any, descriptor: ArrowBatchSource) -> Any | None:
@@ -379,7 +364,9 @@ def _arrow_join_key_type(pa: Any, key_type: Any) -> bool:
     )
 
 
-def _retained_arrow_left_batches(retained: Any, descriptor: ArrowBatchSource) -> Iterator[Any]:
+def _retained_arrow_left_batches(
+    retained: Any, descriptor: ArrowBatchSource
+) -> Iterator[Any]:
     """Yield the same left batch boundaries used by the canonical Arrow row adapter."""
     if descriptor.kind == "table":
         yield from retained.to_batches(max_chunksize=descriptor.batch_size)
@@ -417,7 +404,9 @@ def _arrow_unique_join_batch_rows(
             # Canonical target caching intentionally defers only generated suffix
             # strings, minting one fresh key per output row.
             output_target = target if target is name else f"{name}{suffix}"
-            row[output_target] = None if right_position is None else payload[right_position]
+            row[output_target] = (
+                None if right_position is None else payload[right_position]
+            )
     return cast(list[dict[str, Any]], rows)
 
 
@@ -493,7 +482,9 @@ def _try_retained_arrow_unique_join(
     logical = root.spec.logical
     shared_names = set(root.spec.shared_names)
     right_field_indices = tuple(
-        field_index for field_index, name in enumerate(right_names) if name not in shared_names
+        field_index
+        for field_index, name in enumerate(right_names)
+        if name not in shared_names
     )
     try:
         right_payloads = tuple(

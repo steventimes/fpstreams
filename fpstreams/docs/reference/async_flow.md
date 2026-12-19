@@ -211,11 +211,8 @@ async def main():
 asyncio.run(main())
 ```
 
-This explicit path keeps the existing `reduce` and mixed-hook `fold` interfaces.
-It does not improve the old `reduce` return declaration. An empty source emits
-the resolved initializer state. Every source item invokes the step, including a
-singleton, so migration from unseeded `reduce` requires an explicit initial
-state. Each evaluation calls the initializer again.
+An empty source emits the resolved initializer state. Every source item invokes
+the step, including a singleton. Each evaluation calls the initializer again.
 
 The state `R` may itself be awaitable. For example, an `async def` initializer
 annotated `-> asyncio.Future[int]` can return a Future as state, and an

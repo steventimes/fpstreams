@@ -164,7 +164,10 @@ def _resolve_output_atomic(
 
 @contextmanager
 def output_path(
-    target: str | os.PathLike[str], *, atomic: bool, if_exists: Literal["replace", "error"]
+    target: str | os.PathLike[str],
+    *,
+    atomic: bool,
+    if_exists: Literal["replace", "error"],
 ) -> Iterator[str | os.PathLike[str]]:
     """Choose explicit atomic publication or preserve the existing direct path."""
     if atomic:

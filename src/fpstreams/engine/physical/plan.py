@@ -14,7 +14,12 @@ from fpstreams.engine.planning.backends.native import EngineDecision
 from fpstreams.engine.planning.backends.numpy import NumpyPrefixPlan
 from fpstreams.engine.planning.model.logical import TerminalSpec
 from fpstreams.engine.planning.model.source import Source
-from fpstreams.engine.planning.model.sync import Engine, Operation, ParallelSettings, SortOp
+from fpstreams.engine.planning.model.sync import (
+    Engine,
+    Operation,
+    ParallelSettings,
+    SortOp,
+)
 
 
 @dataclass(frozen=True, slots=True)

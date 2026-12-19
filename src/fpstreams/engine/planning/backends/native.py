@@ -55,9 +55,7 @@ _AUTO_I64_EXTERNAL_IDENTITY_REASON = (
     "automatic exact i64 container materialization preserves externally owned values"
 )
 _EXTENSION_CAPABILITY_CACHE: dict[NativeKind, tuple[object, bool]] = {}
-_PROBE_CAPABILITY_CACHE: dict[NativeKind, tuple[object, bool]] = {}
 _buffer_capability_cache: dict[NativeKind, tuple[object, bool]] = {}
-_exact_container_capability_cache: tuple[object, bool] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,24 +153,27 @@ def _terminal_metadata(
         and program is not None
         and type(source) in (list, tuple)
         and terminal in {"first", "any", "all"}
-        and _container_probe_available(program.kind)
     )
     decision_reason = python_reason if decision is None else decision.reason
     reason = (
         f"{decision_reason}; bounded probe; only undecided fallback bulk-copies"
         if probe_path
-        else f"{decision_reason}; retained range terminal uses constant-time metadata"
-        if range_metadata
-        else decision_reason
+        else (
+            f"{decision_reason}; retained range terminal uses constant-time metadata"
+            if range_metadata
+            else decision_reason
+        )
     )
     return EngineDecision(
         engine,
         reason,
         program,
         0 if decision is None else decision.native_operation_count,
-        # An undecided bounded probe restarts the legacy bulk adapter, and numeric
+        # An undecided bounded probe restarts the bulk adapter, and numeric
         # buffer kernels may snapshot exporters before detached computation.
-        scans_source=crosses_native_boundary and source_is_container and not metadata_count,
+        scans_source=crosses_native_boundary
+        and source_is_container
+        and not metadata_count,
         copies_source=(
             crosses_native_boundary
             and source_is_container
@@ -184,9 +185,7 @@ def _terminal_metadata(
         complexity=(
             "O(1)"
             if metadata_count or range_metadata
-            else "short-circuiting"
-            if terminal in {"first", "any", "all"}
-            else "O(n)"
+            else "short-circuiting" if terminal in {"first", "any", "all"} else "O(n)"
         ),
     )
 
@@ -203,7 +202,8 @@ def _valid_source(source: object) -> bool:
     """Accept list/tuple storage or a range whose endpoints and step fit signed i64."""
     if isinstance(source, range):
         return all(
-            _I64_MIN <= value <= _I64_MAX for value in (source.start, source.stop, source.step)
+            _I64_MIN <= value <= _I64_MAX
+            for value in (source.start, source.stop, source.step)
         )
     return isinstance(source, (list, tuple)) or _numpy_buffer_kind(source) is not None
 
@@ -254,9 +254,19 @@ def _numpy_buffer_kind(source: object) -> NativeKind | None:
 def _expression(operation: object) -> Expr | FExpr | None:
     """Extract a native scalar expression from supported map and predicate nodes."""
     if isinstance(operation, MapOp):
-        return operation.function if isinstance(operation.function, (Expr, FExpr)) else None
-    if isinstance(operation, (FilterOp, TakeWhileOp, TakeWhileInclusiveOp, DropWhileOp)):
-        return operation.predicate if isinstance(operation.predicate, (Expr, FExpr)) else None
+        return (
+            operation.function
+            if isinstance(operation.function, (Expr, FExpr))
+            else None
+        )
+    if isinstance(
+        operation, (FilterOp, TakeWhileOp, TakeWhileInclusiveOp, DropWhileOp)
+    ):
+        return (
+            operation.predicate
+            if isinstance(operation.predicate, (Expr, FExpr))
+            else None
+        )
     return None
 
 
@@ -274,7 +284,7 @@ def _f64_range_starts_with_map(plan: Pipeline) -> bool:
     return True
 
 
-def _native_kind(plan: Pipeline) -> tuple[NativeKind | None, str | None]:
+def _native_kind(plan: Pipeline) -> tuple[NativeKind | None, str]:
     """Choose one numeric representation or reject a mixed expression pipeline."""
     expression_kinds = {
         "i64" if isinstance(expression, Expr) else "f64"
@@ -283,35 +293,41 @@ def _native_kind(plan: Pipeline) -> tuple[NativeKind | None, str | None]:
     }
     if len(expression_kinds) > 1:
         return None, "a native pipeline cannot mix item and fitem expressions"
-    return ("f64" if expression_kinds == {"f64"} else "i64"), None
+    return ("f64" if expression_kinds == {"f64"} else "i64"), ""
 
 
-def _compile_stage(operation: Operation, kind: NativeKind) -> tuple[Any | None, str | None]:
+def _compile_stage(operation: Operation, kind: NativeKind) -> tuple[Any | None, str]:
     """Translate one supported logical operation into a typed native opcode stage."""
     if isinstance(operation, MapOp) and isinstance(operation.function, (Expr, FExpr)):
         if operation.function.kind not in ("int", "float"):
             return None, "native map expressions must produce numeric values"
-        return (0, operation.function.native_instructions()), None
-    if isinstance(operation, FilterOp) and isinstance(operation.predicate, (Expr, FExpr)):
+        return (0, operation.function.native_instructions()), ""
+    if isinstance(operation, FilterOp) and isinstance(
+        operation.predicate, (Expr, FExpr)
+    ):
         return (
             2 if operation.negate else 1,
             operation.predicate.native_instructions(),
-        ), None
+        ), ""
     if isinstance(operation, (TakeOp, DropOp)):
         count = float(operation.count) if kind == "f64" else operation.count
-        return (3 if isinstance(operation, TakeOp) else 4, ((1, count),)), None
+        return (3 if isinstance(operation, TakeOp) else 4, ((1, count),)), ""
     if isinstance(operation, UniqueOp) and operation.key is None:
         if kind == "f64":
             return None, "f64 distinct is not native-compilable"
-        return (5, ()), None
-    if isinstance(operation, TakeWhileOp) and isinstance(operation.predicate, (Expr, FExpr)):
-        return (6, operation.predicate.native_instructions()), None
+        return (5, ()), ""
+    if isinstance(operation, TakeWhileOp) and isinstance(
+        operation.predicate, (Expr, FExpr)
+    ):
+        return (6, operation.predicate.native_instructions()), ""
     if isinstance(operation, TakeWhileInclusiveOp) and isinstance(
         operation.predicate, (Expr, FExpr)
     ):
-        return (8, operation.predicate.native_instructions()), None
-    if isinstance(operation, DropWhileOp) and isinstance(operation.predicate, (Expr, FExpr)):
-        return (7, operation.predicate.native_instructions()), None
+        return (8, operation.predicate.native_instructions()), ""
+    if isinstance(operation, DropWhileOp) and isinstance(
+        operation.predicate, (Expr, FExpr)
+    ):
+        return (7, operation.predicate.native_instructions()), ""
     return None, f"operation {operation.name!r} is not native-compilable"
 
 
@@ -328,14 +344,12 @@ def _compile(
     # One fused instruction stream cannot switch between i64 item and f64 fitem expressions.
     kind, reason = _native_kind(plan)
     if kind is None:
-        assert reason is not None
         return None, reason
 
     stages: list[Any] = []
     for operation in plan.operations:
         stage, reason = _compile_stage(operation, kind)
         if stage is None:
-            assert reason is not None
             return None, reason
         if stage[0] in {0, 1, 2, 6, 7, 8}:
             operand_type = int if kind == "i64" else float
@@ -357,13 +371,15 @@ def _compile(
         buffer_kind = known_buffer_kind
     if buffer_kind is not None and kind != buffer_kind:
         return None, f"a {buffer_kind} buffer cannot enter the native {kind} kernel"
-    if kind == "f64" and isinstance(source, range) and not _f64_range_starts_with_map(plan):
+    if (
+        kind == "f64"
+        and isinstance(source, range)
+        and not _f64_range_starts_with_map(plan)
+    ):
         return (
             None,
             "fitem predicate-only range is not a float source; it requires a preceding fitem map",
         )
-    if isinstance(source, (list, tuple)) and not _exact_container_extraction_available():
-        return None, "native extension lacks exact numeric container extraction"
     return (
         NativeProgram(source, tuple(stages), kind),
         f"all operations compile to the fused {kind} kernel",
@@ -426,7 +442,11 @@ def _extend_native_prefix(
         if operation_kind == "f64":
             if has_unique:
                 return None
-            if isinstance(source, range) and not isinstance(operation, MapOp) and not has_f64_map:
+            if (
+                isinstance(source, range)
+                and not isinstance(operation, MapOp)
+                and not has_f64_map
+            ):
                 return None
             has_f64_map = has_f64_map or isinstance(operation, MapOp)
         expression_kind = operation_kind
@@ -509,47 +529,6 @@ def _extension_available(kind: NativeKind) -> bool:
     return available
 
 
-def _exact_container_extraction_available() -> bool:
-    """Require an explicit current-wheel promise before passing containers to Rust.
-
-    Older extension builds use PyO3 ``Vec`` arguments and may call ``__index__``
-    or ``__float__`` while parsing them.  The positive marker prevents a new
-    planner paired with such a wheel from invoking user conversion protocols.
-    """
-    global _exact_container_capability_cache
-    try:
-        from fpstreams import _native
-    except ImportError:
-        return False
-    cached = _exact_container_capability_cache
-    if cached is not None and cached[0] is _native:
-        return cached[1]
-    marker = getattr(_native, "exact_container_extraction_v1", None)
-    available = callable(marker) and marker() is True
-    _exact_container_capability_cache = (_native, available)
-    return available
-
-
-def _container_probe_available(kind: NativeKind) -> bool:
-    """Return whether this extension can inspect a bounded container prefix.
-
-    Bulk adapters snapshot an entire exact Python container into a Rust vector
-    before computing. Keeping this capability separate lets short-circuit
-    terminals avoid that copy and preserves compatibility with wheels released
-    before the bounded probe API existed.
-    """
-    try:
-        from fpstreams import _native
-    except ImportError:
-        return False
-    cached = _PROBE_CAPABILITY_CACHE.get(kind)
-    if cached is not None and cached[0] is _native:
-        return cached[1]
-    available = hasattr(_native, f"terminal_{kind}_probe")
-    _PROBE_CAPABILITY_CACHE[kind] = (_native, available)
-    return available
-
-
 def _buffer_extraction_available(kind: NativeKind) -> bool:
     """Require versioned endpoints before selecting an external numeric buffer."""
     try:
@@ -559,20 +538,20 @@ def _buffer_extraction_available(kind: NativeKind) -> bool:
     cached = _buffer_capability_cache.get(kind)
     if cached is not None and cached[0] is _native:
         return cached[1]
-    terminal_name = "aggregate_i64_buffer_masked_v1"
+    terminal_name = "aggregate_i64_buffer_masked"
     if kind == "f64":
-        terminal_name = "terminal_f64_buffer_v1"
+        terminal_name = "terminal_f64_buffer"
     available = all(
         hasattr(_native, name)
         for name in (
             terminal_name,
-            f"execute_{kind}_buffer_v1",
-            f"materialize_{kind}_buffer_v1",
-            f"mean_{kind}_buffer_v1",
+            f"execute_{kind}_buffer",
+            f"materialize_{kind}_buffer",
+            f"mean_{kind}_buffer",
         )
     )
     if kind == "f64":
-        available = available and hasattr(_native, "aggregate_f64_buffer_masked_v1")
+        available = available and hasattr(_native, "aggregate_f64_buffer_masked")
     _buffer_capability_cache[kind] = (_native, available)
     return available
 
@@ -591,7 +570,11 @@ def _copy_would_dominate_short_circuit(
         and _numpy_buffer_kind(source) is None
     ) or size is None:
         return False
-    limits = [operation.count for operation in plan.operations if isinstance(operation, TakeOp)]
+    limits = [
+        operation.count
+        for operation in plan.operations
+        if isinstance(operation, TakeOp)
+    ]
     if not limits:
         return False
     smallest_limit = min(limits)
@@ -641,7 +624,9 @@ def select_engine(
             raise NativeUnsupportedError(reason)
         return EngineDecision("python", reason)
     buffer_kind = (
-        _known_buffer_kind if _known_buffer_kind is not None else _numpy_buffer_kind(program.source)
+        _known_buffer_kind
+        if _known_buffer_kind is not None
+        else _numpy_buffer_kind(program.source)
     )
     if buffer_kind is not None and not _buffer_extraction_available(buffer_kind):
         reason = f"native extension lacks {buffer_kind} buffer snapshot endpoints"
@@ -681,9 +666,10 @@ def _identity_program(
             f"explicit NumPy column can use the native {buffer_kind} buffer kernel",
         )
     if not isinstance(source, (list, tuple)):
-        return None, "identity native terminals require a range, list, tuple, or numeric buffer"
-    if not _exact_container_extraction_available():
-        return None, "native extension lacks exact numeric container extraction"
+        return (
+            None,
+            "identity native terminals require a range, list, tuple, or numeric buffer",
+        )
     # A short-circuit terminal only needs the first element to choose a numeric
     # kernel. The bounded native probe validates further elements only if it has
     # to reach them, so a bad tail cannot reject an already-determined result.
@@ -715,7 +701,7 @@ def _exact_number_mean_available() -> bool:
         from fpstreams import _native
     except ImportError:
         return False
-    return callable(getattr(_native, "mean_exact_numbers_v1", None))
+    return callable(getattr(_native, "mean_exact_numbers", None))
 
 
 def _auto_exact_container_mean_program(
@@ -725,7 +711,7 @@ def _auto_exact_container_mean_program(
     """Build the mean-only mixed-number candidate without inspecting any element.
 
     The program kind is only the carrier used by the established native decision. Execution
-    calls ``mean_exact_numbers_v1`` before every typed adapter, so Rust owns exact built-in
+    calls ``mean_exact_numbers`` before every typed adapter, so Rust owns exact built-in
     validation and can safely decline subclasses or unsupported values for Python replay.
     """
     source = plan.source.native_data
@@ -859,18 +845,6 @@ def _select_operation_terminal_engine(
             source_is_container=source_is_container,
         )
     decision = select_engine(plan, _known_buffer_kind=buffer_kind)
-    if (
-        plan.engine == "auto"
-        and terminal in {"first", "any", "all"}
-        and type(source) in (list, tuple)
-        and decision.engine == "native"
-        and decision.program is not None
-        and not _container_probe_available(decision.program.kind)
-    ):
-        decision = EngineDecision(
-            "python",
-            "native extension lacks bounded container short-circuit probes",
-        )
     return _terminal_metadata(
         decision,
         plan,
@@ -899,8 +873,8 @@ def select_terminal_engine(plan: Pipeline, terminal: TerminalName) -> EngineDeci
     source = plan.source.native_data
     if retained_one_shot := _retained_one_shot_decision(plan):
         return _terminal_metadata(retained_one_shot, plan, terminal)
-    source_decision, buffer_kind, source_is_container = _identity_source_terminal_context(
-        plan, terminal, source
+    source_decision, buffer_kind, source_is_container = (
+        _identity_source_terminal_context(plan, terminal, source)
     )
     if source_decision is not None:
         return source_decision
@@ -925,7 +899,9 @@ def select_terminal_engine(plan: Pipeline, terminal: TerminalName) -> EngineDeci
         )
     mean_candidate = _auto_exact_container_mean_program(plan, terminal)
     program, reason = (
-        mean_candidate if mean_candidate is not None else _identity_program(plan, buffer_kind)
+        mean_candidate
+        if mean_candidate is not None
+        else _identity_program(plan, buffer_kind)
     )
     if program is None:
         if plan.engine == "native":

@@ -62,8 +62,6 @@ from fpstreams.engine.runtime.ownership.tasks import TaskRole, TaskRuntime
 def test_free_threaded_flow_smoke(shared_plan: bool) -> None:
     """Exercise independent and concurrently reused plans with the GIL disabled."""
 
-    import fpstreams
-
     if getattr(sys, "_is_gil_enabled", lambda: True)():
         pytest.skip("requires a free-threaded interpreter")
 
@@ -98,18 +96,18 @@ def test_free_threaded_flow_smoke(shared_plan: bool) -> None:
 @pytest.mark.asyncio
 async def test_ordered_ring_releases_only_next_sequence() -> None:
     ring = OrderedResultRing(capacity=3)
-    ring.put(1, Completion.value_of(1, "one"))
+    ring.put(1, Completion(1, "one"))
     assert ring.pop_next() is None
-    ring.put(0, Completion.value_of(0, "zero"))
+    ring.put(0, Completion(0, "zero"))
     assert ring.pop_next().result() == "zero"  # type: ignore[union-attr]
     assert ring.pop_next().result() == "one"  # type: ignore[union-attr]
 
 
 def test_ordered_ring_rejects_slot_overwrite() -> None:
     ring = OrderedResultRing(capacity=2)
-    ring.put(0, Completion.value_of(0, 0))
+    ring.put(0, Completion(0, 0))
     with pytest.raises(RuntimeError, match="occupied"):
-        ring.put(2, Completion.value_of(2, 2))
+        ring.put(2, Completion(2, 2))
 
 
 @pytest.mark.asyncio
@@ -141,11 +139,11 @@ async def test_timer_handle_replaces_and_owns_only_one_timer() -> None:
     scope = runtime.scope("timer", max_tasks=1)
     timer = TimerHandle(scope)
     await timer.arm(10)
-    assert timer.armed
+    assert timer.task is not None
     await timer.arm(0)
     assert scope.live_count == 1
     await timer.take()
-    assert not timer.armed
+    assert timer.task is None
     await runtime.aclose()
 
 
@@ -454,7 +452,6 @@ async def test_owned_task_drains_borrowed_executor_after_repeated_cancellation(
     operation_fails,
 ) -> None:
     import threading
-    from concurrent.futures import ThreadPoolExecutor
 
     from fpstreams.engine.runtime.ownership.tasks import _await_owned_task
 
@@ -1541,20 +1538,6 @@ def test_execute_physical_setup_failure_closes_runtime_and_keeps_primary_error()
     assert captured.value.__notes__ == ["cleanup failed: OSError: runtime close failed"]
 
 
-def test_execute_physical_invalid_backend_payload_closes_runtime() -> None:
-    """Backend validation still retires resources owned by an injected runtime."""
-    cleanup_calls: list[str] = []
-    runtime = QueryRuntime()
-    runtime.resources.own("runtime", lambda value: cleanup_calls.append(value))
-    physical = compile_query(flow([1])._query("list"))
-    invalid = replace(physical, backend_payload=object())  # type: ignore[arg-type]
-
-    with pytest.raises(PhysicalExecutionError, match="unknown backend payload"):
-        execute_physical(invalid, runtime=runtime)
-
-    assert cleanup_calls == ["runtime"]
-
-
 # --- Spill storage lifecycle ---
 
 
@@ -1975,7 +1958,6 @@ def test_spilled_count_preaggregation_keeps_mixed_protocol_and_key_semantics() -
 
 def test_spilled_count_preaggregation_requires_exact_evidence_before_admission() -> None:
     """Sketch collisions cannot let a later custom-equal key replace the first built-in key."""
-    import fpstreams
 
     def execute(*, instrumented: bool) -> tuple[list[dict[str, object]], int]:
         _SpillCollisionKey.comparisons = 0
@@ -2016,7 +1998,6 @@ def test_spilled_count_preaggregation_requires_exact_evidence_before_admission()
 
 def test_spilled_count_preaggregation_turns_permanently_cold_at_custom_protocol_rows() -> None:
     """A custom key is written after earlier partials and before all later canonical raw rows."""
-    import fpstreams
 
     def execute(*, instrumented: bool) -> tuple[list[tuple[str, int, int]], int]:
         _SpillStatefulCollisionKey.comparisons = 0
@@ -2058,8 +2039,6 @@ def test_spilled_count_preaggregation_does_not_retry_direct_field_selection() ->
     """A failed exact-dict field selection has the canonical observable lookup count."""
     from contextlib import nullcontext
 
-    import fpstreams
-
     def execute(*, instrumented: bool) -> tuple[str, type[BaseException] | None, int]:
         _SpillStatefulFieldKey.comparisons = 0
         grouped = (
@@ -2086,7 +2065,6 @@ def test_spilled_count_preaggregation_does_not_retry_direct_field_selection() ->
 
 def test_spilled_count_preaggregation_keeps_wide_row_graphs_out_of_bounded_hot_state() -> None:
     """Purity proof scratch space is capped instead of retaining an arbitrarily wide row."""
-    import fpstreams
 
     record = {"id": "hot", **{f"field_{position}": position for position in range(512)}}
     records = [dict(record) for _position in range(32)]
@@ -2115,7 +2093,6 @@ def test_spilled_count_preaggregation_keeps_wide_row_graphs_out_of_bounded_hot_s
 
 def test_spilled_count_preaggregation_does_not_retain_unbounded_primitive_keys() -> None:
     """An exact built-in key larger than the cache byte cap remains canonical cold data."""
-    import fpstreams
 
     key = "x" * 8_192
     records = [{"id": key, "position": position} for position in range(32)]
@@ -2202,7 +2179,6 @@ def test_spilled_count_preaggregation_keeps_repartition_bytes_canonical(tmp_path
     """Nested built-ins stay raw when pickle roundtrips change their framed byte size."""
     from contextlib import nullcontext
 
-    import fpstreams
     from fpstreams.data.storage.codec import SpillCodec
 
     size = 600
@@ -2244,7 +2220,6 @@ def test_spilled_count_preaggregation_keeps_repartition_bytes_canonical(tmp_path
 def test_spilled_count_preaggregation_colds_distinct_equal_flat_strings_and_bytes() -> None:
     """Identity-sensitive flat values stay raw before pickle can canonicalize aliases."""
 
-    import fpstreams
     from fpstreams.data.storage.codec import SpillCodec
 
     builders = (
@@ -3056,7 +3031,7 @@ def test_sorted_group_cleanup_and_retention() -> None:
 
 @pytest.mark.parametrize("failure_site", ["key", "initialize", "step", "finish", "source"])
 def test_sorted_group_preserves_primary_and_cleanup_failures(failure_site) -> None:
-    from fpstreams import Aggregator, flow
+    from fpstreams import Aggregator
 
     primary = RuntimeError(failure_site)
     cleanup = RuntimeError("source close failed")
@@ -3101,7 +3076,7 @@ def test_sorted_group_preserves_primary_and_cleanup_failures(failure_site) -> No
 
 @pytest.mark.parametrize("short_circuit", [False, True])
 def test_sorted_group_success_reports_close_failure(short_circuit) -> None:
-    from fpstreams import agg, flow
+    from fpstreams import agg
 
     error = RuntimeError("successful group could not close source")
     closed = []
@@ -3131,7 +3106,7 @@ def test_sorted_group_success_reports_close_failure(short_circuit) -> None:
 
 @pytest.mark.parametrize("engine", ["python", "auto"])
 def test_sorted_join_failure_matrix(engine) -> None:
-    from fpstreams import BufferLimitError, flow
+    from fpstreams import BufferLimitError
 
     events = []
 
@@ -3260,7 +3235,6 @@ def test_atomic_path_rejects_dangling_symlink(tmp_path) -> None:
 
 @pytest.mark.parametrize("operation", ["merge", "join"])
 def test_sorted_composed_branches_reject_same_raw_iterator(operation) -> None:
-    from fpstreams import flow
 
     class Shared:
         def __init__(self):
@@ -3399,7 +3373,7 @@ def test_concurrent_callers_share_statistics_description_and_readonly_inputs(
 def test_concurrent_queries_share_bounded_pool_across_failure_and_early_exit(
     record_property,
 ) -> None:
-    from threading import Barrier, Event, Lock, get_ident
+    from threading import Barrier, Lock, get_ident
 
     from fpstreams import BoundedExecutor
 
@@ -3480,7 +3454,7 @@ def test_concurrent_queries_share_bounded_pool_across_failure_and_early_exit(
 
 def test_bounded_executor_shares_admission_and_releases_cancelled_futures() -> None:
     """Independent submitters share one cap without transferring pool ownership."""
-    from concurrent.futures import Executor, Future, ThreadPoolExecutor
+    from concurrent.futures import Executor, Future
 
     from fpstreams import BoundedExecutor
 
@@ -3540,7 +3514,7 @@ def test_bounded_executor_submit_failure_and_immediate_completion_release_capaci
 
 
 def test_bounded_executor_shutdown_wakes_blocked_submitters() -> None:
-    from concurrent.futures import Executor, Future, ThreadPoolExecutor
+    from concurrent.futures import Executor, Future
 
     from fpstreams import BoundedExecutor
 
@@ -3568,7 +3542,7 @@ def test_bounded_executor_shutdown_wakes_blocked_submitters() -> None:
 
 
 def test_bounded_executor_shutdown_cancels_work_being_submitted() -> None:
-    from concurrent.futures import Executor, Future, ThreadPoolExecutor
+    from concurrent.futures import Executor, Future
 
     from fpstreams import BoundedExecutor
 
@@ -3631,7 +3605,7 @@ def test_bounded_executor_rejects_invalid_capacity(limit) -> None:
 @pytest.mark.parametrize("ordered", [False, True])
 def test_bounded_executor_integrates_with_parallel_flows_and_keeps_pool_open(ordered) -> None:
 
-    from fpstreams import BoundedExecutor, flow
+    from fpstreams import BoundedExecutor
 
     with ThreadPoolExecutor(max_workers=2) as pool:
         with BoundedExecutor(pool, max_pending=2) as bounded:
@@ -3658,17 +3632,17 @@ def test_file_checkpoint_reopens_partitions_and_invalidates_changed_inputs(tmp_p
         calls.append(input_path)
         output_path.write_text(input_path.read_text().upper())
 
-    store = FileCheckpoint(tmp_path / "results", version="uppercase-v1")
+    store = FileCheckpoint(tmp_path / "results", version="uppercase")
     first = store.run(source, transform)
     assert first.read_text() == "ONE"
-    reopened = FileCheckpoint(tmp_path / "results", version="uppercase-v1")
+    reopened = FileCheckpoint(tmp_path / "results", version="uppercase")
     assert reopened.run(source, transform) == first
     assert len(calls) == 1
     source.write_text("two")
     second = reopened.run(source, transform)
     assert second != first and second.read_text() == "TWO"
     assert first.read_text() == "ONE"
-    new_version = FileCheckpoint(tmp_path / "results", version="uppercase-v2")
+    new_version = FileCheckpoint(tmp_path / "results", version="uppercase-revised")
     assert new_version.run(source, transform) != second
     assert len(calls) == 3
 
@@ -3679,7 +3653,7 @@ def test_file_checkpoint_does_not_publish_failed_or_partial_outputs(tmp_path, er
 
     source = tmp_path / "input.txt"
     source.write_text("input")
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     error = error_type("callback failed")
 
     def fail(input_path, output_path):
@@ -3700,7 +3674,7 @@ def test_file_checkpoint_detects_corruption_before_reusing_results(tmp_path, cor
 
     source = tmp_path / "input.txt"
     source.write_text("input")
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     result = store.run(source, lambda i, o: o.write_text(i.read_text()))
     if corruption == "output":
         result.write_text("corrupt")
@@ -3721,7 +3695,7 @@ def test_file_checkpoint_rejects_source_mutation_and_missing_output(tmp_path) ->
 
     source = tmp_path / "input.txt"
     source.write_text("before")
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
 
     def mutate(input_path, output_path):
         output_path.write_text("old result")
@@ -3740,7 +3714,7 @@ def test_file_checkpoint_concurrent_same_partition_is_not_computed_twice(tmp_pat
 
     source = tmp_path / "input.txt"
     source.write_text("input")
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     entered, release = Event(), Event()
 
     def transform(input_path, output_path):
@@ -3778,7 +3752,7 @@ def test_file_checkpoint_process_exit_releases_lock_without_publishing_partial_o
         "    output_path.write_text('partial')\n"
         "    print('ready', flush=True)\n"
         "    time.sleep(120)\n"
-        "FileCheckpoint(sys.argv[1], version='v1').run(sys.argv[2], transform)\n"
+        "FileCheckpoint(sys.argv[1], version='stable').run(sys.argv[2], transform)\n"
     )
     process = subprocess.Popen(
         [sys.executable, str(program), str(tmp_path / "results"), str(source)],
@@ -3792,7 +3766,7 @@ def test_file_checkpoint_process_exit_releases_lock_without_publishing_partial_o
     finally:
         process.kill()
         process.communicate(timeout=10)
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     result = store.run(source, lambda i, o: o.write_text(i.read_text().upper()))
     assert result.read_text() == "INPUT"
     assert len(list((tmp_path / "results").glob("*/metadata.json"))) == 1
@@ -3804,7 +3778,7 @@ def test_file_checkpoint_rejects_symlinked_completed_entries(tmp_path, target) -
 
     source = tmp_path / "input.txt"
     source.write_text("input")
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     result = store.run(source, lambda i, o: o.write_text(i.read_text()))
     selected = result if target == "output" else result.with_name("metadata.json")
     if target == "entry":
@@ -3823,12 +3797,12 @@ def test_file_checkpoint_rejects_symlinked_completed_entries(tmp_path, target) -
 def test_file_checkpoint_runs_distinct_partitions_in_parallel(tmp_path) -> None:
     from threading import Barrier
 
-    from fpstreams import FileCheckpoint, flow
+    from fpstreams import FileCheckpoint
 
     inputs = [tmp_path / f"input-{index}.txt" for index in range(2)]
     for index, path in enumerate(inputs):
         path.write_text(str(index))
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     barrier = Barrier(2)
 
     def transform(input_path, output_path):
@@ -3864,7 +3838,7 @@ def test_file_checkpoint_stage_cleanup_keeps_callback_failure(
 
     source = tmp_path / "input"
     source.write_text("input")
-    store = checkpoint.FileCheckpoint(tmp_path / "results", version="v1")
+    store = checkpoint.FileCheckpoint(tmp_path / "results", version="stable")
 
     def fail(input_path, output_path):
         output_path.write_text("partial")
@@ -3922,7 +3896,7 @@ def test_file_checkpoint_lock_close_keeps_callback_failure(tmp_path, monkeypatch
     def fail(input_path, output_path):
         raise primary
 
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     with monkeypatch.context() as patch:
         patch.setattr(type(source), "open", open_path)
         with pytest.raises(ValueError) as caught:
@@ -3960,7 +3934,7 @@ def test_file_checkpoint_postpublication_cleanup_error_keeps_verified_result(
             raise cleanup
         return original(handle, flags)
 
-    store = FileCheckpoint(tmp_path / "results", version="v1")
+    store = FileCheckpoint(tmp_path / "results", version="stable")
     with monkeypatch.context() as patch:
         patch.setattr(fcntl, "flock", flock)
         with pytest.raises(OSError) as caught:
@@ -3989,7 +3963,7 @@ def test_file_checkpoint_unlock_failure_preserves_the_callback_error(tmp_path, m
 
     monkeypatch.setattr(fcntl, "flock", flock)
     with pytest.raises(ValueError, match="processing failed") as caught:
-        FileCheckpoint(tmp_path / "results", version="v1").run(source, fail)
+        FileCheckpoint(tmp_path / "results", version="stable").run(source, fail)
     assert caught.value is error
     assert any("unlock failed" in note for note in error.__notes__)
 

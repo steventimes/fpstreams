@@ -1,21 +1,29 @@
 //! Fixed-schema exact native grouping kernels sharing the integer-key grouping machinery.
 
 use crate::relational::{
-    GROUP_SUM_FINAL_ROWS_THRESHOLD, MAX_DENSE_GROUP_SLOTS, MAX_DENSE_SLOTS_PER_ROW,
-    MAX_INITIAL_RECORD_DENSE_SLOTS, MAX_RECORD_DENSE_GROWTH_FACTOR, OBJECT_KEY_CACHE_SLOTS,
-    RECORD_GROUP_SUM_MAX_FIELDS, SeededI64BuildHasher, dict_item, exact_i64, normalize_index,
+    GROUP_SUM_FINAL_ROWS_THRESHOLD,
+    MAX_DENSE_GROUP_SLOTS,
+    MAX_DENSE_SLOTS_PER_ROW,
+    MAX_INITIAL_RECORD_DENSE_SLOTS,
+    MAX_RECORD_DENSE_GROWTH_FACTOR,
+    OBJECT_KEY_CACHE_SLOTS,
+    RECORD_GROUP_SUM_MAX_FIELDS,
+    SeededI64BuildHasher,
+    dict_item,
+    exact_i64,
+    normalize_index,
     set_widened_i64_item,
 };
 use pyo3::exceptions::PyMemoryError;
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::sync::critical_section::with_critical_section;
-use pyo3::types::{PyDict, PyDictMethods, PyList, PyModule, PyString, PyTuple, PyTupleMethods};
+use pyo3::types::{ PyDict, PyDictMethods, PyList, PyModule, PyString, PyTuple, PyTupleMethods };
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, TryReserveError};
+use std::collections::{ HashMap, TryReserveError };
 
 #[cfg(test)]
-use crate::relational::group_numeric::{begin_i64_hash_probe_count, end_i64_hash_probe_count};
+use crate::relational::group_numeric::{ begin_i64_hash_probe_count, end_i64_hash_probe_count };
 
 type FastI64PositionMap = HashMap<i64, usize, SeededI64BuildHasher>;
 
@@ -47,10 +55,9 @@ impl I64GroupPositions {
         &mut self,
         key: i64,
         dense_limit: usize,
-        group_keys: I,
+        group_keys: I
     ) -> PyResult<Option<usize>>
-    where
-        I: ExactSizeIterator<Item = i64>,
+        where I: ExactSizeIterator<Item = i64>
     {
         if let Ok(index) = usize::try_from(key) {
             if let Self::Dense(slots) = self {
@@ -61,9 +68,7 @@ impl I64GroupPositions {
                     .max(MAX_INITIAL_RECORD_DENSE_SLOTS);
                 if required <= dense_limit && required <= growth_limit {
                     if required > slots.len() {
-                        slots
-                            .try_reserve(required - slots.len())
-                            .map_err(group_allocation_error)?;
+                        slots.try_reserve(required - slots.len()).map_err(group_allocation_error)?;
                         let new_len = slots.capacity().min(dense_limit).max(required);
                         slots.resize(new_len, usize::MAX);
                     }
@@ -75,16 +80,14 @@ impl I64GroupPositions {
 
         if matches!(self, Self::Dense(_)) {
             let mut positions = FastI64PositionMap::with_hasher(SeededI64BuildHasher::random());
-            positions
-                .try_reserve(group_keys.len())
-                .map_err(group_allocation_error)?;
+            positions.try_reserve(group_keys.len()).map_err(group_allocation_error)?;
             for (position, existing_key) in group_keys.enumerate() {
                 positions.insert(existing_key, position);
             }
             *self = Self::Hash(positions);
         }
         let Self::Hash(positions) = self else {
-            unreachable!("dense positions must migrate before a sparse lookup")
+            unreachable!("dense positions must switch to hashing before a sparse lookup")
         };
         Ok(positions.get(&key).copied())
     }
@@ -101,8 +104,9 @@ impl I64GroupPositions {
     fn insert(&mut self, key: i64, position: usize) {
         match self {
             Self::Dense(slots) => {
-                let index =
-                    usize::try_from(key).expect("a dense key was validated before insertion");
+                let index = usize
+                    ::try_from(key)
+                    .expect("a dense key was validated before insertion");
                 debug_assert_eq!(slots[index], usize::MAX);
                 slots[index] = position;
             }
@@ -136,10 +140,13 @@ impl ObjectKeyGroupState {
             dense_limit: row_count
                 .saturating_mul(MAX_DENSE_SLOTS_PER_ROW)
                 .min(MAX_DENSE_GROUP_SLOTS),
-            object_cache: [ObjectKeyCacheEntry {
-                object: core::ptr::null_mut(),
-                position: usize::MAX,
-            }; OBJECT_KEY_CACHE_SLOTS],
+            object_cache: [
+                ObjectKeyCacheEntry {
+                    object: core::ptr::null_mut(),
+                    position: usize::MAX,
+                };
+                OBJECT_KEY_CACHE_SLOTS
+            ],
         }
     }
 
@@ -168,14 +175,12 @@ impl ObjectKeyGroupState {
 fn snapshot_exact_list_rows(
     py: Python<'_>,
     source: &Bound<'_, PyAny>,
-    rows: &Bound<'_, PyList>,
+    rows: &Bound<'_, PyList>
 ) -> PyResult<Vec<Py<PyAny>>> {
     with_critical_section(source, || {
         let row_count = rows.len();
         let mut snapshot = Vec::new();
-        snapshot
-            .try_reserve(row_count)
-            .map_err(group_allocation_error)?;
+        snapshot.try_reserve(row_count).map_err(group_allocation_error)?;
         for index in 0..row_count {
             // SAFETY: the exact list stays locked for the entire snapshot and index is below
             // its locked length. Taking an owned reference before unlocking prevents a
@@ -207,7 +212,7 @@ impl ObjectKeyGroupState {
         &mut self,
         counts: &mut [usize],
         position: usize,
-        value: i64,
+        value: i64
     ) -> Option<()> {
         let next_count = counts[position].checked_add(1)?;
         let next_total = self.groups[position].1.checked_add(i128::from(value))?;
@@ -223,7 +228,7 @@ impl ObjectKeyGroupState {
         counts: &mut Vec<usize>,
         py: Python<'_>,
         key_object: *mut ffi::PyObject,
-        key: i64,
+        key: i64
     ) -> PyResult<Option<()>> {
         if let I64GroupPositions::Hash(positions) = &mut self.positions {
             let needs_hash_reserve = positions.len() == positions.capacity();
@@ -237,15 +242,14 @@ impl ObjectKeyGroupState {
                     return Ok(result);
                 }
                 Entry::Vacant(entry) if !needs_hash_reserve => {
-                    self.group_keys
-                        .try_reserve(1)
-                        .map_err(group_allocation_error)?;
+                    self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
                     self.groups.try_reserve(1).map_err(group_allocation_error)?;
                     counts.try_reserve(1).map_err(group_allocation_error)?;
                     // SAFETY: the caller keeps key_object live until the retained reference is
                     // created; groups then keeps the identity-cache pointer live.
-                    let first_key =
-                        unsafe { Borrowed::from_ptr(py, key_object).to_owned().unbind() };
+                    let first_key = unsafe {
+                        Borrowed::from_ptr(py, key_object).to_owned().unbind()
+                    };
                     let position = self.groups.len();
                     entry.insert(position);
                     self.group_keys.push(key);
@@ -259,14 +263,13 @@ impl ObjectKeyGroupState {
                 Entry::Vacant(entry) => {
                     let vacant_key = entry.into_key();
                     positions.try_reserve(1).map_err(group_allocation_error)?;
-                    self.group_keys
-                        .try_reserve(1)
-                        .map_err(group_allocation_error)?;
+                    self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
                     self.groups.try_reserve(1).map_err(group_allocation_error)?;
                     counts.try_reserve(1).map_err(group_allocation_error)?;
                     // SAFETY: see the allocation-free vacant branch above.
-                    let first_key =
-                        unsafe { Borrowed::from_ptr(py, key_object).to_owned().unbind() };
+                    let first_key = unsafe {
+                        Borrowed::from_ptr(py, key_object).to_owned().unbind()
+                    };
                     let position = self.groups.len();
                     positions.insert(vacant_key, position);
                     self.group_keys.push(key);
@@ -280,9 +283,12 @@ impl ObjectKeyGroupState {
             }
         }
 
-        if let Some(position) =
-            self.positions
-                .position(key, self.dense_limit, self.group_keys.iter().copied())?
+        if
+            let Some(position) = self.positions.position(
+                key,
+                self.dense_limit,
+                self.group_keys.iter().copied()
+            )?
         {
             let result = Self::add_fixed_count_at_position(counts, position);
             if USE_OBJECT_CACHE && self.groups[position].0.bind(py).as_ptr() == key_object {
@@ -292,9 +298,7 @@ impl ObjectKeyGroupState {
         }
 
         self.positions.try_reserve_group()?;
-        self.group_keys
-            .try_reserve(1)
-            .map_err(group_allocation_error)?;
+        self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
         self.groups.try_reserve(1).map_err(group_allocation_error)?;
         counts.try_reserve(1).map_err(group_allocation_error)?;
         // SAFETY: the exact tuple owns key_object or the caller holds the exact row dict's
@@ -319,7 +323,7 @@ impl ObjectKeyGroupState {
         py: Python<'_>,
         key_object: *mut ffi::PyObject,
         key: i64,
-        value: i64,
+        value: i64
     ) -> PyResult<Option<()>> {
         if let I64GroupPositions::Hash(positions) = &mut self.positions {
             let needs_hash_reserve = positions.len() == positions.capacity();
@@ -333,15 +337,14 @@ impl ObjectKeyGroupState {
                     return Ok(result);
                 }
                 Entry::Vacant(entry) if !needs_hash_reserve => {
-                    self.group_keys
-                        .try_reserve(1)
-                        .map_err(group_allocation_error)?;
+                    self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
                     self.groups.try_reserve(1).map_err(group_allocation_error)?;
                     counts.try_reserve(1).map_err(group_allocation_error)?;
                     // SAFETY: the caller keeps key_object live until the retained reference is
                     // created; groups then keeps the identity-cache pointer live.
-                    let first_key =
-                        unsafe { Borrowed::from_ptr(py, key_object).to_owned().unbind() };
+                    let first_key = unsafe {
+                        Borrowed::from_ptr(py, key_object).to_owned().unbind()
+                    };
                     let position = self.groups.len();
                     entry.insert(position);
                     self.group_keys.push(key);
@@ -355,14 +358,13 @@ impl ObjectKeyGroupState {
                 Entry::Vacant(entry) => {
                     let vacant_key = entry.into_key();
                     positions.try_reserve(1).map_err(group_allocation_error)?;
-                    self.group_keys
-                        .try_reserve(1)
-                        .map_err(group_allocation_error)?;
+                    self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
                     self.groups.try_reserve(1).map_err(group_allocation_error)?;
                     counts.try_reserve(1).map_err(group_allocation_error)?;
                     // SAFETY: see the allocation-free vacant branch above.
-                    let first_key =
-                        unsafe { Borrowed::from_ptr(py, key_object).to_owned().unbind() };
+                    let first_key = unsafe {
+                        Borrowed::from_ptr(py, key_object).to_owned().unbind()
+                    };
                     let position = self.groups.len();
                     positions.insert(vacant_key, position);
                     self.group_keys.push(key);
@@ -376,9 +378,12 @@ impl ObjectKeyGroupState {
             }
         }
 
-        if let Some(position) =
-            self.positions
-                .position(key, self.dense_limit, self.group_keys.iter().copied())?
+        if
+            let Some(position) = self.positions.position(
+                key,
+                self.dense_limit,
+                self.group_keys.iter().copied()
+            )?
         {
             let result = self.add_fixed_count_sum_at_position(counts, position, value);
             if USE_OBJECT_CACHE && self.groups[position].0.bind(py).as_ptr() == key_object {
@@ -388,9 +393,7 @@ impl ObjectKeyGroupState {
         }
 
         self.positions.try_reserve_group()?;
-        self.group_keys
-            .try_reserve(1)
-            .map_err(group_allocation_error)?;
+        self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
         self.groups.try_reserve(1).map_err(group_allocation_error)?;
         counts.try_reserve(1).map_err(group_allocation_error)?;
         // SAFETY: the exact tuple owns key_object or the caller holds the exact row dict's
@@ -415,20 +418,17 @@ mod global_multi;
 mod group_multi;
 mod single;
 
-pub(crate) use composite::group_count_sum_i64_two_key_rows_v1;
+pub(crate) use composite::group_count_sum_i64_two_key_rows;
 #[allow(unused_imports)]
-pub(crate) use global_multi::{global_multi_i64_dict_rows_v1, global_multi_i64_rows_v1};
-pub(crate) use single::{group_fixed_i64_dict_rows_v1, group_fixed_i64_rows_v1};
+pub(crate) use global_multi::{ global_multi_i64_dict_rows, global_multi_i64_rows };
+pub(crate) use single::{ group_fixed_i64_dict_rows, group_fixed_i64_rows };
 
-/// Keep optional fixed-schema PyO3 definitions out of the legacy module initializer body.
+/// Keep optional fixed-schema PyO3 definitions out of the main module initializer.
 #[inline(never)]
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(
-        group_count_sum_i64_two_key_rows_v1,
-        module
-    )?)?;
-    module.add_function(wrap_pyfunction!(group_fixed_i64_rows_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(group_fixed_i64_dict_rows_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(group_count_sum_i64_two_key_rows, module)?)?;
+    module.add_function(wrap_pyfunction!(group_fixed_i64_rows, module)?)?;
+    module.add_function(wrap_pyfunction!(group_fixed_i64_dict_rows, module)?)?;
     group_multi::register(module)?;
     global_multi::register(module)?;
     Ok(())
@@ -444,9 +444,10 @@ mod tests {
 
         Python::initialize();
         Python::attach(|py| {
-            let key_at = |index: usize| i64::MIN + index as i64 * 1_000_003;
-            let mut single_entry_reference =
-                FastI64PositionMap::with_hasher(SeededI64BuildHasher::random());
+            let key_at = |index: usize| i64::MIN + (index as i64) * 1_000_003;
+            let mut single_entry_reference = FastI64PositionMap::with_hasher(
+                SeededI64BuildHasher::random()
+            );
             begin_i64_hash_probe_count();
             for index in 0..ROW_COUNT {
                 match single_entry_reference.entry(key_at(index)) {
@@ -459,11 +460,13 @@ mod tests {
             let single_entry_probes = end_i64_hash_probe_count();
             // The fallible production path must release a vacant Entry before growing and then
             // hash that boundary key once more. HashMap doubles geometrically, so allow one extra
-            // probe per growth boundary plus the initial dense-to-hash migration.
-            let max_probes = single_entry_probes + ROW_COUNT.ilog2() as usize + 1;
+            // probe per growth boundary plus the initial switch to hashing.
+            let max_probes = single_entry_probes + (ROW_COUNT.ilog2() as usize) + 1;
 
-            let source =
-                PyList::new(py, (0..ROW_COUNT).map(|index| (key_at(index), 1_i64))).unwrap();
+            let source = PyList::new(
+                py,
+                (0..ROW_COUNT).map(|index| (key_at(index), 1_i64))
+            ).unwrap();
             let key_name = PyString::new(py, "key");
             let count_name = PyString::new(py, "count");
             let sum_name = PyString::new(py, "total");
@@ -475,22 +478,19 @@ mod tests {
                 (value_index.as_any(), sum_name.as_any()),
             ] {
                 begin_i64_hash_probe_count();
-                let (_, payload) = group_fixed_i64_rows_v1(
+                let (_, payload) = group_fixed_i64_rows(
                     source.as_any(),
                     0,
                     value_index_or_none,
                     key_name.as_any(),
                     count_name.as_any(),
-                    sum_name_or_none,
+                    sum_name_or_none
                 )
-                .unwrap()
-                .unwrap();
+                    .unwrap()
+                    .unwrap();
                 let probes = end_i64_hash_probe_count();
 
-                assert_eq!(
-                    payload.bind(py).cast_exact::<PyList>().unwrap().len(),
-                    ROW_COUNT
-                );
+                assert_eq!(payload.bind(py).cast_exact::<PyList>().unwrap().len(), ROW_COUNT);
                 assert!(
                     probes >= single_entry_probes,
                     "sparse fixed grouping unexpectedly skipped reference hash work"

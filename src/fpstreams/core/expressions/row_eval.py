@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable
-from dataclasses import dataclass
-from dataclasses import field as dataclass_field
+from dataclasses import dataclass, field as dataclass_field
 from threading import Lock
 from types import CodeType, FunctionType
 from typing import Any
@@ -30,7 +29,6 @@ from fpstreams.core.provenance import (
     row_expression_environment_is_current,
     row_expression_environment_snapshot,
 )
-from fpstreams.errors import SelectionError, _record_user_selection_error
 
 _BUILTIN_ANY = any
 _BUILTIN_ID = id
@@ -134,7 +132,9 @@ class RowProgram:
     instructions: tuple[Any, ...]
     root: Any
     expression: Callable[[Any], Any]
-    trust_token: object | None = dataclass_field(default=None, repr=False, compare=False)
+    trust_token: object | None = dataclass_field(
+        default=None, repr=False, compare=False
+    )
     graph_manifest: tuple[Any, ...] | None = dataclass_field(
         default=None,
         repr=False,
@@ -167,7 +167,11 @@ def _row_graph_snapshot(instructions: tuple[object, ...]) -> tuple[Any, ...] | N
     for node in instructions:
         node_type = _BUILTIN_TYPE(node)
         boundary = _BUILTIN_NEXT(
-            (candidate for candidate in _ROW_NODE_BOUNDARIES if node_type is candidate[0]),
+            (
+                candidate
+                for candidate in _ROW_NODE_BOUNDARIES
+                if node_type is candidate[0]
+            ),
             None,
         )
         if boundary is None:
@@ -177,7 +181,8 @@ def _row_graph_snapshot(instructions: tuple[object, ...]) -> tuple[Any, ...] | N
             node_type.__getattribute__ is not getattribute
             or node_type.__setattr__ is not setattr
             or _BUILTIN_ANY(
-                node_type.__dict__.get(name) is not descriptor for name, descriptor in fields
+                node_type.__dict__.get(name) is not descriptor
+                for name, descriptor in fields
             )
         ):
             return None
@@ -232,10 +237,14 @@ def _row_graph_snapshots_agree(left: object, right: object) -> bool:
         or _BUILTIN_LEN(left_entries) != _BUILTIN_LEN(right_entries)
     ):
         return False
-    for left_node, right_node in _BUILTIN_ZIP(left_instructions, right_instructions, strict=True):
+    for left_node, right_node in _BUILTIN_ZIP(
+        left_instructions, right_instructions, strict=True
+    ):
         if left_node is not right_node:
             return False
-    for left_entry, right_entry in _BUILTIN_ZIP(left_entries, right_entries, strict=True):
+    for left_entry, right_entry in _BUILTIN_ZIP(
+        left_entries, right_entries, strict=True
+    ):
         if (
             _BUILTIN_TYPE(left_entry) is not _BUILTIN_TUPLE
             or _BUILTIN_LEN(left_entry) != 3
@@ -293,7 +302,11 @@ def _row_program_graph_is_current(program: RowProgram, snapshot: object) -> bool
         ):
             return False
         boundary = _BUILTIN_NEXT(
-            (candidate for candidate in _ROW_NODE_BOUNDARIES if node_type is candidate[0]),
+            (
+                candidate
+                for candidate in _ROW_NODE_BOUNDARIES
+                if node_type is candidate[0]
+            ),
             None,
         )
         if boundary is None:
@@ -306,7 +319,9 @@ def _row_program_graph_is_current(program: RowProgram, snapshot: object) -> bool
         ):
             return False
         namespace = node_type.__dict__
-        for (expected_name, descriptor), attribute in _BUILTIN_ZIP(fields, attributes, strict=True):
+        for (expected_name, descriptor), attribute in _BUILTIN_ZIP(
+            fields, attributes, strict=True
+        ):
             if (
                 _BUILTIN_TYPE(attribute) is not _BUILTIN_TUPLE
                 or _BUILTIN_LEN(attribute) != 2
@@ -331,7 +346,12 @@ def compile_row_node(node: Any) -> RowProgram:
     """
     ordered = _collect_row_nodes(node)
     from fpstreams.core.expressions.program import compile_expression
-    from fpstreams.core.expressions.typed_ir import Effect, ExpressionSource, TypedExpr, ValueType
+    from fpstreams.core.expressions.typed_ir import (
+        Effect,
+        ExpressionSource,
+        TypedExpr,
+        ValueType,
+    )
 
     expression = TypedExpr(
         node,
@@ -393,27 +413,15 @@ class LazyRowEvaluator:
                             if _BUILTIN_TYPE(compiled.expression) is FunctionType
                             else None
                         ),
-                        row_expression_environment_snapshot(compiled.expression)
-                        if _BUILTIN_TYPE(compiled.expression) is FunctionType
-                        else None,
+                        (
+                            row_expression_environment_snapshot(compiled.expression)
+                            if _BUILTIN_TYPE(compiled.expression) is FunctionType
+                            else None
+                        ),
                         graph,
                     )
                 program = self._program
-        try:
-            return program(row)
-        except SelectionError as error:
-            provenance = self._program_provenance
-            if (
-                type(program) is not RowProgram
-                or provenance is None
-                or program.expression is not provenance[2]
-                or (
-                    type(program.expression) is FunctionType
-                    and program.expression.__code__ is not provenance[3]
-                )
-            ):
-                _record_user_selection_error(error)
-            raise
+        return program(row)
 
 
 def cached_row_program(evaluator: object) -> RowProgram | None:

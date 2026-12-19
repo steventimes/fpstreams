@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import operator
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, SupportsIndex
 
 from fpstreams.core.collecting.reducer import Reducer, merge_reducer_states
@@ -15,12 +15,10 @@ from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 class ReducerLawReport:
     """Record sampled associativity, two-sided identity, and partition checks."""
 
-    associative: bool
+    associative: bool | None
     identity: bool
-    partition_equivalent: bool
+    partition_equivalent: bool | None
     checked_partitions: tuple[tuple[int, ...], ...]
-    associativity_checked: bool = field(default=False, compare=False)
-    partition_equivalence_checked: bool = field(default=False, compare=False)
 
 
 def check_reducer_laws(
@@ -83,7 +81,9 @@ def check_reducer_laws(
         normalized = tuple(operator.index(size) for size in layout)
         checked.append(normalized)
         if any(size < 0 for size in normalized) or sum(normalized) != len(data):
-            raise ValueError("partition sizes must be non-negative and sum to input length")
+            raise ValueError(
+                "partition sizes must be non-negative and sum to input length"
+            )
         states: list[Any] = []
         offset = 0
         for size in normalized:
@@ -93,17 +93,19 @@ def check_reducer_laws(
         if not equivalent(reference, result):
             partition_equivalent = False
 
-    associative = True
+    associative = None
     if len(data) >= 3:
         left, middle, right = (accumulate((value,)) for value in data[:3])
-        other_left, other_middle, other_right = (accumulate((value,)) for value in data[:3])
+        other_left, other_middle, other_right = (
+            accumulate((value,)) for value in data[:3]
+        )
         associative = equivalent(
             merge(merge(left, middle), right),
             merge(other_left, merge(other_middle, other_right)),
         )
 
     return ReducerLawReport(
-        associative, identity, partition_equivalent, tuple(checked), len(data) >= 3, bool(checked)
+        associative, identity, partition_equivalent if checked else None, tuple(checked)
     )
 
 
@@ -121,11 +123,13 @@ def assert_reducer_laws(
         partitions=partitions,
         equivalent=equivalent,
     )
-    if not report.associative:
+    if report.associative is False:
         raise AssertionError("reducer merge is not associative")
     if not report.identity:
-        raise AssertionError("reducer identity does not satisfy the declared empty-input policy")
-    if not report.partition_equivalent:
+        raise AssertionError(
+            "reducer identity does not satisfy the declared empty-input policy"
+        )
+    if report.partition_equivalent is False:
         raise AssertionError(
             f"reducer is not partition-equivalent; checked {report.checked_partitions!r}"
         )

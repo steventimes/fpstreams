@@ -24,20 +24,22 @@ from fpstreams.core.collecting.program import (
     run_collector_program,
 )
 from fpstreams.core.expressions.selectors import compile_selector
-from fpstreams.core.provenance import function_environment_is_current, function_environment_snapshot
+from fpstreams.core.provenance import (
+    function_environment_is_current,
+    function_environment_snapshot,
+)
 from fpstreams.data.tabular import records as _records
-from fpstreams.data.tabular.external.spill import require_spill_file_budget, spilled_group_aggregate
+from fpstreams.data.tabular.external.spill import (
+    require_spill_file_budget,
+    spilled_group_aggregate,
+)
 from fpstreams.data.tabular.external.spill_limits import SpillLimits
 from fpstreams.data.tabular.join import _compose_composite_selector, _direct_mapping_mro
 from fpstreams.data.tabular.records import _as_record
 from fpstreams.engine.execution import execute
 from fpstreams.engine.execution.arrays.numpy_group import (
     _failpoint_boundaries_are_live as _numpy_failpoints_are_live,
-)
-from fpstreams.engine.execution.arrays.numpy_group import (
     try_numpy_global_aggregate as _numpy_global_aggregate,
-)
-from fpstreams.engine.execution.arrays.numpy_group import (
     try_numpy_group_aggregate as _numpy_group_aggregate,
 )
 from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
@@ -51,20 +53,16 @@ from fpstreams.engine.execution.relational.arrow_global import (
 )
 from fpstreams.engine.execution.relational.arrow_group import (
     ArrowGroupHooks,
+    _arrow_group_batch_totals as _arrow_group_batch_totals_impl,
     _try_arrow_file_group_sum_impl,
     _try_arrow_group_sum_impl,
     _try_arrow_retained_group_aggregate_impl,
 )
-from fpstreams.engine.execution.relational.arrow_group import (
-    _arrow_group_batch_totals as _arrow_group_batch_totals_impl,
-)
 from fpstreams.engine.execution.relational.arrow_group_rows import (
     _arrow_group_lane_arrays,
     _arrow_group_lane_lists,
-    _ordered_arrow_group_rows,
-)
-from fpstreams.engine.execution.relational.arrow_group_rows import (
     _materialize_arrow_group_rows as _materialize_arrow_group_rows_impl,
+    _ordered_arrow_group_rows,
 )
 from fpstreams.engine.execution.relational.collector_group import (
     CollectorGroupHooks,
@@ -79,8 +77,6 @@ from fpstreams.engine.execution.relational.join import (
 from fpstreams.engine.execution.relational.native_group import (
     NativeGroupHooks,
     _encode_native_multi_group_lane,
-)
-from fpstreams.engine.execution.relational.native_group import (
     _try_native_group_sum as _try_native_group_sum_impl,
 )
 from fpstreams.engine.physical.plan import (
@@ -117,11 +113,11 @@ from fpstreams.engine.planning.model.source import (
     _CANONICAL_SOURCE_OPEN_CODE,
     Source,
 )
-from fpstreams.engine.runtime.failpoints import has_active_failpoints as _has_active_failpoints
+from fpstreams.engine.runtime import failpoints
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
-_RECORD_JOIN_V1_MAX_FIELDS = 64
+_RECORD_JOIN_MAX_FIELDS = 64
 _ARROW_GROUP_TABLE_MIN_GROUPS = 4_096
 _ARROW_GROUP_TAKE_MIN_GROUPS = 131_072
 _ARROW_CSV_GROUP_MIN_BYTES = 32 * 1_024
@@ -155,10 +151,16 @@ _BUILTIN_TYPE = type
 _CANONICAL_GROUP_INDEX_SELECTOR = cast(FunctionType, compile_selector(0))
 _CANONICAL_GROUP_PAIR_SELECTOR = cast(
     FunctionType,
-    _compose_composite_selector((0, 1), (_CANONICAL_GROUP_INDEX_SELECTOR, compile_selector(1))),
+    _compose_composite_selector(
+        (0, 1), (_CANONICAL_GROUP_INDEX_SELECTOR, compile_selector(1))
+    ),
 )
-_CANONICAL_GROUP_INDEX_ENVIRONMENT = function_environment_snapshot(_CANONICAL_GROUP_INDEX_SELECTOR)
-_CANONICAL_GROUP_PAIR_ENVIRONMENT = function_environment_snapshot(_CANONICAL_GROUP_PAIR_SELECTOR)
+_CANONICAL_GROUP_INDEX_ENVIRONMENT = function_environment_snapshot(
+    _CANONICAL_GROUP_INDEX_SELECTOR
+)
+_CANONICAL_GROUP_PAIR_ENVIRONMENT = function_environment_snapshot(
+    _CANONICAL_GROUP_PAIR_SELECTOR
+)
 _SYS_IS_GIL_ENABLED = getattr(_sys, "_is_gil_enabled", None)
 _SIGNAL_GETITIMER = getattr(_signal, "getitimer", None)
 _SIGNAL_SETITIMER = getattr(_signal, "setitimer", None)
@@ -212,9 +214,9 @@ def _group_aggregations_are_live(node: GroupAggregatePhysicalNode) -> bool:
     if not has_closed_marker:
         return True
     program = node.aggregations.collectors
-    return collector_program_fast_path_is_live(program) and _retained_aggregations_are_live(
-        program.layout.collectors
-    )
+    return collector_program_fast_path_is_live(
+        program
+    ) and _retained_aggregations_are_live(program.layout.collectors)
 
 
 def _global_aggregations_are_live(node: GlobalAggregatePhysicalNode) -> bool:
@@ -233,9 +235,9 @@ def _global_aggregations_are_live(node: GlobalAggregatePhysicalNode) -> bool:
     if not has_closed_marker:
         return True
     program = node.aggregations.collectors
-    return collector_program_fast_path_is_live(program) and _retained_aggregations_are_live(
-        program.layout.collectors
-    )
+    return collector_program_fast_path_is_live(
+        program
+    ) and _retained_aggregations_are_live(program.layout.collectors)
 
 
 def _without_group_aggregation_specializations(
@@ -372,7 +374,7 @@ def _native_standard_namedtuple_record_adapter(
     fallback: Callable[[Any], dict[str, Any]],
 ) -> Callable[[Any], dict[str, Any]]:
     """Create a guarded native snapshot adapter for canonical NamedTuple rows."""
-    factory = getattr(native_module, "standard_namedtuple_record_adapter_v1", None)
+    factory = getattr(native_module, "standard_namedtuple_record_adapter", None)
     if not callable(factory):
         return fallback
     adapter = factory(
@@ -386,7 +388,9 @@ def _native_standard_namedtuple_record_adapter(
         _CANONICAL_RECORD_CONTINUATIONS,
         _RECORD_GLOBALS,
     )
-    return fallback if adapter is None else cast(Callable[[Any], dict[str, Any]], adapter)
+    return (
+        fallback if adapter is None else cast(Callable[[Any], dict[str, Any]], adapter)
+    )
 
 
 def _observed_callable_join_record_types(
@@ -414,7 +418,9 @@ def _observed_callable_join_record_types(
         row_type = type(row)
         if row_type is dict:
             continue
-        mapping_mro = None if row_type is MappingProxyType else _direct_mapping_mro(row_type)
+        mapping_mro = (
+            None if row_type is MappingProxyType else _direct_mapping_mro(row_type)
+        )
         if row_type is not MappingProxyType and mapping_mro is None:
             if not allow_namedtuple or not _standard_namedtuple_record_type(row_type):
                 return None
@@ -456,17 +462,21 @@ def _try_native_hashable_record_join(
         for row_type, mapping_mro in record_capabilities
     )
     if require_non_dict and (
-        not record_types or any(type(row) is dict for rows in (left, right) for row in rows)
+        not record_types
+        or any(type(row) is dict for rows in (left, right) for row in rows)
     ):
         # The canonical direct-field executor can traverse exact dictionaries without
         # rehashing protocol-sensitive field-name subclasses. The broader callable ABI cannot
         # make that promise, so this secondary specialization is Mapping-only.
         return None
-    callback_version = 2 if record_types else 1
     cardinality = "many" if many else "unique"
     callback_kernel = getattr(
         native_module,
-        f"join_hashable_{cardinality}_records_v{callback_version}",
+        (
+            f"join_hashable_{cardinality}_records"
+            if record_types
+            else f"join_hashable_{cardinality}_exact_dict_records"
+        ),
         None,
     )
     if not callable(callback_kernel):
@@ -476,7 +486,9 @@ def _try_native_hashable_record_join(
         | tuple[type[dict[Any, Any]], Callable[[Any], dict[str, Any]]]
     )
     if requires_record_adapter:
-        record_adapter = _make_standard_namedtuple_record_adapter(record_types) or _as_record
+        record_adapter = (
+            _make_standard_namedtuple_record_adapter(record_types) or _as_record
+        )
         if record_adapter is not _as_record:
             record_adapter = _native_standard_namedtuple_record_adapter(
                 native_module,
@@ -486,7 +498,6 @@ def _try_native_hashable_record_join(
     else:
         # Current native kernels parse this exact pair as a fast adapter for preflighted
         # Mapping rows plus the canonical protocol fallback for callback-replaced live rows.
-        # Older wheels see a non-callable adapter and decline before invoking either selector.
         record_adapter = (dict, _as_record)
     arguments = (
         left,
@@ -499,7 +510,10 @@ def _try_native_hashable_record_join(
         root.spec.shared_names,
     )
     if record_types:
-        return cast(list[dict[str, Any]] | None, callback_kernel(*arguments, native_capabilities))
+        return cast(
+            list[dict[str, Any]] | None,
+            callback_kernel(*arguments, native_capabilities),
+        )
     return cast(list[dict[str, Any]] | None, callback_kernel(*arguments))
 
 
@@ -531,7 +545,7 @@ def _try_native_direct_record_join(
     cardinality = "many" if many else "unique"
     kernel = getattr(
         native_module,
-        f"join_hashable_{cardinality}_direct_records_v1",
+        f"join_hashable_{cardinality}_direct_records",
         None,
     )
     if not callable(kernel):
@@ -566,21 +580,15 @@ def _try_native_pair_sum_rows(
     output_name: str,
 ) -> dict[Any, dict[str, Any]] | None:
     """Dispatch the narrow single-sum ABI before the generic lane kernel."""
-    kernel_v2 = getattr(native_module, "group_sum_i64_exact_pairs_v2", None)
-    if callable(kernel_v2):
-        materialized = kernel_v2(rows, output_name)
-        if materialized is None:
-            return None
-        is_final, groups = materialized
-        if is_final:
-            return cast(dict[Any, dict[str, Any]], groups)
-    else:
-        kernel_v1 = getattr(native_module, "group_sum_i64_exact_pairs_v1", None)
-        if not callable(kernel_v1):
-            return None
-        groups = kernel_v1(rows)
-        if groups is None:
-            return None
+    kernel = getattr(native_module, "group_sum_i64_exact_pairs", None)
+    if not callable(kernel):
+        return None
+    materialized = kernel(rows, output_name)
+    if materialized is None:
+        return None
+    is_final, groups = materialized
+    if is_final:
+        return cast(dict[Any, dict[str, Any]], groups)
     return {key: {output_name: total} for key, total in groups}
 
 
@@ -590,13 +598,21 @@ def try_native_pair_aggregations(
     kinds: tuple[str, ...],
 ) -> dict[Any, dict[str, Any]] | None:
     """Aggregate guarded whole-value lanes without opening a direct pair source."""
-    if plan.engine != "auto" or not aggregations or not isinstance(plan.root, SourceNode):
+    if (
+        plan.engine != "auto"
+        or not aggregations
+        or not isinstance(plan.root, SourceNode)
+    ):
         return None
 
     source = plan.root.source
     capabilities = source.capabilities
     rows = source.native_data
-    if not capabilities.reiterable or not capabilities.ordered or type(rows) not in (list, tuple):
+    if (
+        not capabilities.reiterable
+        or not capabilities.ordered
+        or type(rows) not in (list, tuple)
+    ):
         return None
 
     try:
@@ -627,7 +643,7 @@ def try_native_pair_aggregations(
         lanes.append(lane)
         output_names.add(output_name)
 
-    kernel = getattr(_native, "group_multi_i64_exact_pairs_v1", None)
+    kernel = getattr(_native, "group_multi_i64_exact_pairs", None)
     if not callable(kernel):
         return None
     key_name = "\0fpstreams_pair_key"
@@ -653,23 +669,27 @@ def _record_native_join_fallback(plan: PhysicalPlan, reason: str) -> None:
 
 def try_native_record_join(plan: PhysicalPlan) -> list[dict[str, Any]] | None:
     """Materialize one guarded top-level exact-record join without opening either source."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     root = plan.root
     if not isinstance(root, JoinPhysicalNode):
         return None
     if plan.terminal.name != "list" or plan.engine != "auto":
-        _record_native_join_fallback(plan, "native join requires an automatic list terminal")
+        _record_native_join_fallback(
+            plan, "native join requires an automatic list terminal"
+        )
         return None
-    if has_active_failpoints():
-        _record_native_join_fallback(plan, "active failpoints require canonical join execution")
+    if failpoints.has_active_failpoints():
+        _record_native_join_fallback(
+            plan, "active failpoints require canonical join execution"
+        )
         return None
     if (
         root.native_direct_fields is None
         and not root.native_callable_unique
         and not root.native_callable_many
     ):
-        _record_native_join_fallback(plan, "join plan has no eligible native record specialization")
+        _record_native_join_fallback(
+            plan, "join plan has no eligible native record specialization"
+        )
         return None
     if (
         not isinstance(root.left, SourcePhysicalNode)
@@ -677,7 +697,9 @@ def try_native_record_join(plan: PhysicalPlan) -> list[dict[str, Any]] | None:
         or not root.left.source.capabilities.reiterable
         or not root.right.source.capabilities.reiterable
     ):
-        _record_native_join_fallback(plan, "native join requires two reiterable leaf sources")
+        _record_native_join_fallback(
+            plan, "native join requires two reiterable leaf sources"
+        )
         return None
     left = root.left.source.native_data
     right = root.right.source.native_data
@@ -695,9 +717,9 @@ def try_native_record_join(plan: PhysicalPlan) -> list[dict[str, Any]] | None:
 
     direct = root.native_direct_fields
     if direct is not None:
-        if root.native_record_i64 is not None:
+        if (integer_join := root.native_record_i64) is not None:
             direct_rows = _try_native_i64_record_join(
-                _native, root, left, right, _RECORD_JOIN_V1_MAX_FIELDS
+                _native, root, left, right, integer_join, _RECORD_JOIN_MAX_FIELDS
             )
             if direct_rows is not None:
                 return direct_rows
@@ -868,7 +890,9 @@ def try_direct_global_list(
 
 
 def _execute_global_aggregate(
-    root: GlobalAggregatePhysicalNode, runtime: QueryRuntime, outer_plan: PhysicalPlan | None
+    root: GlobalAggregatePhysicalNode,
+    runtime: QueryRuntime,
+    outer_plan: PhysicalPlan | None,
 ) -> Iterator[Any]:
     """Execute the existing global aggregate routes with their generator lifetimes."""
     if not _global_aggregations_are_live(root):
@@ -908,9 +932,13 @@ def _execute_global_aggregate(
                     )
                     if native_reduction is None:
                         native_reduction = _try_native_record_global_sum(root)
-                        native_reason = "one retained exact-record i64 field was reduced in Rust"
+                        native_reason = (
+                            "one retained exact-record i64 field was reduced in Rust"
+                        )
                     if native_reduction is not None:
-                        from fpstreams.engine.runtime.report import _record_direct_strategy
+                        from fpstreams.engine.runtime.report import (
+                            _record_direct_strategy,
+                        )
 
                         _record_direct_strategy(
                             outer_plan,
@@ -920,7 +948,9 @@ def _execute_global_aggregate(
                         yield native_reduction
                     else:
                         values = execute_relational(root.input, runtime)
-                        yield run_collector_program(values, root.aggregations.collectors)
+                        yield run_collector_program(
+                            values, root.aggregations.collectors
+                        )
     return
 
 
@@ -943,7 +973,9 @@ def _one_shot_source_ids(root: PhysicalRelNode) -> set[int]:
             ),
         ):
             pending.append(node.input)
-        elif isinstance(node, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)):
+        elif isinstance(
+            node, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)
+        ):
             pending.extend((node.left, node.right))
         else:
             raise TypeError(f"unsupported physical relation: {type(node).__name__}")
@@ -985,7 +1017,9 @@ def _prepare_sorted_branch(
         )
         owners[id(iterator)] = owned
         return replace(root, source=Source.defer(lambda: owned))
-    if isinstance(root, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)):
+    if isinstance(
+        root, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)
+    ):
         return replace(
             root,
             left=_prepare_sorted_branch(root.left, owners),
@@ -1036,7 +1070,8 @@ def execute_relational(
         source_iterator = root.source.open()
         active_error: BaseException | None = None
         try:
-            for item in source_iterator:  # noqa: UP028 - this layer owns the iterator close.
+            # This layer owns the iterator close.
+            for item in source_iterator:  # noqa: UP028
                 yield item
         except BaseException as error:
             active_error = error
@@ -1047,12 +1082,16 @@ def execute_relational(
     if isinstance(root, PipelinePhysicalNode):
         source = _pipeline_source(root.input, runtime)
         yield from execute(
-            Pipeline(source, _physical_operations(root.stages), root.engine, root.parallel),
+            Pipeline(
+                source, _physical_operations(root.stages), root.engine, root.parallel
+            ),
             runtime=runtime,
         )
         return
     if isinstance(root, MergeSortedPhysicalNode):
-        from fpstreams.engine.execution.pipelines.sorted_streams import merge_sorted_values
+        from fpstreams.engine.execution.pipelines.sorted_streams import (
+            merge_sorted_values,
+        )
         from fpstreams.engine.runtime.report import _record_direct_strategy
 
         _record_direct_strategy(
@@ -1075,7 +1114,9 @@ def execute_relational(
         from fpstreams.engine.execution.pipelines.sorted_streams import join_sorted_rows
         from fpstreams.engine.runtime.report import _record_direct_strategy
 
-        _record_direct_strategy(outer_plan, "python_sorted_join", "explicit sorted join execution")
+        _record_direct_strategy(
+            outer_plan, "python_sorted_join", "explicit sorted join execution"
+        )
 
         with _sorted_pair_sources(root.left, root.right, runtime) as (
             left_source,
@@ -1101,7 +1142,9 @@ def execute_relational(
         yield from _execute_join(root, runtime, execute_relational, outer_plan)
         return
     if isinstance(root, SortedGroupAggregatePhysicalNode):
-        from fpstreams.engine.execution.pipelines.sorted_streams import aggregate_sorted_rows
+        from fpstreams.engine.execution.pipelines.sorted_streams import (
+            aggregate_sorted_rows,
+        )
         from fpstreams.engine.runtime.report import _record_direct_strategy
 
         _record_direct_strategy(
@@ -1123,8 +1166,6 @@ def execute_relational(
 
 def _pipeline_source(root: PhysicalRelNode, runtime: QueryRuntime) -> Source[Any]:
     """Convert a relational branch to a compatibility source without opening it early."""
-    from fpstreams.engine.planning.model.source import Source
-
     if isinstance(root, SourcePhysicalNode):
         return root.source
     return Source.defer(lambda: execute_relational(root, runtime))
@@ -1132,12 +1173,16 @@ def _pipeline_source(root: PhysicalRelNode, runtime: QueryRuntime) -> Source[Any
 
 def _physical_operations(nodes: tuple[PhysicalNode, ...]) -> tuple[Any, ...]:
     """Read canonical operation payloads from compiled unary stages."""
-    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
+    from fpstreams.engine.execution.pipelines.physical import (
+        operations_from_physical_nodes,
+    )
 
     return operations_from_physical_nodes(nodes)
 
 
-def _arrow_planning_operations(nodes: tuple[PhysicalNode, ...]) -> tuple[Any, ...] | None:
+def _arrow_planning_operations(
+    nodes: tuple[PhysicalNode, ...],
+) -> tuple[Any, ...] | None:
     """Recover original RowExpr operations when revalidating an Arrow physical marker."""
     operations: list[Any] = []
     for node in nodes:
@@ -1218,7 +1263,7 @@ def _execute_group_aggregate(
         spill_count = node.spill_count
         count_spec = (
             (spill_count.key_field, spill_count.output_name)
-            if spill_count is not None and not _has_active_failpoints()
+            if spill_count is not None and not failpoints.has_active_failpoints()
             else None
         )
         yield from spilled_group_aggregate(
@@ -1238,8 +1283,6 @@ def _execute_group_aggregate(
 
 def _try_exact_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any] | None:
     """Return one trusted direct source size while preserving instrumented execution."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     name = node.exact_count_name
     if (
         name is None
@@ -1268,7 +1311,7 @@ def _try_exact_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any]
             is None
         ):
             return None
-    elif has_active_failpoints():
+    elif failpoints.has_active_failpoints():
         return None
     if isinstance(descriptor, ArrowBatchSource):
         node.input.source.open_native(ArrowBatchSource)
@@ -1290,12 +1333,10 @@ def _try_native_record_global_sum(
     node: GlobalAggregatePhysicalNode,
 ) -> dict[str, Any] | None:
     """Reduce one retained exact-record i64 field or leave it unopened for fallback."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     spec = node.native_record_i64_sum
     if (
         spec is None
-        or has_active_failpoints()
+        or failpoints.has_active_failpoints()
         or not isinstance(node.input, SourcePhysicalNode)
         or _native_execution_unsafe()
     ):
@@ -1307,7 +1348,7 @@ def _try_native_record_global_sum(
         from fpstreams import _native
     except ImportError:
         return None
-    kernel = getattr(_native, "global_sum_i64_dict_rows_v1", None)
+    kernel = getattr(_native, "global_sum_i64_dict_rows", None)
     if not callable(kernel):
         return None
     result = kernel(source, spec.value_field)
@@ -1318,12 +1359,10 @@ def _try_native_global_i64_aggregate(
     node: GlobalAggregatePhysicalNode,
 ) -> dict[str, Any] | None:
     """Reduce ordered exact tuple/dict lanes or leave the retained source untouched."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     spec = node.native_multi_i64
     if (
         not isinstance(spec, NativeGlobalI64AggregateSpec)
-        or has_active_failpoints()
+        or failpoints.has_active_failpoints()
         or not isinstance(node.input, SourcePhysicalNode)
         or _native_execution_unsafe()
     ):
@@ -1348,7 +1387,9 @@ def _try_native_global_i64_aggregate(
     except ImportError:
         return None
     kernel_name = (
-        "global_multi_i64_rows_v1" if spec.row_kind == "tuple" else "global_multi_i64_dict_rows_v1"
+        "global_multi_i64_rows"
+        if spec.row_kind == "tuple"
+        else "global_multi_i64_dict_rows"
     )
     kernel = _BUILTIN_GETATTR(_native, kernel_name, None)
     if not _BUILTIN_CALLABLE(kernel):
@@ -1378,9 +1419,11 @@ def _arrow_global_hooks() -> ArrowGlobalHooks:
 
 def _try_arrow_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any] | None:
     """Count one guarded direct Arrow source or complete table-safe prefix."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if node.arrow_count_name is None or has_active_failpoints() or _native_execution_unsafe():
+    if (
+        node.arrow_count_name is None
+        or failpoints.has_active_failpoints()
+        or _native_execution_unsafe()
+    ):
         return None
     return _try_arrow_global_count_impl(node, _arrow_global_hooks())
 
@@ -1400,9 +1443,11 @@ def _try_arrow_global_reduction(
     outer_plan: PhysicalPlan | None = None,
 ) -> dict[str, Any] | None:
     """Reduce proven Arrow lanes without materializing their input rows."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if node.arrow_i64_sum is None or has_active_failpoints() or _native_execution_unsafe():
+    if (
+        node.arrow_i64_sum is None
+        or failpoints.has_active_failpoints()
+        or _native_execution_unsafe()
+    ):
         return None
     return _try_arrow_global_reduction_impl(
         node,
@@ -1513,16 +1558,18 @@ def _try_arrow_group_sum(
     node: GroupAggregatePhysicalNode,
 ) -> list[dict[str, Any]] | None:
     """Dispatch one guarded Arrow group algorithm without row boxing."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if node.arrow_i64_sum is None or has_active_failpoints():
+    if node.arrow_i64_sum is None or failpoints.has_active_failpoints():
         return None
     return _try_arrow_group_sum_impl(node, _arrow_group_hooks())
 
 
 def _pair_i64_expr_environment_is_pristine() -> bool:
     """Keep failpoints and concurrent mutation authoritative over native execution."""
-    return not (_has_active_failpoints() or _native_execution_unsafe() or _group_hash_replaced())
+    return not (
+        failpoints.has_active_failpoints()
+        or _native_execution_unsafe()
+        or _group_hash_replaced()
+    )
 
 
 def _retained_native_group_source(
@@ -1579,12 +1626,16 @@ def _composite_group_keys_are_live(
         len(node.keys) != 2
         or not function_environment_is_current(_CANONICAL_GROUP_INDEX_ENVIRONMENT)
         or not function_environment_is_current(_CANONICAL_GROUP_PAIR_ENVIRONMENT)
-        or not _group_selector_matches_template(node.select_key, _CANONICAL_GROUP_PAIR_SELECTOR)
+        or not _group_selector_matches_template(
+            node.select_key, _CANONICAL_GROUP_PAIR_SELECTOR
+        )
     ):
         return False
     pair = cast(FunctionType, node.select_key)
     try:
-        first, second, selectors = (cell.cell_contents for cell in pair.__closure__ or ())
+        first, second, selectors = (
+            cell.cell_contents for cell in pair.__closure__ or ()
+        )
         if (
             _BUILTIN_TYPE(first) is not _BUILTIN_INT
             or _BUILTIN_TYPE(second) is not _BUILTIN_INT
@@ -1593,7 +1644,9 @@ def _composite_group_keys_are_live(
         ):
             return False
         for function, index in zip(node.keys, spec.key_selectors, strict=True):
-            if not _group_selector_matches_template(function, _CANONICAL_GROUP_INDEX_SELECTOR):
+            if not _group_selector_matches_template(
+                function, _CANONICAL_GROUP_INDEX_SELECTOR
+            ):
                 return False
             (cell,) = cast(FunctionType, function).__closure__ or ()
             captured = cell.cell_contents
@@ -1614,7 +1667,9 @@ def _execute_authoritative_group(
     )
 
 
-def _try_native_group_sum(node: GroupAggregatePhysicalNode) -> list[dict[str, Any]] | None:
+def _try_native_group_sum(
+    node: GroupAggregatePhysicalNode,
+) -> list[dict[str, Any]] | None:
     """Keep native group dispatch and proof replacements visible to owner callers."""
     return _try_native_group_sum_impl(
         node,

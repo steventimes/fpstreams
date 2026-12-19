@@ -23,7 +23,7 @@ fn direct_unique_exact_dict_join_keeps_nonshared_same_field_suffix_and_left_orde
         let shared = PyFrozenSet::empty(py).unwrap();
         let exact_dict_only = PyTuple::empty(py);
 
-        let joined = join_hashable_unique_direct_records_v1(
+        let joined = join_hashable_unique_direct_records(
             left.as_any(),
             right.as_any(),
             field.as_any(),
@@ -105,7 +105,7 @@ fn direct_many_exact_dict_join_preserves_multiplicity_order_and_collisions() {
         let shared = PyFrozenSet::empty(py).unwrap();
         let exact_dict_only = PyTuple::empty(py);
 
-        let joined = join_hashable_many_direct_records_v1(
+        let joined = join_hashable_many_direct_records(
             left.as_any(),
             right.as_any(),
             field.as_any(),
@@ -160,7 +160,7 @@ fn direct_exact_dict_join_handles_empty_schema_and_selection_error() {
         let exact_dict_only = PyTuple::empty(py);
         let selection_error = fpstreams_error_type(py, "SelectionError");
 
-        let joined = join_hashable_unique_direct_records_v1(
+        let joined = join_hashable_unique_direct_records(
             left.as_any(),
             empty_right.as_any(),
             field.as_any(),
@@ -181,7 +181,7 @@ fn direct_exact_dict_join_handles_empty_schema_and_selection_error() {
         let missing = PyDict::new(py);
         missing.set_item("right", "missing id").unwrap();
         let invalid_right = PyTuple::new(py, [&missing]).unwrap();
-        let error = join_hashable_unique_direct_records_v1(
+        let error = join_hashable_unique_direct_records(
             left.as_any(),
             invalid_right.as_any(),
             field.as_any(),
@@ -219,7 +219,7 @@ fn direct_empty_type_capability_remains_exact_dict_only() {
         let exact_dict_only = PyTuple::empty(py);
 
         assert!(
-            join_hashable_unique_direct_records_v1(
+            join_hashable_unique_direct_records(
                 source.as_any(),
                 source.as_any(),
                 field.as_any(),

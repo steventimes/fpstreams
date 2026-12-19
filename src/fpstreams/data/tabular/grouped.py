@@ -28,7 +28,14 @@ JoinSelector: TypeAlias = Selector | tuple[Selector, ...]
 class GroupedRows(Generic[T]):
     """A deferred grouping that chooses in-memory or partitioned aggregation."""
 
-    __slots__ = ("_keys", "_limits", "_partitions", "_rows", "_sorted_input", "_tempdir")
+    __slots__ = (
+        "_keys",
+        "_limits",
+        "_partitions",
+        "_rows",
+        "_sorted_input",
+        "_tempdir",
+    )
 
     def __init__(
         self,
@@ -74,7 +81,9 @@ class GroupedRows(Generic[T]):
             limits=limits or SpillLimits(),
         )
 
-    def aggregate(self, **aggregations: Collector[Any, Any, Any]) -> Rows[dict[str, Any]]:
+    def aggregate(
+        self, **aggregations: Collector[Any, Any, Any]
+    ) -> Rows[dict[str, Any]]:
         """Compute named aggregations independently for each group.
 
         Grouping and aggregation remain deferred until the returned `Rows` pipeline is consumed.
@@ -90,12 +99,16 @@ class GroupedRows(Generic[T]):
         overlap = set(key_names) & aggregations.keys()
         if overlap:
             name = next(name for name in key_names if name in overlap)
-            raise DuplicateKeyError(f"aggregate output column {name!r} collides with a group key")
+            raise DuplicateKeyError(
+                f"aggregate output column {name!r} collides with a group key"
+            )
 
         from fpstreams.data.tabular.rows import Rows
 
         logical = self._rows._flow._logical_plan
-        group_node = SortedGroupAggregateNode if self._sorted_input else GroupAggregateNode
+        group_node = (
+            SortedGroupAggregateNode if self._sorted_input else GroupAggregateNode
+        )
         return Rows(
             Flow._from_logical(
                 logical.with_root(

@@ -52,14 +52,16 @@ impl MultiI64LaneValues {
         match kind {
             MultiI64LaneKind::Count => Self::Count(Vec::new()),
             MultiI64LaneKind::Sum => Self::Sum(Vec::new()),
-            MultiI64LaneKind::Min => Self::Min {
-                values: Vec::new(),
-                objects: Vec::new(),
-            },
-            MultiI64LaneKind::Max => Self::Max {
-                values: Vec::new(),
-                objects: Vec::new(),
-            },
+            MultiI64LaneKind::Min =>
+                Self::Min {
+                    values: Vec::new(),
+                    objects: Vec::new(),
+                },
+            MultiI64LaneKind::Max =>
+                Self::Max {
+                    values: Vec::new(),
+                    objects: Vec::new(),
+                },
         }
     }
 
@@ -93,7 +95,7 @@ impl MultiI64LaneValues {
         py: Python<'_>,
         position: usize,
         value: i64,
-        value_object: *mut ffi::PyObject,
+        value_object: *mut ffi::PyObject
     ) -> Option<()> {
         match self {
             Self::Count(values) => {
@@ -107,8 +109,9 @@ impl MultiI64LaneValues {
                     debug_assert!(!value_object.is_null());
                     values[position] = value;
                     // SAFETY: the current exact row keeps value_object live while it is retained.
-                    objects[position] =
-                        unsafe { Borrowed::from_ptr(py, value_object).to_owned().unbind() };
+                    objects[position] = unsafe {
+                        Borrowed::from_ptr(py, value_object).to_owned().unbind()
+                    };
                 }
             }
             Self::Max { values, objects } => {
@@ -116,8 +119,9 @@ impl MultiI64LaneValues {
                     debug_assert!(!value_object.is_null());
                     values[position] = value;
                     // SAFETY: the current exact row keeps value_object live while it is retained.
-                    objects[position] =
-                        unsafe { Borrowed::from_ptr(py, value_object).to_owned().unbind() };
+                    objects[position] = unsafe {
+                        Borrowed::from_ptr(py, value_object).to_owned().unbind()
+                    };
                 }
             }
         }
@@ -128,7 +132,7 @@ impl MultiI64LaneValues {
         &self,
         row: &Bound<'_, PyDict>,
         name: &Bound<'_, PyString>,
-        position: usize,
+        position: usize
     ) -> PyResult<()> {
         match self {
             Self::Count(values) => row.set_item(name, values[position]),
@@ -152,12 +156,10 @@ struct MultiI64GroupState {
 impl MultiI64GroupState {
     fn new(
         row_count: usize,
-        kinds: impl ExactSizeIterator<Item = MultiI64LaneKind>,
+        kinds: impl ExactSizeIterator<Item = MultiI64LaneKind>
     ) -> PyResult<Self> {
         let mut lanes = Vec::new();
-        lanes
-            .try_reserve_exact(kinds.len())
-            .map_err(group_allocation_error)?;
+        lanes.try_reserve_exact(kinds.len()).map_err(group_allocation_error)?;
         lanes.extend(kinds.map(MultiI64LaneValues::new));
         Ok(Self {
             positions: I64GroupPositions::Dense(Vec::new()),
@@ -167,10 +169,13 @@ impl MultiI64GroupState {
             dense_limit: row_count
                 .saturating_mul(MAX_DENSE_SLOTS_PER_ROW)
                 .min(MAX_DENSE_GROUP_SLOTS),
-            object_cache: [ObjectKeyCacheEntry {
-                object: core::ptr::null_mut(),
-                position: usize::MAX,
-            }; OBJECT_KEY_CACHE_SLOTS],
+            object_cache: [
+                ObjectKeyCacheEntry {
+                    object: core::ptr::null_mut(),
+                    position: usize::MAX,
+                };
+                OBJECT_KEY_CACHE_SLOTS
+            ],
         })
     }
 
@@ -198,7 +203,7 @@ impl MultiI64GroupState {
         position: usize,
         lane_slots: &[Option<usize>],
         values: &[i64],
-        value_objects: &[*mut ffi::PyObject],
+        value_objects: &[*mut ffi::PyObject]
     ) -> Option<()> {
         debug_assert_eq!(self.lanes.len(), lane_slots.len());
         for (lane, slot) in self.lanes.iter_mut().zip(lane_slots) {
@@ -219,16 +224,19 @@ impl MultiI64GroupState {
         key: i64,
         lane_slots: &[Option<usize>],
         values: &[i64],
-        value_objects: &[*mut ffi::PyObject],
+        value_objects: &[*mut ffi::PyObject]
     ) -> PyResult<Option<()>> {
         if USE_OBJECT_CACHE {
             if let Some(position) = self.cached_position(key_object) {
                 return Ok(self.update_group(py, position, lane_slots, values, value_objects));
             }
         }
-        if let Some(position) =
-            self.positions
-                .position(key, self.dense_limit, self.group_keys.iter().copied())?
+        if
+            let Some(position) = self.positions.position(
+                key,
+                self.dense_limit,
+                self.group_keys.iter().copied()
+            )?
         {
             let result = self.update_group(py, position, lane_slots, values, value_objects);
             if USE_OBJECT_CACHE && self.keys[position].bind(py).as_ptr() == key_object {
@@ -238,9 +246,7 @@ impl MultiI64GroupState {
         }
 
         self.positions.try_reserve_group()?;
-        self.group_keys
-            .try_reserve(1)
-            .map_err(group_allocation_error)?;
+        self.group_keys.try_reserve(1).map_err(group_allocation_error)?;
         self.keys.try_reserve(1).map_err(group_allocation_error)?;
         for lane in &mut self.lanes {
             lane.try_reserve_group()?;
@@ -292,24 +298,26 @@ impl MultiScratch {
 }
 
 pub(super) fn parse_multi_tuple_lanes<'py>(
-    lanes: &Bound<'py, PyAny>,
+    lanes: &Bound<'py, PyAny>
 ) -> PyResult<Option<Vec<MultiTupleLane<'py>>>> {
     let lanes = match lanes.cast_exact::<PyTuple>() {
         Ok(lanes) if !lanes.is_empty() => lanes,
-        Ok(_) | Err(_) => return Ok(None),
+        Ok(_) | Err(_) => {
+            return Ok(None);
+        }
     };
     let mut parsed = Vec::new();
-    parsed
-        .try_reserve_exact(lanes.len())
-        .map_err(group_allocation_error)?;
+    parsed.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
     for raw_lane in lanes.iter() {
         let descriptor = match raw_lane.cast_exact::<PyTuple>() {
             Ok(descriptor) if descriptor.len() == 3 => descriptor,
-            Ok(_) | Err(_) => return Ok(None),
+            Ok(_) | Err(_) => {
+                return Ok(None);
+            }
         };
-        let Some(kind) = exact_i64(lanes.py(), descriptor.get_item(0)?.as_ptr())?
-            .and_then(MultiI64LaneKind::from_code)
-        else {
+        let Some(kind) = exact_i64(lanes.py(), descriptor.get_item(0)?.as_ptr())?.and_then(
+            MultiI64LaneKind::from_code
+        ) else {
             return Ok(None);
         };
         let selector = descriptor.get_item(1)?;
@@ -329,7 +337,9 @@ pub(super) fn parse_multi_tuple_lanes<'py>(
         };
         let output_name = match descriptor.get_item(2)?.cast_into_exact::<PyString>() {
             Ok(name) => name,
-            Err(_) => return Ok(None),
+            Err(_) => {
+                return Ok(None);
+            }
         };
         parsed.push(MultiTupleLane {
             kind,
@@ -341,24 +351,26 @@ pub(super) fn parse_multi_tuple_lanes<'py>(
 }
 
 pub(super) fn parse_multi_dict_lanes<'py>(
-    lanes: &Bound<'py, PyAny>,
+    lanes: &Bound<'py, PyAny>
 ) -> PyResult<Option<Vec<MultiDictLane<'py>>>> {
     let lanes = match lanes.cast_exact::<PyTuple>() {
         Ok(lanes) if !lanes.is_empty() => lanes,
-        Ok(_) | Err(_) => return Ok(None),
+        Ok(_) | Err(_) => {
+            return Ok(None);
+        }
     };
     let mut parsed = Vec::new();
-    parsed
-        .try_reserve_exact(lanes.len())
-        .map_err(group_allocation_error)?;
+    parsed.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
     for raw_lane in lanes.iter() {
         let descriptor = match raw_lane.cast_exact::<PyTuple>() {
             Ok(descriptor) if descriptor.len() == 3 => descriptor,
-            Ok(_) | Err(_) => return Ok(None),
+            Ok(_) | Err(_) => {
+                return Ok(None);
+            }
         };
-        let Some(kind) = exact_i64(lanes.py(), descriptor.get_item(0)?.as_ptr())?
-            .and_then(MultiI64LaneKind::from_code)
-        else {
+        let Some(kind) = exact_i64(lanes.py(), descriptor.get_item(0)?.as_ptr())?.and_then(
+            MultiI64LaneKind::from_code
+        ) else {
             return Ok(None);
         };
         let selector = descriptor.get_item(1)?;
@@ -370,12 +382,16 @@ pub(super) fn parse_multi_dict_lanes<'py>(
         } else {
             match selector.cast_into_exact::<PyString>() {
                 Ok(field) => Some(field),
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    return Ok(None);
+                }
             }
         };
         let output_name = match descriptor.get_item(2)?.cast_into_exact::<PyString>() {
             Ok(name) => name,
-            Err(_) => return Ok(None),
+            Err(_) => {
+                return Ok(None);
+            }
         };
         parsed.push(MultiDictLane {
             kind,
@@ -406,10 +422,10 @@ fn group_multi_exact_tuple_row<const USE_OBJECT_CACHE: bool>(
     plan: &MultiTuplePlan<'_, '_>,
     cached_layout: &mut Option<MultiTupleLayout>,
     state: &mut MultiI64GroupState,
-    scratch: &mut MultiScratch,
+    scratch: &mut MultiScratch
 ) -> PyResult<Option<()>> {
     // SAFETY: the outer exact sequence or owned free-threaded snapshot keeps row live.
-    if unsafe { ffi::PyTuple_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyTuple_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // SAFETY: row was proven to be an exact tuple.
@@ -418,27 +434,17 @@ fn group_multi_exact_tuple_row<const USE_OBJECT_CACHE: bool>(
         return Err(PyErr::fetch(py));
     }
     let width = width as usize;
-    if plan
-        .required_width
-        .is_some_and(|required| width != required)
-    {
+    if plan.required_width.is_some_and(|required| width != required) {
         return Ok(None);
     }
-    if cached_layout
-        .as_ref()
-        .is_none_or(|layout| layout.width != width)
-    {
+    if cached_layout.as_ref().is_none_or(|layout| layout.width != width) {
         let Some(key_position) = normalize_index(plan.key_index, width) else {
             return Ok(None);
         };
         let mut lane_slots = Vec::new();
-        lane_slots
-            .try_reserve_exact(plan.lanes.len())
-            .map_err(group_allocation_error)?;
+        lane_slots.try_reserve_exact(plan.lanes.len()).map_err(group_allocation_error)?;
         let mut slot_positions = Vec::new();
-        slot_positions
-            .try_reserve_exact(plan.lanes.len())
-            .map_err(group_allocation_error)?;
+        slot_positions.try_reserve_exact(plan.lanes.len()).map_err(group_allocation_error)?;
         for lane in plan.lanes {
             let slot = match lane.value_index {
                 Some(index) => {
@@ -468,8 +474,7 @@ fn group_multi_exact_tuple_row<const USE_OBJECT_CACHE: bool>(
             cached_layout
                 .as_ref()
                 .expect("the tuple layout was just initialized")
-                .slot_positions
-                .len(),
+                .slot_positions.len()
         )?;
     }
     let layout = cached_layout
@@ -483,12 +488,10 @@ fn group_multi_exact_tuple_row<const USE_OBJECT_CACHE: bool>(
     let Some(key) = exact_i64(py, key_object)? else {
         return Ok(None);
     };
-    for ((position, target), target_object) in layout
-        .slot_positions
+    for ((position, target), target_object) in layout.slot_positions
         .iter()
         .zip(scratch.values.iter_mut())
-        .zip(scratch.value_objects.iter_mut())
-    {
+        .zip(scratch.value_objects.iter_mut()) {
         // SAFETY: every value position was normalized against this exact tuple width.
         let value_object = unsafe { ffi::PyTuple_GetItem(row, *position as ffi::Py_ssize_t) };
         if value_object.is_null() {
@@ -506,7 +509,7 @@ fn group_multi_exact_tuple_row<const USE_OBJECT_CACHE: bool>(
         key,
         &layout.lane_slots,
         &scratch.values,
-        &scratch.value_objects,
+        &scratch.value_objects
     )
 }
 
@@ -516,9 +519,12 @@ fn group_multi_exact_tuple_sequence(
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_index: isize,
     lanes: &[MultiTupleLane<'_>],
-    required_width: Option<usize>,
+    required_width: Option<usize>
 ) -> PyResult<Option<MultiI64GroupState>> {
-    let mut state = MultiI64GroupState::new(row_count, lanes.iter().map(|lane| lane.kind))?;
+    let mut state = MultiI64GroupState::new(
+        row_count,
+        lanes.iter().map(|lane| lane.kind)
+    )?;
     let mut scratch = MultiScratch::new();
     let mut cached_layout = None;
     let plan = MultiTuplePlan {
@@ -532,15 +538,15 @@ fn group_multi_exact_tuple_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_multi_exact_tuple_row::<true>(
-            py,
-            row,
-            &plan,
-            &mut cached_layout,
-            &mut state,
-            &mut scratch,
-        )?
-        .is_none()
+        if
+            group_multi_exact_tuple_row::<true>(
+                py,
+                row,
+                &plan,
+                &mut cached_layout,
+                &mut state,
+                &mut scratch
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -551,15 +557,15 @@ fn group_multi_exact_tuple_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_multi_exact_tuple_row::<false>(
-            py,
-            row,
-            &plan,
-            &mut cached_layout,
-            &mut state,
-            &mut scratch,
-        )?
-        .is_none()
+        if
+            group_multi_exact_tuple_row::<false>(
+                py,
+                row,
+                &plan,
+                &mut cached_layout,
+                &mut state,
+                &mut scratch
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -572,7 +578,7 @@ fn group_multi_i64_tuple_source(
     source: &Bound<'_, PyAny>,
     key_index: isize,
     lanes: &[MultiTupleLane<'_>],
-    required_width: Option<usize>,
+    required_width: Option<usize>
 ) -> PyResult<Option<MultiI64GroupState>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -581,11 +587,13 @@ fn group_multi_i64_tuple_source(
             rows.len(),
             |index| {
                 // SAFETY: a GIL build prevents exact-list mutation during this attached call.
-                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_index,
             lanes,
-            required_width,
+            required_width
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -596,7 +604,7 @@ fn group_multi_i64_tuple_source(
                 |index| snapshot[index].bind(source.py()).as_ptr(),
                 key_index,
                 lanes,
-                required_width,
+                required_width
             );
         }
     }
@@ -606,11 +614,13 @@ fn group_multi_i64_tuple_source(
             rows.len(),
             |index| {
                 // SAFETY: exact outer tuples are immutable and index is within fixed length.
-                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_index,
             lanes,
-            required_width,
+            required_width
         );
     }
     Ok(None)
@@ -623,13 +633,9 @@ struct MultiDictLayout<'py> {
 
 fn multi_dict_layout<'py>(lanes: &[MultiDictLane<'py>]) -> PyResult<MultiDictLayout<'py>> {
     let mut lane_slots = Vec::new();
-    lane_slots
-        .try_reserve_exact(lanes.len())
-        .map_err(group_allocation_error)?;
+    lane_slots.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
     let mut selectors: Vec<Bound<'py, PyString>> = Vec::new();
-    selectors
-        .try_reserve_exact(lanes.len())
-        .map_err(group_allocation_error)?;
+    selectors.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
     for lane in lanes {
         let Some(field) = &lane.value_field else {
             lane_slots.push(None);
@@ -663,10 +669,10 @@ fn group_multi_exact_dict_row<const USE_OBJECT_CACHE: bool>(
     key_field: *mut ffi::PyObject,
     layout: &MultiDictLayout<'_>,
     state: &mut MultiI64GroupState,
-    scratch: &mut MultiScratch,
+    scratch: &mut MultiScratch
 ) -> PyResult<Option<()>> {
     // SAFETY: the outer exact sequence or owned free-threaded snapshot keeps row live.
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // SAFETY: row remains live for this entire call.
@@ -676,7 +682,8 @@ fn group_multi_exact_dict_row<const USE_OBJECT_CACHE: bool>(
         if field_count < 0 {
             return Err(PyErr::fetch(py));
         }
-        let field_count = usize::try_from(field_count)
+        let field_count = usize
+            ::try_from(field_count)
             .map_err(|_| PyMemoryError::new_err("native record field count is too large"))?;
         if field_count > RECORD_GROUP_SUM_MAX_FIELDS {
             return Ok(None);
@@ -686,11 +693,11 @@ fn group_multi_exact_dict_row<const USE_OBJECT_CACHE: bool>(
         let mut field_value = core::ptr::null_mut();
         for _ in 0..field_count {
             // SAFETY: the exact dict is protected by its critical section and size is fixed.
-            if unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) } == 0 {
+            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0 {
                 return Ok(None);
             }
             // SAFETY: PyDict_Next returned one live key.
-            if unsafe { ffi::PyUnicode_CheckExact(field) } == 0 {
+            if (unsafe { ffi::PyUnicode_CheckExact(field) }) == 0 {
                 return Ok(None);
             }
         }
@@ -700,12 +707,10 @@ fn group_multi_exact_dict_row<const USE_OBJECT_CACHE: bool>(
         let Some(key) = exact_i64(py, key_object)? else {
             return Ok(None);
         };
-        for ((value_field, target), target_object) in layout
-            .selectors
+        for ((value_field, target), target_object) in layout.selectors
             .iter()
             .zip(scratch.values.iter_mut())
-            .zip(scratch.value_objects.iter_mut())
-        {
+            .zip(scratch.value_objects.iter_mut()) {
             let Some(value_object) = dict_item(py, row, value_field.as_ptr())? else {
                 return Ok(None);
             };
@@ -721,7 +726,7 @@ fn group_multi_exact_dict_row<const USE_OBJECT_CACHE: bool>(
             key,
             &layout.lane_slots,
             &scratch.values,
-            &scratch.value_objects,
+            &scratch.value_objects
         )
     })
 }
@@ -731,9 +736,12 @@ fn group_multi_exact_dict_sequence(
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_field: *mut ffi::PyObject,
-    lanes: &[MultiDictLane<'_>],
+    lanes: &[MultiDictLane<'_>]
 ) -> PyResult<Option<MultiI64GroupState>> {
-    let mut state = MultiI64GroupState::new(row_count, lanes.iter().map(|lane| lane.kind))?;
+    let mut state = MultiI64GroupState::new(
+        row_count,
+        lanes.iter().map(|lane| lane.kind)
+    )?;
     let layout = multi_dict_layout(lanes)?;
     let mut scratch = MultiScratch::new();
     scratch.resize(layout.selectors.len())?;
@@ -743,15 +751,15 @@ fn group_multi_exact_dict_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_multi_exact_dict_row::<true>(
-            py,
-            row,
-            key_field,
-            &layout,
-            &mut state,
-            &mut scratch,
-        )?
-        .is_none()
+        if
+            group_multi_exact_dict_row::<true>(
+                py,
+                row,
+                key_field,
+                &layout,
+                &mut state,
+                &mut scratch
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -762,15 +770,15 @@ fn group_multi_exact_dict_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if group_multi_exact_dict_row::<false>(
-            py,
-            row,
-            key_field,
-            &layout,
-            &mut state,
-            &mut scratch,
-        )?
-        .is_none()
+        if
+            group_multi_exact_dict_row::<false>(
+                py,
+                row,
+                key_field,
+                &layout,
+                &mut state,
+                &mut scratch
+            )?.is_none()
         {
             return Ok(None);
         }
@@ -782,7 +790,7 @@ fn group_multi_exact_dict_sequence(
 fn group_multi_i64_dict_source(
     source: &Bound<'_, PyAny>,
     key_field: *mut ffi::PyObject,
-    lanes: &[MultiDictLane<'_>],
+    lanes: &[MultiDictLane<'_>]
 ) -> PyResult<Option<MultiI64GroupState>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -791,10 +799,12 @@ fn group_multi_i64_dict_source(
             rows.len(),
             |index| {
                 // SAFETY: a GIL build prevents exact-list mutation during this attached call.
-                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_field,
-            lanes,
+            lanes
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -804,7 +814,7 @@ fn group_multi_i64_dict_source(
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
                 key_field,
-                lanes,
+                lanes
             );
         }
     }
@@ -814,10 +824,12 @@ fn group_multi_i64_dict_source(
             rows.len(),
             |index| {
                 // SAFETY: exact outer tuples are immutable and index is within fixed length.
-                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
+                unsafe {
+                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
+                }
             },
             key_field,
-            lanes,
+            lanes
         );
     }
     Ok(None)
@@ -827,12 +839,11 @@ fn materialize_multi_group_rows(
     py: Python<'_>,
     state: MultiI64GroupState,
     key_name: &Bound<'_, PyString>,
-    output_names: &[Bound<'_, PyString>],
+    output_names: &[Bound<'_, PyString>]
 ) -> PyResult<Py<PyAny>> {
     debug_assert_eq!(state.lanes.len(), output_names.len());
     let mut rows = Vec::new();
-    rows.try_reserve(state.keys.len())
-        .map_err(group_allocation_error)?;
+    rows.try_reserve(state.keys.len()).map_err(group_allocation_error)?;
     for (position, key) in state.keys.into_iter().enumerate() {
         let row = new_dict_fallible(py)?;
         row.set_item(key_name, key)?;
@@ -846,15 +857,17 @@ fn materialize_multi_group_rows(
 
 #[pyfunction]
 /// Group exact tuple rows through ordered count/sum/min/max lanes in one scan.
-pub(crate) fn group_multi_i64_rows_v1(
+pub(crate) fn group_multi_i64_rows(
     source: &Bound<'_, PyAny>,
     key_index: isize,
     key_name: &Bound<'_, PyAny>,
-    lanes: &Bound<'_, PyAny>,
+    lanes: &Bound<'_, PyAny>
 ) -> PyResult<Option<Py<PyAny>>> {
     let key_name = match key_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let Some(lanes) = parse_multi_tuple_lanes(lanes)? else {
         return Ok(None);
@@ -863,59 +876,58 @@ pub(crate) fn group_multi_i64_rows_v1(
         return Ok(None);
     };
     let mut output_names = Vec::new();
-    output_names
-        .try_reserve_exact(lanes.len())
-        .map_err(group_allocation_error)?;
+    output_names.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
     output_names.extend(lanes.iter().map(|lane| lane.output_name.clone()));
     materialize_multi_group_rows(source.py(), state, key_name, &output_names).map(Some)
 }
 
 #[pyfunction]
 /// Group strict exact key/value tuples through ordered count/sum/min/max lanes in one scan.
-pub(crate) fn group_multi_i64_exact_pairs_v1(
+pub(crate) fn group_multi_i64_exact_pairs(
     source: &Bound<'_, PyAny>,
     key_name: &Bound<'_, PyAny>,
-    lanes: &Bound<'_, PyAny>,
+    lanes: &Bound<'_, PyAny>
 ) -> PyResult<Option<Py<PyAny>>> {
     let key_name = match key_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let Some(lanes) = parse_multi_tuple_lanes(lanes)? else {
         return Ok(None);
     };
-    if lanes
-        .iter()
-        .any(|lane| lane.value_index.is_some_and(|index| index != 1))
-    {
+    if lanes.iter().any(|lane| lane.value_index.is_some_and(|index| index != 1)) {
         return Ok(None);
     }
     let Some(state) = group_multi_i64_tuple_source(source, 0, &lanes, Some(2))? else {
         return Ok(None);
     };
     let mut output_names = Vec::new();
-    output_names
-        .try_reserve_exact(lanes.len())
-        .map_err(group_allocation_error)?;
+    output_names.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
     output_names.extend(lanes.iter().map(|lane| lane.output_name.clone()));
     materialize_multi_group_rows(source.py(), state, key_name, &output_names).map(Some)
 }
 
 #[pyfunction]
 /// Group exact dictionary rows through ordered count/sum/min/max lanes in one scan.
-pub(crate) fn group_multi_i64_dict_rows_v1(
+pub(crate) fn group_multi_i64_dict_rows(
     source: &Bound<'_, PyAny>,
     key_field: &Bound<'_, PyAny>,
     key_name: &Bound<'_, PyAny>,
-    lanes: &Bound<'_, PyAny>,
+    lanes: &Bound<'_, PyAny>
 ) -> PyResult<Option<Py<PyAny>>> {
     let key_field = match key_field.cast_exact::<PyString>() {
         Ok(field) => field,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let key_name = match key_name.cast_exact::<PyString>() {
         Ok(name) => name,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let Some(lanes) = parse_multi_dict_lanes(lanes)? else {
         return Ok(None);
@@ -924,18 +936,16 @@ pub(crate) fn group_multi_i64_dict_rows_v1(
         return Ok(None);
     };
     let mut output_names = Vec::new();
-    output_names
-        .try_reserve_exact(lanes.len())
-        .map_err(group_allocation_error)?;
+    output_names.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
     output_names.extend(lanes.iter().map(|lane| lane.output_name.clone()));
     materialize_multi_group_rows(source.py(), state, key_name, &output_names).map(Some)
 }
 
 #[inline(never)]
 pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
-    module.add_function(wrap_pyfunction!(group_multi_i64_rows_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(group_multi_i64_exact_pairs_v1, module)?)?;
-    module.add_function(wrap_pyfunction!(group_multi_i64_dict_rows_v1, module)?)?;
+    module.add_function(wrap_pyfunction!(group_multi_i64_rows, module)?)?;
+    module.add_function(wrap_pyfunction!(group_multi_i64_exact_pairs, module)?)?;
+    module.add_function(wrap_pyfunction!(group_multi_i64_dict_rows, module)?)?;
     Ok(())
 }
 
@@ -965,7 +975,7 @@ mod tests {
                     kind: MultiI64LaneKind::Min,
                     value_field: Some(second),
                     output_name: PyString::new(py, "low"),
-                },
+                }
             ];
 
             let layout = multi_dict_layout(&lanes).unwrap();
@@ -985,23 +995,23 @@ mod tests {
             let value_index = pyo3::types::PyInt::new(py, 1);
             let count_name = PyString::new(py, "count");
             let sum_name = PyString::new(py, "total");
-            let count_lane = PyTuple::new(
-                py,
-                [count_code.as_any(), none.bind(py), count_name.as_any()],
-            )
-            .unwrap();
-            let sum_lane = PyTuple::new(
-                py,
-                [sum_code.as_any(), value_index.as_any(), sum_name.as_any()],
-            )
-            .unwrap();
+            let count_lane = PyTuple::new(py, [
+                count_code.as_any(),
+                none.bind(py),
+                count_name.as_any(),
+            ]).unwrap();
+            let sum_lane = PyTuple::new(py, [
+                sum_code.as_any(),
+                value_index.as_any(),
+                sum_name.as_any(),
+            ]).unwrap();
             let lanes = PyTuple::new(py, [count_lane.as_any(), sum_lane.as_any()]).unwrap();
             let key_name = PyString::new(py, "key");
 
             let pair = PyTuple::new(py, [1_i32, 2_i32]).unwrap();
             let pairs = PyList::new(py, [&pair]).unwrap();
             assert!(
-                group_multi_i64_exact_pairs_v1(pairs.as_any(), key_name.as_any(), lanes.as_any(),)
+                group_multi_i64_exact_pairs(pairs.as_any(), key_name.as_any(), lanes.as_any())
                     .unwrap()
                     .is_some()
             );
@@ -1012,13 +1022,9 @@ mod tests {
             ] {
                 let invalid = PyList::new(py, [&row]).unwrap();
                 assert!(
-                    group_multi_i64_exact_pairs_v1(
-                        invalid.as_any(),
-                        key_name.as_any(),
-                        lanes.as_any(),
-                    )
-                    .unwrap()
-                    .is_none()
+                    group_multi_i64_exact_pairs(invalid.as_any(), key_name.as_any(), lanes.as_any())
+                        .unwrap()
+                        .is_none()
                 );
             }
         });

@@ -46,7 +46,7 @@ their package is already loaded. It does not import all optional packages to
 probe every arbitrary object. Standard `__arrow_c_stream__` and `__dataframe__`
 providers are recognized directly; Arrow wins when an object exposes both.
 
-## CSV: compatibility and typed scan
+## CSV strings and typed scans
 
 `from_csv()` reads string cells with Python's CSV parser. `scan_csv()` uses
 Arrow's typed batch reader.

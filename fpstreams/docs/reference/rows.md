@@ -311,28 +311,13 @@ enabled.
 
 ## Null filtering and lookup failures (2.5.0)
 
-The `missing` argument is a source-candidate addition and is not in 2.4.1.
-For `drop_nulls()`, the default `missing="legacy"` treats missing selected fields
-as `None`. A custom callable selector's `SelectionError` propagates unchanged. For a `RowExpr`,
-errors raised by `map()` callbacks and directly supplied evaluators also
-propagate, while missing generated fields are treated as `None`. Attribute
-lookup `TypeError` is preserved as a `SelectionError` with its original cause;
-an attribute getter's own `SelectionError` propagates unchanged. This applies
-to string field and path lookups as well. A `RowExpr` subclass that overrides
-`__call__` is treated as a user callback. Errors from overloaded operators
-propagate, including nested expression failures. Attribute `AttributeError` and
-`KeyError` raised inside a mapping lookup may remain indistinguishable from a
-missing field. This compatibility policy cannot validate arbitrary row protocols.
+`drop_nulls()` propagates selected lookup failures. `None` remains null.
+The `how="any"` and `how="all"` policies inspect fields from left to right and
+may stop before a later selector runs. Generated lookups chain the original
+exception into `SelectionError`. Callables propagate the original exception.
+With no selectors, the filter inspects all values in each record.
 
-Use `missing="raise"` to propagate every selected lookup failure. `None` remains
-null and `how="any"` / `how="all"` retain their left-to-right short circuiting,
-so a later selector may never run. String and generated `RowExpr` lookups keep
-their usual `SelectionError` and original exception in `__cause__`; explicit
-callables propagate the exception object they raise. This policy disables the
-direct-field optimization that treats missing keys as null. With no selectors,
-both policies inspect the record's values as before.
-
-To migrate a custom protocol, supply a callable that returns `None` for its
+For a custom protocol, supply a callable that returns `None` for its
 explicit absence signal and lets other failures propagate. For example, assume
 `record.lookup("value")` raises the protocol's `AbsentField` only for absence.
 
@@ -344,14 +329,12 @@ def optional_value(record):
         return None
 
 
-clean = rows(records).drop_nulls(optional_value, missing="raise")
+clean = rows(records).drop_nulls(optional_value)
 ```
 
 An internal `AttributeError` or `KeyError` then propagates unchanged. If the
 protocol uses the same exception for absence and internal failure, the callable
-must use another reliable signal supplied by that protocol. `missing="raise"`
-does not infer the difference. Existing calls keep `missing="legacy"` behavior;
-migration is opt-in. Each reached selector is called once per row.
+must use another reliable signal supplied by that protocol. Each reached selector is called once per row.
 
 ## Methods
 

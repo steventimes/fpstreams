@@ -63,8 +63,12 @@ _DIRECT_I64_MAP_ROOT_OPCODES = frozenset({2, 3, 4, 5, 7})
 
 I64Instruction: TypeAlias = tuple[int, int]
 I64Instructions: TypeAlias = tuple[I64Instruction, ...]
-DirectI64MapListEndpoint: TypeAlias = Callable[[object, I64Instructions], list[Any] | None]
-DirectI64FilterListEndpoint: TypeAlias = Callable[[object, I64Instructions, bool], list[Any] | None]
+DirectI64MapListEndpoint: TypeAlias = Callable[
+    [object, I64Instructions], list[Any] | None
+]
+DirectI64FilterListEndpoint: TypeAlias = Callable[
+    [object, I64Instructions, bool], list[Any] | None
+]
 
 
 def _valid_i64_expression_instructions(instructions: object) -> tuple[bool, bool]:
@@ -105,8 +109,7 @@ def _valid_direct_i64_map_instructions(instructions: object) -> bool:
     valid, contains_item = _valid_i64_expression_instructions(instructions)
     if not valid:
         return False
-    assert type(instructions) is tuple
-    root_opcode = instructions[-1][0]
+    root_opcode = cast(I64Instructions, instructions)[-1][0]
     return contains_item and root_opcode in _DIRECT_I64_MAP_ROOT_OPCODES
 
 
@@ -120,15 +123,18 @@ def direct_i64_map_list_program(
     callers must replay Python instead of exposing it to the generic native adapter.
     """
     if (
-        type(program) is not NativeProgram
-        or program.kind != "i64"
+        program.kind != "i64"
         or type(program.source) not in (list, tuple)
-        or type(program.stages) is not tuple
         or len(program.stages) != 1
     ):
         return False, None
     stage = program.stages[0]
-    if type(stage) is not tuple or len(stage) != 2 or type(stage[0]) is not int or stage[0] != 0:
+    if (
+        type(stage) is not tuple
+        or len(stage) != 2
+        or type(stage[0]) is not int
+        or stage[0] != 0
+    ):
         return False, None
     instructions = stage[1]
     if not _valid_direct_i64_map_instructions(instructions):
@@ -154,48 +160,15 @@ def direct_i64_filter_list_expression(
 
 
 def direct_i64_map_list_endpoint() -> DirectI64MapListEndpoint | None:
-    """Resolve the optional Phase A symbol without rejecting older extension wheels."""
-    endpoint = getattr(_native, "materialize_i64_map_exact_list_v1", None)
+    """Resolve the exact-list endpoint on builds that support it."""
+    endpoint = getattr(_native, "materialize_i64_map_exact_list", None)
     return cast(DirectI64MapListEndpoint, endpoint) if callable(endpoint) else None
 
 
 def direct_i64_filter_list_endpoint() -> DirectI64FilterListEndpoint | None:
     """Resolve the optional identity-preserving exact-list filter symbol."""
-    endpoint = getattr(_native, "materialize_i64_filter_exact_list_v1", None)
+    endpoint = getattr(_native, "materialize_i64_filter_exact_list", None)
     return cast(DirectI64FilterListEndpoint, endpoint) if callable(endpoint) else None
-
-
-def _i64_buffer_aggregate_endpoint() -> Any:
-    """Prefer the allocation-free identity reducer when the wheel provides it."""
-    return getattr(
-        _native,
-        "aggregate_i64_buffer_masked_v2",
-        _native.aggregate_i64_buffer_masked_v1,
-    )
-
-
-def _i64_buffer_mean_endpoint() -> Any:
-    """Prefer the allocation-free identity mean while retaining old-wheel compatibility."""
-    return getattr(_native, "mean_i64_buffer_v2", _native.mean_i64_buffer_v1)
-
-
-def _f64_buffer_terminal_endpoint() -> Any:
-    """Prefer the allocation-free identity terminal while retaining old-wheel compatibility."""
-    return getattr(_native, "terminal_f64_buffer_v2", _native.terminal_f64_buffer_v1)
-
-
-def _f64_buffer_mean_endpoint() -> Any:
-    """Prefer the allocation-free identity mean while retaining old-wheel compatibility."""
-    return getattr(_native, "mean_f64_buffer_v2", _native.mean_f64_buffer_v1)
-
-
-def _f64_buffer_aggregate_endpoint() -> Any:
-    """Prefer the allocation-free identity aggregate while retaining old-wheel compatibility."""
-    return getattr(
-        _native,
-        "aggregate_f64_buffer_masked_v2",
-        _native.aggregate_f64_buffer_masked_v1,
-    )
 
 
 def _i64_buffer(program: NativeProgram) -> Any | None:
@@ -212,35 +185,15 @@ def _f64_buffer(program: NativeProgram) -> Any | None:
     return numpy_f64_buffer(program.source)
 
 
-def sequential_f64_aggregate_total_available() -> bool:
-    """Return whether this wheel promises Python-compatible aggregate total order."""
-    marker = getattr(_native, "sequential_f64_aggregate_total_v1", None)
-    return callable(marker) and marker() is True
-
-
-def materialize_available(program: NativeProgram) -> bool:
-    """Return whether this extension exposes the direct container endpoint.
-
-    This deliberately checks only the new optional capability. Older wheels may
-    still execute native programs through their established iterator endpoint.
-    """
-    if _i64_buffer(program) is not None:
-        return hasattr(_native, "materialize_i64_buffer_v1")
-    if _f64_buffer(program) is not None:
-        return hasattr(_native, "materialize_f64_buffer_v1")
-    suffix = "_range" if isinstance(program.source, range) else ""
-    return hasattr(_native, f"materialize_{program.kind}{suffix}")
-
-
 def execute_materialize(program: NativeProgram, target: str) -> Any:
     """Run one complete numeric program into its final Python collection."""
     target_code = _MATERIALIZE_TARGETS[target]
     source = program.source
     stages = list(program.stages)
     if (buffer := _i64_buffer(program)) is not None:
-        return _native.materialize_i64_buffer_v1(buffer, stages, target_code)
+        return _native.materialize_i64_buffer(buffer, stages, target_code)
     if (buffer := _f64_buffer(program)) is not None:
-        return _native.materialize_f64_buffer_v1(buffer, stages, target_code)
+        return _native.materialize_f64_buffer(buffer, stages, target_code)
     suffix = "_range" if isinstance(source, range) else ""
     materialize = getattr(_native, f"materialize_{program.kind}{suffix}")
     if isinstance(source, range):
@@ -251,18 +204,16 @@ def execute_materialize(program: NativeProgram, target: str) -> Any:
 def _probe_container_terminal(
     program: NativeProgram, terminal: str, stages: list[Any]
 ) -> tuple[bool, int | float | None] | None:
-    """Try a bounded, non-copying list/tuple terminal probe when the wheel has it.
+    """Try a bounded, non-copying list/tuple terminal probe.
 
     A probe preserves fused Rust stage state while extracting at most a small
     prefix under the GIL. ``None`` means either no probe is applicable or it
-    needs the legacy detached bulk kernel to finish a full scan.
+    needs the detached bulk kernel to finish a full scan.
     """
     source = program.source
     if terminal not in _SHORT_CIRCUIT_TERMINALS or type(source) not in (list, tuple):
         return None
-    probe = getattr(_native, f"terminal_{program.kind}_probe", None)
-    if probe is None:
-        return None
+    probe = getattr(_native, f"terminal_{program.kind}_probe")
     completed, result = probe(source, stages, _TERMINALS[terminal], _PROBE_MAX_ITEMS)
     return (True, result) if completed else None
 
@@ -293,15 +244,15 @@ def _identity_i64_range_terminal(
             endpoints = first + last
             # One of the factors is even. Divide it first so the formula stays narrow even
             # though Python integers already provide arbitrary-width overflow safety.
-            result = (size // 2) * endpoints if size % 2 == 0 else size * (endpoints // 2)
+            result = (
+                (size // 2) * endpoints if size % 2 == 0 else size * (endpoints // 2)
+            )
         case "min":
             result = first if source.step > 0 else last
         case "max":
             result = last if source.step > 0 else first
-        case "last":
+        case _:
             result = last
-        case _:  # pragma: no cover - guarded by _RANGE_METADATA_TERMINALS
-            raise AssertionError(f"unhandled range terminal {terminal!r}")
     return True, result
 
 
@@ -315,16 +266,20 @@ def execute(program: NativeProgram) -> Iterator[Any]:
     stages = list(program.stages)
     values: list[int] | list[float]
     if (buffer := _f64_buffer(program)) is not None:
-        values = _native.execute_f64_buffer_v1(buffer, stages)
+        values = _native.execute_f64_buffer(buffer, stages)
     elif program.kind == "f64":
         if isinstance(source, range):
-            values = _native.execute_f64_range(source.start, source.stop, source.step, stages)
+            values = _native.execute_f64_range(
+                source.start, source.stop, source.step, stages
+            )
         else:
             values = _native.execute_f64(source, stages)
     elif (buffer := _i64_buffer(program)) is not None:
-        values = _native.execute_i64_buffer_v1(buffer, stages)
+        values = _native.execute_i64_buffer(buffer, stages)
     elif isinstance(source, range):
-        values = _native.execute_i64_range(source.start, source.stop, source.step, stages)
+        values = _native.execute_i64_range(
+            source.start, source.stop, source.step, stages
+        )
     else:
         values = _native.execute_i64(source, stages)
     return iter(values)
@@ -346,16 +301,13 @@ def execute_terminal(program: NativeProgram, terminal: str) -> int | float | Non
         if mask_and_index is None:
             raise TypeError(f"terminal {terminal!r} is not supported for an i64 buffer")
         mask, index = mask_and_index
-        snapshot = _i64_buffer_aggregate_endpoint()(buffer, stages, mask)
+        snapshot = _native.aggregate_i64_buffer_masked(buffer, stages, mask)
         return cast(int | None, snapshot[index])
     if (buffer := _f64_buffer(program)) is not None:
         code = _TERMINALS[terminal]
         if terminal == "sum" and sys.version_info < (3, 12):
             code = 8
-        emitted_count, result = cast(
-            tuple[int, float | None],
-            _f64_buffer_terminal_endpoint()(buffer, stages, code),
-        )
+        emitted_count, result = _native.terminal_f64_buffer(buffer, stages, code)
         if terminal == "count":
             return emitted_count
         if terminal == "sum" and emitted_count == 0:
@@ -372,13 +324,19 @@ def execute_terminal(program: NativeProgram, terminal: str) -> int | float | Non
             code = 8
         if terminal == "count":
             if isinstance(source, range):
-                return _native.count_f64_range(source.start, source.stop, source.step, stages)
+                return _native.count_f64_range(
+                    source.start, source.stop, source.step, stages
+                )
             return _native.count_f64(source, stages)
         if isinstance(source, range):
-            return _native.terminal_f64_range(source.start, source.stop, source.step, stages, code)
+            return _native.terminal_f64_range(
+                source.start, source.stop, source.step, stages, code
+            )
         return _native.terminal_f64(source, stages, code)
     if isinstance(source, range):
-        return _native.terminal_i64_range(source.start, source.stop, source.step, stages, code)
+        return _native.terminal_i64_range(
+            source.start, source.stop, source.step, stages, code
+        )
     return _native.terminal_i64(source, stages, code)
 
 
@@ -391,14 +349,14 @@ def execute_statistics(program: NativeProgram) -> StatisticsSnapshot:
     source = program.source
     stages = list(program.stages)
     if (buffer := _i64_buffer(program)) is not None:
-        snapshot = _i64_buffer_aggregate_endpoint()(
+        snapshot = _native.aggregate_i64_buffer_masked(
             buffer,
             stages,
             _BUFFER_STATISTICS_MASK,
         )
         return snapshot[0], snapshot[6], snapshot[7]
     if (buffer := _f64_buffer(program)) is not None:
-        float_snapshot = _f64_buffer_aggregate_endpoint()(
+        float_snapshot = _native.aggregate_f64_buffer_masked(
             buffer,
             stages,
             _BUFFER_STATISTICS_MASK,
@@ -406,10 +364,14 @@ def execute_statistics(program: NativeProgram) -> StatisticsSnapshot:
         return float_snapshot[0], float_snapshot[6], float_snapshot[7]
     if program.kind == "f64":
         if isinstance(source, range):
-            return _native.statistics_f64_range(source.start, source.stop, source.step, stages)
+            return _native.statistics_f64_range(
+                source.start, source.stop, source.step, stages
+            )
         return _native.statistics_f64(source, stages)
     if isinstance(source, range):
-        return _native.statistics_i64_range(source.start, source.stop, source.step, stages)
+        return _native.statistics_i64_range(
+            source.start, source.stop, source.step, stages
+        )
     return _native.statistics_i64(source, stages)
 
 
@@ -425,7 +387,7 @@ def execute_exact_container_mean(
     source = program.source
     if program.stages or type(source) not in (list, tuple):
         return None
-    exact_numbers = getattr(_native, "mean_exact_numbers_v1", None)
+    exact_numbers = getattr(_native, "mean_exact_numbers", None)
     if not callable(exact_numbers):
         return None
     return cast(tuple[bool, float | None], exact_numbers(source))
@@ -439,7 +401,7 @@ def execute_numeric_iterator_mean(
     continuation_guard: Callable[[], bool],
 ) -> NumericIteratorMeanOutcome | None:
     """Run callback-free exact chunks while retaining one stable optional-wheel endpoint."""
-    endpoint = getattr(_native, "mean_exact_iterator_chunk_v1", None)
+    endpoint = getattr(_native, "mean_exact_iterator_chunk", None)
     if not callable(endpoint):
         return None
     count = 0
@@ -466,24 +428,25 @@ def execute_numeric_iterator_mean(
 
 
 def execute_mean(program: NativeProgram) -> float | None:
-    """Compute a compensated mean without variance state when the wheel supports it."""
+    """Compute a compensated mean without variance state."""
     source = program.source
     stages = list(program.stages)
     if (buffer := _i64_buffer(program)) is not None:
-        return cast(float | None, _i64_buffer_mean_endpoint()(buffer, stages))
+        return _native.mean_i64_buffer(buffer, stages)
     if (buffer := _f64_buffer(program)) is not None:
-        return cast(float | None, _f64_buffer_mean_endpoint()(buffer, stages))
+        return _native.mean_f64_buffer(buffer, stages)
     suffix = "_range" if isinstance(source, range) else ""
-    endpoint = getattr(_native, f"mean_{program.kind}{suffix}", None)
-    if endpoint is None:
-        count, mean, _squared_deviations = execute_statistics(program)
-        return mean if count else None
+    endpoint = getattr(_native, f"mean_{program.kind}{suffix}")
     if isinstance(source, range):
-        return cast(float | None, endpoint(source.start, source.stop, source.step, stages))
+        return cast(
+            float | None, endpoint(source.start, source.stop, source.step, stages)
+        )
     return cast(float | None, endpoint(source, stages))
 
 
-def _normalize_empty_f64_total(snapshot: NativeAggregateSnapshot) -> NativeAggregateSnapshot:
+def _normalize_empty_f64_total(
+    snapshot: NativeAggregateSnapshot,
+) -> NativeAggregateSnapshot:
     """Restore the Python aggregator's exact integer zero only for a proven empty result."""
     if snapshot[0] != 0 or snapshot[1] != 0.0:
         return snapshot
@@ -499,12 +462,12 @@ def _normalize_empty_f64_total(snapshot: NativeAggregateSnapshot) -> NativeAggre
     )
 
 
-def execute_aggregate(program: NativeProgram, mask: int | None = None) -> NativeAggregateSnapshot:
+def execute_aggregate(
+    program: NativeProgram, mask: int | None = None
+) -> NativeAggregateSnapshot:
     """Compute requested built-in fields in one fused Rust traversal.
 
-    New extensions accept an optional field mask while retaining the established
-    count/sum/min/max/first/last/mean/M2 tuple. If that endpoint is absent, an
-    older wheel safely computes the full snapshot instead.
+    A supplied mask computes only the requested fields in the aggregate snapshot.
     """
     source = program.source
     stages = list(program.stages)
@@ -514,7 +477,7 @@ def execute_aggregate(program: NativeProgram, mask: int | None = None) -> Native
     if (buffer := _i64_buffer(program)) is not None:
         return cast(
             NativeAggregateSnapshot,
-            _i64_buffer_aggregate_endpoint()(
+            _native.aggregate_i64_buffer_masked(
                 buffer,
                 stages,
                 _BUFFER_FULL_AGGREGATE_MASK if mask is None else mask,
@@ -526,7 +489,7 @@ def execute_aggregate(program: NativeProgram, mask: int | None = None) -> Native
             float_mask |= _AGGREGATE_COUNT
         snapshot = cast(
             NativeAggregateSnapshot,
-            _f64_buffer_aggregate_endpoint()(
+            _native.aggregate_f64_buffer_masked(
                 buffer,
                 stages,
                 float_mask,
@@ -535,25 +498,36 @@ def execute_aggregate(program: NativeProgram, mask: int | None = None) -> Native
         return _normalize_empty_f64_total(snapshot)
     suffix = "_range" if isinstance(source, range) else ""
     effective_mask = mask
-    if program.kind == "f64" and effective_mask is not None and effective_mask & _AGGREGATE_TOTAL:
+    if (
+        program.kind == "f64"
+        and effective_mask is not None
+        and effective_mask & _AGGREGATE_TOTAL
+    ):
         effective_mask |= _AGGREGATE_COUNT
     if effective_mask is not None:
-        masked = getattr(_native, f"aggregate_{program.kind}{suffix}_masked", None)
-        if masked is not None:
-            if isinstance(source, range):
-                snapshot = cast(
-                    NativeAggregateSnapshot,
-                    masked(source.start, source.stop, source.step, stages, effective_mask),
-                )
-            else:
-                snapshot = cast(NativeAggregateSnapshot, masked(source, stages, effective_mask))
-            return _normalize_empty_f64_total(snapshot) if program.kind == "f64" else snapshot
+        masked = getattr(_native, f"aggregate_{program.kind}{suffix}_masked")
+        if isinstance(source, range):
+            snapshot = cast(
+                NativeAggregateSnapshot,
+                masked(source.start, source.stop, source.step, stages, effective_mask),
+            )
+        else:
+            snapshot = cast(
+                NativeAggregateSnapshot, masked(source, stages, effective_mask)
+            )
+        return (
+            _normalize_empty_f64_total(snapshot) if program.kind == "f64" else snapshot
+        )
     if program.kind == "f64":
         if isinstance(source, range):
-            snapshot = _native.aggregate_f64_range(source.start, source.stop, source.step, stages)
+            snapshot = _native.aggregate_f64_range(
+                source.start, source.stop, source.step, stages
+            )
         else:
             snapshot = _native.aggregate_f64(source, stages)
         return _normalize_empty_f64_total(snapshot)
     if isinstance(source, range):
-        return _native.aggregate_i64_range(source.start, source.stop, source.step, stages)
+        return _native.aggregate_i64_range(
+            source.start, source.stop, source.step, stages
+        )
     return _native.aggregate_i64(source, stages)

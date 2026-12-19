@@ -139,165 +139,6 @@ def test_top_level_python_group_list_materializes_directly_and_closes_source(
     assert events == ["pull", "pull", "pull", "close"]
 
 
-class _SingleCollectorNominalRow(Mapping[str, int]):
-    def __init__(self, key: int, value: int) -> None:
-        self._values = {"key": key, "value": value}
-
-    def __getitem__(self, name: str) -> int:
-        return self._values[name]
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self._values)
-
-    def __len__(self) -> int:
-        return len(self._values)
-
-
-def _single_collector_test_value(row: object) -> int:
-    if type(row) is tuple:
-        return row[1]  # type: ignore[index,return-value]
-    return row["value"]  # type: ignore[index,return-value]
-
-
-def _single_collector_group_case(
-    aggregation_kind: str,
-    row_kind: str,
-    cardinality: str,
-) -> tuple[list[object], object, fpstreams.Aggregator, list[dict[str, object]]]:
-    keys = [0, 1, 0, 1] if cardinality == "low" else [0, 1, 2, 3]
-    values = [5, 2, 3, 7]
-    if row_kind == "tuple":
-        records: list[object] = list(zip(keys, values, strict=True))
-        key_selector: object = 0
-        value_selector: object = 1
-    elif row_kind == "mapping":
-        records = [
-            _SingleCollectorNominalRow(key, value) for key, value in zip(keys, values, strict=True)
-        ]
-        key_selector = "key"
-        value_selector = "value"
-    else:
-        records = [{"key": key, "value": value} for key, value in zip(keys, values, strict=True)]
-        key_selector = "key"
-        value_selector = "value"
-
-    if aggregation_kind == "sum":
-        aggregation = fpstreams.agg.sum(value_selector)
-    elif aggregation_kind == "count":
-        aggregation = fpstreams.agg.count()
-    elif aggregation_kind == "min":
-        aggregation = fpstreams.agg.min(value_selector)
-    else:
-        aggregation = fpstreams.Aggregator(
-            tuple,
-            lambda state, row: (*state, _single_collector_test_value(row)),
-            done=lambda state: len(state) == 1,
-        )
-
-    expected_by_kind: dict[str, dict[str, list[dict[str, object]]]] = {
-        "sum": {
-            "low": [{"group": 0, "result": 8}, {"group": 1, "result": 9}],
-            "high": [
-                {"group": 0, "result": 5},
-                {"group": 1, "result": 2},
-                {"group": 2, "result": 3},
-                {"group": 3, "result": 7},
-            ],
-        },
-        "count": {
-            "low": [{"group": 0, "result": 2}, {"group": 1, "result": 2}],
-            "high": [
-                {"group": 0, "result": 1},
-                {"group": 1, "result": 1},
-                {"group": 2, "result": 1},
-                {"group": 3, "result": 1},
-            ],
-        },
-        "min": {
-            "low": [{"group": 0, "result": 3}, {"group": 1, "result": 2}],
-            "high": [
-                {"group": 0, "result": 5},
-                {"group": 1, "result": 2},
-                {"group": 2, "result": 3},
-                {"group": 3, "result": 7},
-            ],
-        },
-        "custom": {
-            "low": [
-                {"group": 0, "result": (5,)},
-                {"group": 1, "result": (2,)},
-            ],
-            "high": [
-                {"group": 0, "result": (5,)},
-                {"group": 1, "result": (2,)},
-                {"group": 2, "result": (3,)},
-                {"group": 3, "result": (7,)},
-            ],
-        },
-    }
-    return records, key_selector, aggregation, expected_by_kind[aggregation_kind][cardinality]
-
-
-@pytest.mark.parametrize("execution_path", ["direct", "executor"])
-@pytest.mark.parametrize(
-    ("source_kind", "cardinality"),
-    [
-        ("list", "low"),
-        ("list", "high"),
-        ("generator", "low"),
-        ("generator", "high"),
-    ],
-)
-@pytest.mark.parametrize(
-    ("aggregation_kind", "row_kind"),
-    [
-        ("sum", "dict"),
-        ("count", "tuple"),
-        ("min", "mapping"),
-        ("custom", "dict"),
-    ],
-)
-def test_single_collector_group_avoids_collector_program_state_wrappers(
-    monkeypatch: pytest.MonkeyPatch,
-    execution_path: str,
-    source_kind: str,
-    cardinality: str,
-    aggregation_kind: str,
-    row_kind: str,
-) -> None:
-    """One generic collector lane must not allocate the multi-lane program state."""
-    from fpstreams.core.collecting.program import CollectorProgram
-    from fpstreams.engine.execution import relational
-
-    records, key_selector, aggregation, expected = _single_collector_group_case(
-        aggregation_kind,
-        row_kind,
-        cardinality,
-    )
-    source = records if source_kind == "list" else iter(records)
-    grouped = (
-        fpstreams.rows(source)
-        .with_engine("python")
-        .group_by(group=key_selector)
-        .aggregate(result=aggregation)
-    )
-
-    def reject_program_wrapper(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("single collector grouping used CollectorProgram state wrappers")
-
-    monkeypatch.setattr(CollectorProgram, "initialize", reject_program_wrapper)
-    monkeypatch.setattr(CollectorProgram, "step", reject_program_wrapper)
-    monkeypatch.setattr(CollectorProgram, "finish", reject_program_wrapper)
-    if execution_path == "executor":
-
-        def skip_direct_group_list(plan: object) -> tuple[None, object]:
-            return None, plan
-
-        monkeypatch.setattr(relational, "try_direct_group_list", skip_direct_group_list)
-
-    assert grouped.to_list() == expected
-
-
 def test_single_collector_direct_field_pic_guards_provenance_and_polymorphism(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1596,7 +1437,7 @@ def test_native_composite_group_preserves_keys_order_and_widened_sum(
     source = container(
         [(first, second, 2**63 - 1), (1_000_001, second, -5), (equal, equal_second, 1)]
     )
-    kernel = _native.group_count_sum_i64_two_key_rows_v1
+    kernel = _native.group_count_sum_i64_two_key_rows
     calls = []
 
     def tracked(rows: object, positions: object, names: object) -> object:
@@ -1604,7 +1445,7 @@ def test_native_composite_group_preserves_keys_order_and_widened_sum(
         calls.append((positions, names))
         return kernel(rows, positions, names)
 
-    monkeypatch.setattr(_native, "group_count_sum_i64_two_key_rows_v1", tracked)
+    monkeypatch.setattr(_native, "group_count_sum_i64_two_key_rows", tracked)
     query = (
         fpstreams.rows(source)
         .group_by(a=indices[0], b=indices[1])
@@ -1638,7 +1479,7 @@ def test_native_composite_group_optional_abi_outcomes(
         if mode == "memory_error":
             raise MemoryError("composite allocation failed")
 
-    name = "group_count_sum_i64_two_key_rows_v1"
+    name = "group_count_sum_i64_two_key_rows"
     if mode == "missing":
         monkeypatch.delattr(_native, name)
     else:
@@ -1746,7 +1587,7 @@ def test_native_composite_group_revalidates_compiled_key_functions(
 
         return select.__code__
 
-    monkeypatch.setattr(_native, "group_count_sum_i64_two_key_rows_v1", unexpected)
+    monkeypatch.setattr(_native, "group_count_sum_i64_two_key_rows", unexpected)
     if mutation == "pair_code":
         monkeypatch.setattr(node.select_key, "__code__", pair_code(0, 1, node.keys))
         expected = [{"a": 10, "b": 2, "rows": 2, "total": 7}]
@@ -1788,7 +1629,7 @@ def test_native_composite_group_observes_replaced_source_open(
         raise AssertionError("changed source entered the native kernel")
 
     monkeypatch.setattr(Source, "open", changed_open)
-    monkeypatch.setattr(_native, "group_count_sum_i64_two_key_rows_v1", unexpected)
+    monkeypatch.setattr(_native, "group_count_sum_i64_two_key_rows", unexpected)
     result = query.run_with_report("to_list")
     assert result.value == [{"a": 1, "b": 2, "rows": 1, "total": 30}]
     assert result.report.strategy == "planned:python"
@@ -2833,7 +2674,6 @@ def test_callable_simple_group_sum_invalidates_mapping_pic_after_selector_mro_ch
     callback_side: str,
 ) -> None:
     """A nominal Mapping proof is rechecked after either opaque selector changes its MRO."""
-    from collections.abc import Mapping
 
     class Root:
         def __init__(self, bucket: int, measure: int) -> None:
@@ -3254,7 +3094,6 @@ def test_composite_count_sum_declines_nonfixed_shapes_and_observes_replaced_hash
 
 def test_composite_count_sum_failpoint_precedes_value_lookup_and_closes_source() -> None:
     """The optimized loop retains the group-transition boundary and iterator ownership."""
-    from collections.abc import Mapping
 
     events: list[str] = []
 
@@ -3445,7 +3284,7 @@ def test_exact_record_multi_aggregate_does_not_swallow_native_errors(
     def fail(*_arguments: object) -> object:
         raise error_type("native grouped multi failure")
 
-    monkeypatch.setattr(_native, "group_multi_i64_rows_v1", fail, raising=False)
+    monkeypatch.setattr(_native, "group_multi_i64_rows", fail, raising=False)
     grouped = (
         fpstreams.rows([(1, 2)])
         .group_by(key=0)
@@ -3468,7 +3307,7 @@ def test_exact_record_multi_aggregate_prevalidates_wide_tuple_indexes(
     def unexpected(*_arguments: object) -> object:
         raise AssertionError("an invalid native index must be rejected before dispatch")
 
-    monkeypatch.setattr(_native, "group_multi_i64_rows_v1", unexpected, raising=False)
+    monkeypatch.setattr(_native, "group_multi_i64_rows", unexpected, raising=False)
     wide_index = 1 << 100
     result = (
         fpstreams.rows([])
@@ -3484,7 +3323,7 @@ def test_exact_record_multi_native_preserves_overwrite_and_lane_order() -> None:
     """The private ABI follows Python dict overwrite order for colliding output names."""
     from fpstreams import _native
 
-    kernel = getattr(_native, "group_multi_i64_rows_v1", None)
+    kernel = getattr(_native, "group_multi_i64_rows", None)
     if not callable(kernel):
         pytest.skip("the current optional wheel predates grouped multi aggregation")
 
@@ -3539,7 +3378,7 @@ def test_exact_record_multi_active_timer_preserves_python_list_growth(
     def unexpected_native(*_arguments: object) -> object:
         raise AssertionError("an active timer must bypass native grouped multi aggregation")
 
-    monkeypatch.setattr(_native, "group_multi_i64_rows_v1", unexpected_native, raising=False)
+    monkeypatch.setattr(_native, "group_multi_i64_rows", unexpected_native, raising=False)
 
     def append_once(_signum: int, frame: object) -> None:
         nonlocal appended
@@ -3576,7 +3415,7 @@ def test_exact_record_multi_declines_replaced_signal_api(
     def unexpected_native(*_arguments: object) -> object:
         raise AssertionError("a replaced signal API must bypass grouped multi native")
 
-    monkeypatch.setattr(_native, "group_multi_i64_rows_v1", unexpected_native, raising=False)
+    monkeypatch.setattr(_native, "group_multi_i64_rows", unexpected_native, raising=False)
     monkeypatch.setattr(signal, "getitimer", lambda _timer: (0.0, 0.0))
 
     result = (
@@ -3672,8 +3511,8 @@ def test_exact_fixed_group_small_native_payloads_materialize_rows(monkeypatch) -
         calls.append(("dict", *arguments))
         return False, [(9, 3, 17)]
 
-    monkeypatch.setattr(_native, "group_fixed_i64_rows_v1", tuple_result, raising=False)
-    monkeypatch.setattr(_native, "group_fixed_i64_dict_rows_v1", dict_result, raising=False)
+    monkeypatch.setattr(_native, "group_fixed_i64_rows", tuple_result, raising=False)
+    monkeypatch.setattr(_native, "group_fixed_i64_dict_rows", dict_result, raising=False)
     tuple_source = [(1, 3), (1, 4)]
     dict_source = [{"group": 1, "value": 3}, {"group": 1, "value": 4}]
 
@@ -3831,7 +3670,7 @@ def test_fixed_group_native_decline_is_not_retried_by_list_fallback(monkeypatch)
         calls += 1
         return None
 
-    monkeypatch.setattr(_native, "group_fixed_i64_rows_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "group_fixed_i64_rows", decline, raising=False)
 
     assert fpstreams.rows([(1, 3), (1, 4)]).group_by(key=0).aggregate(
         rows=fpstreams.agg.count(), total=fpstreams.agg.sum(1)
@@ -3848,7 +3687,7 @@ def test_fixed_group_native_index_narrowing_error_falls_back_cleanly(monkeypatch
 
     monkeypatch.setattr(
         _native,
-        "group_fixed_i64_rows_v1",
+        "group_fixed_i64_rows",
         reject_wide_index,
         raising=False,
     )
@@ -3904,7 +3743,7 @@ def test_fixed_group_final_native_rows_are_returned_directly(monkeypatch) -> Non
     def unexpected_executor(*_arguments: object, **_options: object) -> object:
         raise AssertionError("final native rows must bypass the Python executor")
 
-    monkeypatch.setattr(_native, "group_fixed_i64_rows_v1", native_result, raising=False)
+    monkeypatch.setattr(_native, "group_fixed_i64_rows", native_result, raising=False)
     monkeypatch.setattr(
         "fpstreams.core.streams.flow_terminals.execute_physical",
         unexpected_executor,
@@ -3919,26 +3758,6 @@ def test_fixed_group_final_native_rows_are_returned_directly(monkeypatch) -> Non
     assert result is expected
 
 
-def test_fixed_group_missing_native_symbol_falls_back_to_python(monkeypatch) -> None:
-    """An older optional wheel without fixed grouping symbols remains compatible."""
-    from fpstreams import _native
-
-    monkeypatch.delattr(_native, "group_fixed_i64_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "group_fixed_i64_dict_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "group_multi_i64_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "group_multi_i64_dict_rows_v1", raising=False)
-
-    assert fpstreams.rows([(1, 3), (1, 4)]).group_by(key=0).aggregate(
-        rows=fpstreams.agg.count(), total=fpstreams.agg.sum(1)
-    ).to_list() == [{"key": 1, "rows": 2, "total": 7}]
-    assert fpstreams.rows([{"key": 1}, {"key": 1}]).group_by("key").aggregate(
-        rows=fpstreams.agg.count()
-    ).to_list() == [{"key": 1, "rows": 2}]
-    assert fpstreams.rows([(1, 3), (1, 4)]).group_by(key=0).aggregate(
-        low=fpstreams.agg.min(1), high=fpstreams.agg.max(1)
-    ).to_list() == [{"key": 1, "low": 3, "high": 4}]
-
-
 def test_fixed_group_active_failpoint_bypasses_native(monkeypatch) -> None:
     """Instrumented state transitions remain owned by the closed Python loop."""
     from fpstreams import _native
@@ -3948,7 +3767,7 @@ def test_fixed_group_active_failpoint_bypasses_native(monkeypatch) -> None:
 
     monkeypatch.setattr(
         _native,
-        "group_fixed_i64_rows_v1",
+        "group_fixed_i64_rows",
         unexpected_native,
         raising=False,
     )
@@ -3969,13 +3788,13 @@ def test_fixed_group_active_failpoint_bypasses_native(monkeypatch) -> None:
     ("kernel_name", "source", "arguments", "expected"),
     [
         (
-            "group_fixed_i64_rows_v1",
+            "group_fixed_i64_rows",
             [(1, 3), (1, 4), (2, 9)],
             (0, None, "key", "rows", None),
             (False, [(1, 2), (2, 1)]),
         ),
         (
-            "group_fixed_i64_dict_rows_v1",
+            "group_fixed_i64_dict_rows",
             [
                 {"key": 1, "value": 3},
                 {"key": 1, "value": 4},
@@ -4032,7 +3851,6 @@ def test_closed_group_rejects_a_copied_factory_marker_on_a_different_step() -> N
 
 def test_closed_group_preserves_mapping_selector_order_and_first_short_circuit() -> None:
     """Fixed lanes keep generic per-collector Mapping reads in declaration order."""
-    from collections.abc import Mapping
 
     events: list[str] = []
 
@@ -4139,7 +3957,6 @@ def test_callable_group_invalidates_nominal_mapping_pic_after_mro_change(
     engine: str,
 ) -> None:
     """A cached nominal Mapping shape is valid only while its exact MRO object survives."""
-    from collections.abc import Mapping
 
     class Root:
         def __init__(self, key: int, value: int) -> None:
@@ -4594,14 +4411,10 @@ def test_exact_tuple_group_sum_runs_native_before_the_simple_python_loop(
         calls.append((source, key_index, value_index, key_name, output_name))
         return True, expected
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("the v1 result must not rescan through the old pair ABI")
-
     def unexpected_executor(*_arguments: object, **_options: object) -> object:
         raise AssertionError("a successful native list result must be returned directly")
 
-    monkeypatch.setattr(_native, "group_sum_i64_rows_v1", native_result, raising=False)
-    monkeypatch.setattr(_native, "group_sum_i64_pairs", unexpected_old_kernel)
+    monkeypatch.setattr(_native, "group_sum_i64_rows", native_result, raising=False)
     monkeypatch.setattr(
         "fpstreams.core.streams.flow_terminals.execute_physical",
         unexpected_executor,
@@ -4612,28 +4425,6 @@ def test_exact_tuple_group_sum_runs_native_before_the_simple_python_loop(
 
     assert result is expected
     assert calls == [(source, 0, 1, "key", "total")]
-
-
-def test_tuple_group_sum_falls_back_to_the_old_pair_abi_for_an_older_wheel(
-    monkeypatch,
-) -> None:
-    """An editable Python tree remains compatible with an extension predating the v1 symbol."""
-    from fpstreams import _native
-
-    calls: list[tuple[object, int, int]] = []
-
-    def old_result(source: object, key_index: int, value_index: int):
-        calls.append((source, key_index, value_index))
-        return [(7, 99)]
-
-    monkeypatch.delattr(_native, "group_sum_i64_rows_v1", raising=False)
-    monkeypatch.setattr(_native, "group_sum_i64_pairs", old_result)
-    source = ((1, 2), (1, 3))
-
-    assert fpstreams.rows(source).group_by(key=0).aggregate(
-        total=fpstreams.agg.sum(1)
-    ).to_list() == [{"key": 7, "total": 99}]
-    assert calls == [(source, 0, 1)]
 
 
 @pytest.mark.parametrize("container", [list, tuple])
@@ -4664,38 +4455,8 @@ def test_group_sum_preserves_first_key_identity_and_encounter_order(
 
 
 @pytest.mark.parametrize("container", [list, tuple])
-def test_record_group_sum_falls_back_to_the_old_pair_abi_for_an_older_wheel(
-    monkeypatch, container
-) -> None:
-    """An editable Python tree remains compatible with a wheel predating record v1."""
-    from fpstreams import _native
-
-    first_key = int("1000000")
-    equal_key = int("1000000")
-    assert type(first_key) is type(equal_key) is int
-    assert first_key == equal_key and first_key is not equal_key
-    source = container(({"key": first_key, "value": 2}, {"key": equal_key, "value": 3}))
-    calls: list[tuple[object, str, str]] = []
-
-    def native_result(source_data: object, key_field: str, value_field: str):
-        calls.append((source_data, key_field, value_field))
-        return [(first_key, 99)]
-
-    monkeypatch.delattr(_native, "group_sum_i64_dict_rows_v1", raising=False)
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", native_result)
-
-    result = (
-        fpstreams.rows(source).group_by("key").aggregate(total=fpstreams.agg.sum("value")).to_list()
-    )
-
-    assert result == [{"key": first_key, "total": 99}]
-    assert result[0]["key"] is first_key
-    assert calls == [(source, "key", "value")]
-
-
-@pytest.mark.parametrize("container", [list, tuple])
-def test_exact_record_group_sum_accepts_final_rows_from_the_v1_abi(monkeypatch, container) -> None:
-    """A high-cardinality v1 result bypasses Python pair-to-row materialization."""
+def test_exact_record_group_sum_accepts_final_rows_from_native(monkeypatch, container) -> None:
+    """A high-cardinality native result bypasses Python pair-to-row materialization."""
     from fpstreams import _native
 
     source = container(({"group": 1, "value": 2}, {"group": 1, "value": 3}))
@@ -4712,16 +4473,12 @@ def test_exact_record_group_sum_accepts_final_rows_from_the_v1_abi(monkeypatch, 
         calls.append((source_data, key_field, value_field, key_name, output_name))
         return True, expected
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("the v1 result must not rescan through the old pair ABI")
-
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         native_result,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_old_kernel)
 
     result = (
         fpstreams.rows(source)
@@ -4735,8 +4492,10 @@ def test_exact_record_group_sum_accepts_final_rows_from_the_v1_abi(monkeypatch, 
 
 
 @pytest.mark.parametrize("container", [list, tuple])
-def test_exact_record_group_sum_materializes_small_v1_pair_payloads(monkeypatch, container) -> None:
-    """A low-cardinality v1 result retains the cheaper pair payload."""
+def test_exact_record_group_sum_materializes_small_native_pair_payloads(
+    monkeypatch, container
+) -> None:
+    """A low-cardinality native result retains the cheaper pair payload."""
     from fpstreams import _native
 
     first_key = int("1000000")
@@ -4754,16 +4513,12 @@ def test_exact_record_group_sum_materializes_small_v1_pair_payloads(monkeypatch,
         calls.append((source_data, key_field, value_field, key_name, output_name))
         return False, [(first_key, 99)]
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("the v1 result must not rescan through the old pair ABI")
-
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         native_result,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_old_kernel)
 
     result = (
         fpstreams.rows(source).group_by("key").aggregate(total=fpstreams.agg.sum("value")).to_list()
@@ -4860,15 +4615,14 @@ def test_group_sum_container_subclasses_bypass_native(
         raise AssertionError("container subclasses must remain on Python")
 
     if row_kind == "tuple":
-        symbols = ("group_sum_i64_rows_v1", "group_sum_i64_pairs")
+        symbol = "group_sum_i64_rows"
         source = Container(((1, 2), (1, 3)))
         key, value = 0, 1
     else:
-        symbols = ("group_sum_i64_dict_rows_v1", "group_sum_i64_dict_rows")
+        symbol = "group_sum_i64_dict_rows"
         source = Container(({"key": 1, "value": 2}, {"key": 1, "value": 3}))
         key, value = "key", "value"
-    monkeypatch.setattr(_native, symbols[0], unexpected_native, raising=False)
-    monkeypatch.setattr(_native, symbols[1], unexpected_native)
+    monkeypatch.setattr(_native, symbol, unexpected_native)
     result = (
         fpstreams.rows(source).group_by(key=key).aggregate(total=fpstreams.agg.sum(value)).to_list()
     )
@@ -4885,11 +4639,10 @@ def test_record_group_sum_requires_a_direct_source_leaf(monkeypatch) -> None:
 
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         unexpected_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_native)
     grouped = (
         fpstreams.rows([{"key": 1, "value": 2}, {"key": 1, "value": 3}])
         .where(lambda record: record["value"] > 0)
@@ -4916,11 +4669,10 @@ def test_record_group_sum_preflights_a_wide_first_row_before_native_snapshot(
     monkeypatch.setattr(_native, "record_group_sum_max_fields", 24, raising=False)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         unexpected_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_native)
     grouped = (
         fpstreams.rows(container((record,)))
         .group_by("key")
@@ -4940,11 +4692,10 @@ def test_record_group_sum_uses_the_native_width_capability_value(monkeypatch) ->
     monkeypatch.setattr(_native, "record_group_sum_max_fields", 3, raising=False)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         unexpected_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_native)
     source = [{"key": 1, "value": 2, "left": 3, "right": 4}]
 
     result = (
@@ -4964,11 +4715,10 @@ def test_record_group_sum_without_a_width_capability_uses_python(monkeypatch) ->
     monkeypatch.delattr(_native, "record_group_sum_max_fields", raising=False)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         unexpected_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_native)
 
     result = (
         fpstreams.rows([{"key": 1, "value": 2}])
@@ -4997,11 +4747,10 @@ def test_record_group_sum_preflight_never_calls_custom_dict_len(monkeypatch) -> 
     monkeypatch.setattr(_native, "record_group_sum_max_fields", 24, raising=False)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         unexpected_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_native)
     source = [Record(key=1, value=2)]
 
     result = (
@@ -5024,17 +4773,13 @@ def test_record_group_sum_empty_exact_source_still_uses_native(monkeypatch) -> N
         assert arguments == ([], "key", "value", "key", "total")
         return False, []
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("the v1 result must not rescan through the old pair ABI")
-
     monkeypatch.setattr(_native, "record_group_sum_max_fields", 24, raising=False)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         tracked_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_old_kernel)
 
     result = (
         fpstreams.rows([]).group_by("key").aggregate(total=fpstreams.agg.sum("value")).to_list()
@@ -5061,7 +4806,6 @@ def test_one_shot_retained_group_source_cannot_bypass_claim(monkeypatch, shape: 
     """A retained native container must not make a one-shot relational source replayable."""
     from fpstreams import _native
     from fpstreams.core.streams.flow import Flow
-    from fpstreams.engine.planning.model.source import Source
 
     values: list[object] | tuple[object, ...]
     if shape == "tuple":
@@ -5080,15 +4824,13 @@ def test_one_shot_retained_group_source_cannot_bypass_claim(monkeypatch, shape: 
     def unexpected_native(*_arguments: object) -> object:
         raise AssertionError("one-shot group sources must remain claim-owned by Python")
 
-    monkeypatch.setattr(_native, "group_sum_i64_rows_v1", unexpected_native, raising=False)
-    monkeypatch.setattr(_native, "group_sum_i64_pairs", unexpected_native)
+    monkeypatch.setattr(_native, "group_sum_i64_rows", unexpected_native, raising=False)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         unexpected_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_native)
     source = Source(
         rows,
         SourceCapabilities(reiterable=False, exact_size=len(values)),
@@ -5117,7 +4859,6 @@ def test_record_group_sum_native_none_reopens_and_closes_the_untouched_source(
     """Compilation/native success never open a leaf; ABI rejection performs one clean Python run."""
     from fpstreams import _native
     from fpstreams.core.streams.flow import Flow
-    from fpstreams.engine.planning.model.source import Source
 
     records = [{"key": 1, "value": 2}, {"key": 1, "value": 3}]
     events: list[str] = []
@@ -5150,16 +4891,12 @@ def test_record_group_sum_native_none_reopens_and_closes_the_untouched_source(
         native_calls += 1
         return None
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("a v1 None sentinel must not trigger an old-ABI rescan")
-
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         decline_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_old_kernel)
     assert grouped.to_list() == [{"key": 1, "total": 5}]
     assert native_calls == 1
     assert events == ["open", "close"]
@@ -5174,7 +4911,6 @@ def test_record_group_sum_real_native_errors_propagate_without_opening_source(
     """Only the ABI's explicit None sentinel requests fallback; real failures remain visible."""
     from fpstreams import _native
     from fpstreams.core.streams.flow import Flow
-    from fpstreams.engine.planning.model.source import Source
 
     opens: list[bool] = []
     records = [{"key": 1, "value": 2}]
@@ -5187,16 +4923,12 @@ def test_record_group_sum_real_native_errors_propagate_without_opening_source(
     def fail_native(*_arguments: object) -> object:
         raise error
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("a real v1 failure must not enter the old pair ABI")
-
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_dict_rows_v1",
+        "group_sum_i64_dict_rows",
         fail_native,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_dict_rows", unexpected_old_kernel)
     grouped = (
         fpstreams.Rows(Flow(source)).group_by("key").aggregate(total=fpstreams.agg.sum("value"))
     )
@@ -5220,7 +4952,7 @@ def test_tuple_group_sum_restarts_in_python_when_exact_i64_guards_fail() -> None
 def test_tuple_group_sum_native_decline_is_not_retried_by_direct_list_fallback(
     monkeypatch, container
 ) -> None:
-    """A v1 decline performs one canonical replay without rescanning through the old ABI."""
+    """A declined kernel falls back to Python after one native attempt."""
     from fpstreams import _native
 
     calls = 0
@@ -5230,11 +4962,7 @@ def test_tuple_group_sum_native_decline_is_not_retried_by_direct_list_fallback(
         calls += 1
         return None
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("a v1 None sentinel must not trigger a second speculative scan")
-
-    monkeypatch.setattr(_native, "group_sum_i64_rows_v1", decline, raising=False)
-    monkeypatch.setattr(_native, "group_sum_i64_pairs", unexpected_old_kernel)
+    monkeypatch.setattr(_native, "group_sum_i64_rows", decline, raising=False)
 
     assert fpstreams.rows(container(((1, 2), (1, 3)))).group_by(key=0).aggregate(
         total=fpstreams.agg.sum(1)
@@ -5242,18 +4970,14 @@ def test_tuple_group_sum_native_decline_is_not_retried_by_direct_list_fallback(
     assert calls == 1
 
 
-def test_tuple_group_sum_v1_memory_error_propagates_without_old_abi_retry(monkeypatch) -> None:
+def test_tuple_group_sum_native_memory_error_propagates(monkeypatch) -> None:
     """A real allocation failure is not an unsupported sentinel and must remain visible."""
     from fpstreams import _native
 
     def fail(*_arguments: object) -> object:
         raise MemoryError("native grouping allocation failed")
 
-    def unexpected_old_kernel(*_arguments: object) -> object:
-        raise AssertionError("a real v1 failure must not enter the old pair ABI")
-
-    monkeypatch.setattr(_native, "group_sum_i64_rows_v1", fail, raising=False)
-    monkeypatch.setattr(_native, "group_sum_i64_pairs", unexpected_old_kernel)
+    monkeypatch.setattr(_native, "group_sum_i64_rows", fail, raising=False)
 
     with pytest.raises(MemoryError, match="native grouping allocation failed"):
         fpstreams.rows([(1, 2)]).group_by(key=0).aggregate(total=fpstreams.agg.sum(1)).to_list()
@@ -5277,17 +5001,16 @@ def test_tuple_row_group_sum_native_guards_do_not_call_subclass_protocols() -> N
             type(self).index_calls += 1
             return int(self)
 
-    assert _native.group_sum_i64_pairs([Row((1, 2))], 0, 1) is None
-    assert _native.group_sum_i64_pairs([(Integer(1), 2)], 0, 1) is None
-    assert _native.group_sum_i64_pairs([(True, 2)], 0, 1) is None
-    assert _native.group_sum_i64_pairs([(1, 2**100)], 0, 1) is None
+    assert _native.group_sum_i64_rows([Row((1, 2))], 0, 1, "key", "total") is None
+    assert _native.group_sum_i64_rows([(Integer(1), 2)], 0, 1, "key", "total") is None
+    assert _native.group_sum_i64_rows([(True, 2)], 0, 1, "key", "total") is None
+    assert _native.group_sum_i64_rows([(1, 2**100)], 0, 1, "key", "total") is None
     assert Row.getitem_calls == 0
     assert Integer.index_calls == 0
 
 
 def test_tuple_group_sum_falls_back_when_native_extension_is_unavailable(monkeypatch) -> None:
     """The optional acceleration module must never be required for relational execution."""
-    import sys
 
     monkeypatch.delattr(fpstreams, "_native", raising=False)
     monkeypatch.setitem(sys.modules, "fpstreams._native", None)
@@ -5295,25 +5018,6 @@ def test_tuple_group_sum_falls_back_when_native_extension_is_unavailable(monkeyp
     assert fpstreams.rows(((1, 2), (1, 3), (2, 4))).group_by(key=0).aggregate(
         total=fpstreams.agg.sum(1)
     ).to_list() == [{"key": 1, "total": 5}, {"key": 2, "total": 4}]
-
-
-def test_record_group_sum_falls_back_when_an_older_extension_lacks_the_symbol(
-    monkeypatch,
-) -> None:
-    """An editable Python install remains compatible with an older optional wheel."""
-    from fpstreams import _native
-
-    monkeypatch.delattr(_native, "group_sum_i64_dict_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "group_sum_i64_dict_rows")
-
-    result = (
-        fpstreams.rows([{"key": 1, "value": 2}, {"key": 1, "value": 3}])
-        .group_by("key")
-        .aggregate(total=fpstreams.agg.sum("value"))
-        .to_list()
-    )
-
-    assert result == [{"key": 1, "total": 5}]
 
 
 @pytest.mark.parametrize("row_kind", ["tuple", "record"])
@@ -5327,19 +5031,18 @@ def test_group_sum_bypasses_native_while_any_failpoint_is_active(
         raise AssertionError("active failpoints must disable native grouping")
 
     if row_kind == "tuple":
-        symbols = ("group_sum_i64_rows_v1", "group_sum_i64_pairs")
+        symbol = "group_sum_i64_rows"
         grouped = (
             fpstreams.rows([(1, 2), (1, 3)]).group_by(key=0).aggregate(total=fpstreams.agg.sum(1))
         )
     else:
-        symbols = ("group_sum_i64_dict_rows_v1", "group_sum_i64_dict_rows")
+        symbol = "group_sum_i64_dict_rows"
         grouped = (
             fpstreams.rows([{"key": 1, "value": 2}, {"key": 1, "value": 3}])
             .group_by("key")
             .aggregate(total=fpstreams.agg.sum("value"))
         )
-    monkeypatch.setattr(_native, symbols[0], unexpected_native, raising=False)
-    monkeypatch.setattr(_native, symbols[1], unexpected_native)
+    monkeypatch.setattr(_native, symbol, unexpected_native)
 
     with failpoint("unrelated.transition", RuntimeError("unused")):
         assert grouped.to_list() == [{"key": 1, "total": 5}]
@@ -5459,8 +5162,8 @@ def test_join_planner_lowers_direct_row_expression_fields_without_renaming() -> 
 @pytest.mark.parametrize(
     ("validate", "direct_kernel"),
     [
-        ("m:1", "join_hashable_unique_direct_records_v1"),
-        ("m:m", "join_hashable_many_direct_records_v1"),
+        ("m:1", "join_hashable_unique_direct_records"),
+        ("m:m", "join_hashable_many_direct_records"),
     ],
 )
 def test_direct_row_field_join_routes_nonshared_same_fields_to_suffix_aware_native(
@@ -5472,7 +5175,6 @@ def test_direct_row_field_join_routes_nonshared_same_fields_to_suffix_aware_nati
     from fpstreams import _native
     from fpstreams.core.expressions.selectors import _direct_field
     from fpstreams.data.tabular.records import _as_record
-    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "payload": "left"}]
     right = (
@@ -5498,10 +5200,12 @@ def test_direct_row_field_join_routes_nonshared_same_fields_to_suffix_aware_nati
 
     monkeypatch.setattr(Source, "open", opened)
     monkeypatch.setattr(_native, direct_kernel, direct_result, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", forbidden, raising=False)
-    monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", forbidden, raising=False)
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", forbidden, raising=False)
-    monkeypatch.setattr(_native, "join_hashable_many_records_v1", forbidden, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", forbidden, raising=False)
+    monkeypatch.setattr(_native, "join_i64_many_dict_rows", forbidden, raising=False)
+    monkeypatch.setattr(
+        _native, "join_hashable_unique_exact_dict_records", forbidden, raising=False
+    )
+    monkeypatch.setattr(_native, "join_hashable_many_exact_dict_records", forbidden, raising=False)
 
     result = fpstreams.rows(left).join(right, on=col("id"), validate=validate).to_list()
 
@@ -5534,16 +5238,17 @@ def test_direct_row_field_join_uses_i64_when_physical_and_merge_semantics_match(
     def forbidden(*_arguments: object) -> None:
         raise AssertionError("a merge-compatible direct pair must prefer the i64 ABI")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v2", i64_result, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", forbidden, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", i64_result, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_direct_records_v1",
+        "join_hashable_unique_direct_records",
         forbidden,
         raising=False,
     )
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", forbidden, raising=False)
+    monkeypatch.setattr(
+        _native, "join_hashable_unique_exact_dict_records", forbidden, raising=False
+    )
 
     result = (
         fpstreams.rows(left)
@@ -5563,7 +5268,7 @@ def test_direct_row_field_join_uses_i64_when_physical_and_merge_semantics_match(
 def test_direct_row_field_join_old_wheel_falls_back_to_compiled_callable_abi(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A direct-v1 None from an older wheel falls back without losing the fast accessor."""
+    """A declined direct-field join falls back without losing the fast accessor."""
     from fpstreams import _native
     from fpstreams.core.expressions.selectors import _direct_field
 
@@ -5581,16 +5286,16 @@ def test_direct_row_field_join_old_wheel_falls_back_to_compiled_callable_abi(
         return expected
 
     def i64_forbidden(*_arguments: object) -> None:
-        raise AssertionError("logical id_right naming is incompatible with i64 v1")
+        raise AssertionError("logical id_right naming is incompatible with the integer join")
 
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_direct_records_v1",
+        "join_hashable_unique_direct_records",
         decline,
         raising=False,
     )
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", fallback, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", i64_forbidden, raising=False)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", fallback, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", i64_forbidden, raising=False)
 
     result = fpstreams.rows([{"id": 1}]).join(({"id": 1},), on=col("id"), validate="m:1").to_list()
 
@@ -5620,18 +5325,17 @@ def test_exact_record_join_to_list_runs_the_native_kernel(monkeypatch) -> None:
     def broad_forbidden(*_arguments: object) -> None:
         raise AssertionError("a successful direct-i64 join must not probe the hashable ABI")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v2", native_result, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", native_result, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", native_result, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_records_v1",
+        "join_hashable_unique_exact_dict_records",
         broad_forbidden,
         raising=False,
     )
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_records_v2",
+        "join_hashable_unique_records",
         broad_forbidden,
         raising=False,
     )
@@ -5647,8 +5351,8 @@ def test_exact_record_join_to_list_runs_the_native_kernel(monkeypatch) -> None:
     [
         (
             "m:1",
-            "join_i64_unique_dict_rows_v2",
-            "join_hashable_unique_records_v1",
+            "join_i64_unique_dict_rows",
+            "join_hashable_unique_exact_dict_records",
             ({"id": 1, "right": "R1"},),
             [
                 {"id": 1, "left": "L1", "right": "R1"},
@@ -5657,8 +5361,8 @@ def test_exact_record_join_to_list_runs_the_native_kernel(monkeypatch) -> None:
         ),
         (
             "m:m",
-            "join_i64_many_dict_rows_v1",
-            "join_hashable_many_records_v1",
+            "join_i64_many_dict_rows",
+            "join_hashable_many_exact_dict_records",
             ({"id": 1, "right": "R1"}, {"id": 1, "right": "R2"}),
             [
                 {"id": 1, "left": "L1", "right": "R1"},
@@ -5693,13 +5397,13 @@ def test_direct_field_join_i64_decline_keeps_exact_dict_on_canonical_path(
     def wrong_cardinality(*_arguments: object) -> None:
         raise AssertionError("a direct join decline must retain its cardinality")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
     monkeypatch.setattr(_native, narrow_name, decline, raising=False)
     monkeypatch.setattr(_native, broad_name, broad_forbidden, raising=False)
     other_cardinality = "many" if validate == "m:1" else "unique"
     monkeypatch.setattr(
         _native,
-        f"join_hashable_{other_cardinality}_records_v1",
+        f"join_hashable_{other_cardinality}_exact_dict_records",
         wrong_cardinality,
         raising=False,
     )
@@ -5720,15 +5424,15 @@ def test_direct_field_join_i64_decline_keeps_exact_dict_on_canonical_path(
         (
             "mappingproxy",
             "m:1",
-            "join_i64_unique_dict_rows_v1",
-            "join_hashable_unique_direct_records_v1",
+            "join_i64_unique_dict_rows",
+            "join_hashable_unique_direct_records",
             "mappingproxy",
         ),
         (
             "nominal",
             "m:m",
-            "join_i64_many_dict_rows_v1",
-            "join_hashable_many_direct_records_v1",
+            "join_i64_many_dict_rows",
+            "join_hashable_many_direct_records",
             "Record",
         ),
     ],
@@ -5742,7 +5446,6 @@ def test_direct_field_mapping_join_i64_decline_uses_direct_exact_type_token(
     expected_token: str,
 ) -> None:
     """Direct Mapping fields retain exact-type preflight and real left-join output."""
-    from collections.abc import Mapping
     from types import MappingProxyType
 
     from fpstreams import _native
@@ -5783,15 +5486,18 @@ def test_direct_field_mapping_join_i64_decline_uses_direct_exact_type_token(
     def callback_forbidden(*_arguments: object) -> None:
         raise AssertionError("direct Mapping fields must not use callback ABIs")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
     monkeypatch.setattr(_native, narrow_name, decline, raising=False)
     monkeypatch.setattr(_native, broad_name, tracked_broad, raising=False)
     cardinality = "many" if validate == "m:m" else "unique"
     monkeypatch.setattr(
-        _native, f"join_hashable_{cardinality}_records_v1", callback_forbidden, raising=False
+        _native,
+        f"join_hashable_{cardinality}_exact_dict_records",
+        callback_forbidden,
+        raising=False,
     )
     monkeypatch.setattr(
-        _native, f"join_hashable_{cardinality}_records_v2", callback_forbidden, raising=False
+        _native, f"join_hashable_{cardinality}_records", callback_forbidden, raising=False
     )
 
     result = fpstreams.rows(left).join(right, on="id", how="left", validate=validate).to_list()
@@ -5826,13 +5532,13 @@ def test_direct_field_mapping_join_i64_decline_uses_direct_exact_type_token(
     [
         (
             "m:1",
-            "join_i64_unique_dict_rows_v1",
-            "join_hashable_unique_direct_records_v1",
+            "join_i64_unique_dict_rows",
+            "join_hashable_unique_direct_records",
         ),
         (
             "m:m",
-            "join_i64_many_dict_rows_v1",
-            "join_hashable_many_direct_records_v1",
+            "join_i64_many_dict_rows",
+            "join_hashable_many_direct_records",
         ),
     ],
 )
@@ -5869,7 +5575,7 @@ def test_direct_field_mapping_join_prefers_the_direct_field_abi(
     monkeypatch.setattr(_native, direct_name, direct, raising=False)
     monkeypatch.setattr(
         _native,
-        f"join_hashable_{cardinality}_records_v2",
+        f"join_hashable_{cardinality}_records",
         callback_forbidden,
     )
 
@@ -5889,12 +5595,11 @@ def test_direct_field_mappingproxy_snapshot_emits_no_gc_or_types_import_audit_ev
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The native proxy snapshot uses a stable type slot without audited introspection."""
-    import sys
     from types import MappingProxyType
 
     from fpstreams import _native
 
-    native = _native.join_hashable_unique_direct_records_v1
+    native = _native.join_hashable_unique_direct_records
     calls = 0
 
     def tracked(*arguments: object) -> object:
@@ -5902,7 +5607,7 @@ def test_direct_field_mappingproxy_snapshot_emits_no_gc_or_types_import_audit_ev
         calls += 1
         return native(*arguments)
 
-    monkeypatch.setattr(_native, "join_hashable_unique_direct_records_v1", tracked)
+    monkeypatch.setattr(_native, "join_hashable_unique_direct_records", tracked)
     observed: list[str] = []
     active = True
 
@@ -5930,7 +5635,7 @@ def test_direct_field_mappingproxy_snapshot_emits_no_gc_or_types_import_audit_ev
     assert observed == []
 
 
-def test_direct_field_mapping_old_wheel_uses_the_callback_v2_fallback(
+def test_direct_field_mapping_old_wheel_uses_the_callback_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A wheel without the new symbol retains the guarded generated-selector path."""
@@ -5938,19 +5643,19 @@ def test_direct_field_mapping_old_wheel_uses_the_callback_v2_fallback(
 
     from fpstreams import _native
 
-    native_v2 = _native.join_hashable_unique_records_v2
+    native_result = _native.join_hashable_unique_records
     calls: list[tuple[object, ...]] = []
 
     def decline(*_arguments: object) -> None:
         return None
 
-    def tracked_v2(*arguments: object) -> object:
+    def tracked_native(*arguments: object) -> object:
         calls.append(arguments)
-        return native_v2(*arguments)
+        return native_result(*arguments)
 
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", decline)
-    monkeypatch.delattr(_native, "join_hashable_unique_direct_records_v1")
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v2", tracked_v2)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", decline)
+    monkeypatch.delattr(_native, "join_hashable_unique_direct_records")
+    monkeypatch.setattr(_native, "join_hashable_unique_records", tracked_native)
     left = [MappingProxyType({"id": "a", "left": "L"})]
     right = (MappingProxyType({"id": "a", "right": "R"}),)
 
@@ -5965,15 +5670,14 @@ def test_direct_field_mapping_old_wheel_uses_the_callback_v2_fallback(
 @pytest.mark.parametrize(
     "kernel_name",
     [
-        "join_hashable_unique_direct_records_v1",
-        "join_hashable_many_direct_records_v1",
+        "join_hashable_unique_direct_records",
+        "join_hashable_many_direct_records",
     ],
 )
 def test_direct_field_mapping_abi_rejects_invalid_shapes_without_protocol_effects(
     kernel_name: str,
 ) -> None:
     """Every ABI decline completes before record iteration or subscription begins."""
-    from collections.abc import Mapping
 
     from fpstreams import _native
 
@@ -6031,9 +5735,9 @@ def test_direct_field_join_missing_i64_symbol_keeps_exact_dict_fallback_canonica
     def broad_forbidden(*_arguments: object) -> None:
         raise AssertionError("an old wheel must use canonical exact-dict fallback")
 
-    monkeypatch.delattr(_native, "join_i64_unique_dict_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "record_join_v1_max_fields", raising=False)
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", broad_forbidden)
+    monkeypatch.delattr(_native, "join_i64_unique_dict_rows", raising=False)
+    monkeypatch.delattr(_native, "record_join_max_fields", raising=False)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", broad_forbidden)
 
     result = fpstreams.rows(left).join(right, on="id", validate="m:1").to_list()
 
@@ -6045,7 +5749,7 @@ def test_direct_field_join_missing_hashable_symbol_falls_back_canonically(
     monkeypatch: pytest.MonkeyPatch,
     record_kind: str,
 ) -> None:
-    """Missing v1/v2 broad symbols are an unsupported-shape signal, not a data error."""
+    """Unavailable callback kernels are an unsupported-shape signal, not a data error."""
     from types import MappingProxyType
 
     from fpstreams import _native
@@ -6057,15 +5761,17 @@ def test_direct_field_join_missing_hashable_symbol_falls_back_canonically(
     def decline(*_arguments: object) -> None:
         return None
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", decline, raising=False)
     monkeypatch.delattr(
         _native,
-        f"join_hashable_unique_records_v{1 if record_kind == 'dict' else 2}",
+        "join_hashable_unique_exact_dict_records"
+        if record_kind == "dict"
+        else "join_hashable_unique_records",
         raising=False,
     )
     if record_kind == "mappingproxy":
-        monkeypatch.delattr(_native, "join_hashable_unique_direct_records_v1", raising=False)
+        monkeypatch.delattr(_native, "join_hashable_unique_direct_records", raising=False)
 
     result = fpstreams.rows(left).join(right, on="id", how="left", validate="m:1").to_list()
 
@@ -6079,7 +5785,6 @@ def test_direct_field_mapping_hashable_decline_does_not_replay_mapping_callbacks
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Both speculative declines happen before Mapping subscription and canonical replay."""
-    from collections.abc import Mapping
 
     from fpstreams import _native
 
@@ -6103,8 +5808,8 @@ def test_direct_field_mapping_hashable_decline_does_not_replay_mapping_callbacks
     class Unlisted(Record):
         pass
 
-    native_direct = _native.join_hashable_unique_direct_records_v1
-    native_v2 = _native.join_hashable_unique_records_v2
+    native_direct = _native.join_hashable_unique_direct_records
+    native_result = _native.join_hashable_unique_records
     direct_calls = 0
     callback_calls = 0
 
@@ -6113,10 +5818,10 @@ def test_direct_field_mapping_hashable_decline_does_not_replay_mapping_callbacks
         direct_calls += 1
         return native_direct(*arguments)
 
-    def tracked_v2(*arguments: object) -> object:
+    def tracked_native(*arguments: object) -> object:
         nonlocal callback_calls
         callback_calls += 1
-        return native_v2(*arguments)
+        return native_result(*arguments)
 
     def run(engine: str) -> tuple[list[dict[str, object]], list[str]]:
         events.clear()
@@ -6130,8 +5835,8 @@ def test_direct_field_mapping_hashable_decline_does_not_replay_mapping_callbacks
             query = query.with_engine("python")
         return query.to_list(), events.copy()
 
-    monkeypatch.setattr(_native, "join_hashable_unique_direct_records_v1", tracked_direct)
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v2", tracked_v2)
+    monkeypatch.setattr(_native, "join_hashable_unique_direct_records", tracked_direct)
+    monkeypatch.setattr(_native, "join_hashable_unique_records", tracked_native)
     expected, expected_events = run("python")
     actual, actual_events = run("auto")
 
@@ -6148,12 +5853,11 @@ def test_direct_field_mapping_live_replacement_restores_canonical_record_protoco
     replacement_kind: str,
 ) -> None:
     """A snapshot callback cannot make a later direct row bypass canonical conversion."""
-    from collections.abc import Mapping
 
     from fpstreams import _native
 
     cardinality = "unique" if validate == "m:1" else "many"
-    kernel_name = f"join_hashable_{cardinality}_direct_records_v1"
+    kernel_name = f"join_hashable_{cardinality}_direct_records"
     native_kernel = getattr(_native, kernel_name)
     native_calls = 0
 
@@ -6247,7 +5951,7 @@ def test_direct_field_mapping_hashable_path_preserves_canonical_selection_error(
 
     from fpstreams import _native
 
-    native_direct = _native.join_hashable_unique_direct_records_v1
+    native_direct = _native.join_hashable_unique_direct_records
     native_calls = 0
 
     def tracked_direct(*arguments: object) -> object:
@@ -6255,7 +5959,7 @@ def test_direct_field_mapping_hashable_path_preserves_canonical_selection_error(
         native_calls += 1
         return native_direct(*arguments)
 
-    monkeypatch.setattr(_native, "join_hashable_unique_direct_records_v1", tracked_direct)
+    monkeypatch.setattr(_native, "join_hashable_unique_direct_records", tracked_direct)
     left = [MappingProxyType({"left": "missing id"})]
     right = (MappingProxyType({"id": 1, "right": "R"}),)
 
@@ -6284,7 +5988,6 @@ def test_direct_field_mapping_abi_translates_only_selector_boundary_errors(
     error_type: type[Exception], wrapped: bool
 ) -> None:
     """Snapshot effects stay ordered and only canonical lookup failures are translated."""
-    from collections.abc import Mapping
     from types import MappingProxyType
 
     events: list[str] = []
@@ -6334,7 +6037,6 @@ def test_direct_field_mapping_abi_translates_only_selector_boundary_errors(
 
 def test_direct_field_mapping_abi_does_not_translate_snapshot_errors() -> None:
     """An adapter failure precedes field selection and propagates without remapping."""
-    from collections.abc import Mapping
     from types import MappingProxyType
 
     events: list[str] = []
@@ -6362,7 +6064,6 @@ def test_direct_field_mapping_abi_does_not_translate_snapshot_errors() -> None:
 
 def test_callable_mapping_join_preserves_dict_constructor_dispatch() -> None:
     """Nominal Mapping snapshots retain keys probing and iterable-pair fallback semantics."""
-    from collections.abc import Mapping
 
     events: list[str] = []
 
@@ -6440,7 +6141,6 @@ def test_callable_mapping_join_preserves_dict_constructor_dispatch() -> None:
 @pytest.mark.parametrize("key_kind", ["list", "dict", "set", "bytearray", "disabled", "inherited"])
 def test_mapping_many_native_paths_preserve_canonical_unhashable_key_error(key_kind: str) -> None:
     """Native callable and generated direct keys retain the m:m Python error boundary."""
-    from collections.abc import Mapping
 
     events: list[str] = []
 
@@ -6583,18 +6283,18 @@ def test_eager_callable_join_is_visible_to_the_guarded_planner(validate: str) ->
     assert streaming.root.native_callable_many is False
 
 
-def test_callable_unique_join_v2_is_exported_by_current_native_module() -> None:
+def test_callable_unique_join_is_exported_by_current_native_module() -> None:
     """The current wheel exposes the exact-type-token callback ABI."""
     from fpstreams import _native
 
-    assert callable(getattr(_native, "join_hashable_unique_records_v2", None))
+    assert callable(getattr(_native, "join_hashable_unique_records", None))
 
 
 def test_standard_namedtuple_snapshot_factory_is_exported_by_current_native_module() -> None:
     """The current wheel exposes the guarded callable adapter factory."""
     from fpstreams import _native
 
-    assert callable(getattr(_native, "standard_namedtuple_record_adapter_v1", None))
+    assert callable(getattr(_native, "standard_namedtuple_record_adapter", None))
 
 
 def test_standard_namedtuple_snapshot_factory_exposes_live_guard_arity() -> None:
@@ -6603,7 +6303,7 @@ def test_standard_namedtuple_snapshot_factory_exposes_live_guard_arity() -> None
 
     from fpstreams import _native
 
-    assert tuple(signature(_native.standard_namedtuple_record_adapter_v1).parameters) == (
+    assert tuple(signature(_native.standard_namedtuple_record_adapter).parameters) == (
         "record_types",
         "fallback_adapter",
         "get_cache_token",
@@ -6620,8 +6320,8 @@ def test_callable_many_join_versions_are_exported_by_current_native_module() -> 
     """The current wheel exposes exact-dict and exact-type-token many callback ABIs."""
     from fpstreams import _native
 
-    assert callable(getattr(_native, "join_hashable_many_records_v1", None))
-    assert callable(getattr(_native, "join_hashable_many_records_v2", None))
+    assert callable(getattr(_native, "join_hashable_many_exact_dict_records", None))
+    assert callable(getattr(_native, "join_hashable_many_records", None))
 
 
 @pytest.mark.parametrize("validate", ["m:1", "m:m"])
@@ -6652,11 +6352,13 @@ def test_callable_join_to_list_runs_the_native_kernel(monkeypatch, validate: str
 
     monkeypatch.setattr(Source, "open", forbidden)
     kind = "many" if validate == "m:m" else "unique"
-    monkeypatch.setattr(_native, f"join_hashable_{kind}_records_v1", native_result, raising=False)
+    monkeypatch.setattr(
+        _native, f"join_hashable_{kind}_exact_dict_records", native_result, raising=False
+    )
     alternative = (
-        "join_hashable_unique_records_v1"
+        "join_hashable_unique_exact_dict_records"
         if validate == "m:m"
-        else "join_hashable_unique_records_v2"
+        else "join_hashable_unique_records"
     )
     monkeypatch.setattr(_native, alternative, forbidden, raising=False)
     result = (
@@ -6696,8 +6398,8 @@ def test_callable_many_join_old_native_falls_back_without_selector_replay(
         events.append(f"right:{row['id']}")
         return row["id"]
 
-    monkeypatch.delattr(_native, "join_hashable_many_records_v1", raising=False)
-    monkeypatch.delattr(_native, "join_hashable_many_records_v2", raising=False)
+    monkeypatch.delattr(_native, "join_hashable_many_exact_dict_records", raising=False)
+    monkeypatch.delattr(_native, "join_hashable_many_records", raising=False)
     result = (
         fpstreams.rows([{"id": 1, "left": 10}])
         .join(
@@ -6717,8 +6419,8 @@ def test_callable_many_join_old_native_falls_back_without_selector_replay(
 
 
 @pytest.mark.parametrize("validate", ["m:1", "m:m"])
-def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, validate: str) -> None:
-    """Mappingproxy joins admit only the selected v2 ABI with its exact type token."""
+def test_callable_join_mappingproxy_uses_exact_type_token(monkeypatch, validate: str) -> None:
+    """Mappingproxy joins admit only the selected kernel with its exact type token."""
     from types import MappingProxyType
 
     from fpstreams import _native
@@ -6735,7 +6437,7 @@ def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, valida
             MappingProxyType({"id": 1, "right": "R2"}),
         )
         left_field = right_field = "id"
-    expected = [{"native_many_v2" if validate == "m:m" else "native_v2": True}]
+    expected = [{"native_many" if validate == "m:m" else "native_result": True}]
     calls: list[tuple[object, ...]] = []
 
     def left_key(row: object) -> object:
@@ -6747,7 +6449,7 @@ def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, valida
     if validate == "m:m":
         right_key = left_key
 
-    def native_v2(*arguments: object) -> list[dict[str, bool]]:
+    def native_result(*arguments: object) -> list[dict[str, bool]]:
         calls.append(arguments)
         return expected
 
@@ -6755,11 +6457,11 @@ def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, valida
         raise AssertionError("mapping joins must not call another callable ABI")
 
     kind = "many" if validate == "m:m" else "unique"
-    monkeypatch.setattr(_native, f"join_hashable_{kind}_records_v1", forbidden)
+    monkeypatch.setattr(_native, f"join_hashable_{kind}_exact_dict_records", forbidden)
     if validate == "m:m":
-        monkeypatch.setattr(_native, "join_hashable_unique_records_v1", forbidden)
-        monkeypatch.setattr(_native, "join_hashable_unique_records_v2", forbidden)
-    monkeypatch.setattr(_native, f"join_hashable_{kind}_records_v2", native_v2, raising=False)
+        monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", forbidden)
+        monkeypatch.setattr(_native, "join_hashable_unique_records", forbidden)
+    monkeypatch.setattr(_native, f"join_hashable_{kind}_records", native_result, raising=False)
     result = (
         fpstreams.rows(left)
         .join(right, left_on=left_key, right_on=right_key, validate=validate)
@@ -6788,7 +6490,7 @@ def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, valida
     [
         pytest.param(
             "m:1",
-            "join_hashable_unique_records_v2",
+            "join_hashable_unique_records",
             [[("id", 1), ("payload", "L"), ("id", 1), ("payload", "R1")]],
             [
                 "iter:right-normal",
@@ -6837,7 +6539,7 @@ def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, valida
         ),
         pytest.param(
             "m:m",
-            "join_hashable_many_records_v2",
+            "join_hashable_many_records",
             [
                 [("id", 1), ("payload", "L"), ("id", 1), ("payload", "R1")],
                 [("id", 1), ("payload", "L"), ("id_right", 1), ("payload_right", "R2")],
@@ -6897,7 +6599,7 @@ def test_callable_join_mappingproxy_uses_v2_exact_type_token(monkeypatch, valida
         ),
     ],
 )
-def test_callable_mapping_v2_preserves_protocol_sensitive_field_trace(
+def test_callable_mapping_preserves_protocol_sensitive_field_trace(
     monkeypatch: pytest.MonkeyPatch,
     record_kind: str,
     validate: str,
@@ -6906,7 +6608,6 @@ def test_callable_mapping_v2_preserves_protocol_sensitive_field_trace(
     expected_events: list[str],
 ) -> None:
     """Native target planning and merge lookups retain canonical field-key callbacks."""
-    from collections.abc import Mapping
     from types import MappingProxyType
 
     from fpstreams import _native
@@ -7019,11 +6720,11 @@ def test_callable_mapping_v2_preserves_protocol_sensitive_field_trace(
 @pytest.mark.parametrize(
     ("validate", "kernel_name"),
     [
-        pytest.param("m:1", "join_hashable_unique_records_v2", id="unique"),
-        pytest.param("m:m", "join_hashable_many_records_v2", id="many"),
+        pytest.param("m:1", "join_hashable_unique_records", id="unique"),
+        pytest.param("m:m", "join_hashable_many_records", id="many"),
     ],
 )
-def test_callable_mapping_v2_cached_plan_skips_sparse_right_fields(
+def test_callable_mapping_cached_plan_skips_sparse_right_fields(
     monkeypatch: pytest.MonkeyPatch,
     validate: str,
     kernel_name: str,
@@ -7043,11 +6744,13 @@ def test_callable_mapping_v2_cached_plan_skips_sparse_right_fields(
         assert result is not None
         return result
 
-    def v1_forbidden(*_arguments: object) -> None:
-        raise AssertionError("Mapping rows require the exact-type-token v2 ABI")
+    def exact_dict_forbidden(*_arguments: object) -> None:
+        raise AssertionError("Mapping rows require the kernel with exact type tokens")
 
     monkeypatch.setattr(_native, kernel_name, tracked)
-    monkeypatch.setattr(_native, kernel_name.replace("_v2", "_v1"), v1_forbidden)
+    monkeypatch.setattr(
+        _native, kernel_name.replace("_records", "_exact_dict_records"), exact_dict_forbidden
+    )
 
     left = [
         MappingProxyType({"id": 1, "left": "L1"}),
@@ -7091,9 +6794,9 @@ def test_callable_mapping_v2_cached_plan_skips_sparse_right_fields(
 
 @pytest.mark.parametrize(
     "kernel_name",
-    ["join_hashable_unique_records_v2", "join_hashable_many_records_v2"],
+    ["join_hashable_unique_records", "join_hashable_many_records"],
 )
-def test_callable_mapping_v2_seen_columns_keeps_later_equal_str_subclass_observable(
+def test_callable_mapping_seen_columns_keeps_later_equal_str_subclass_observable(
     kernel_name: str,
 ) -> None:
     """Union dedup cannot hide a later non-exact field from the lookup guard."""
@@ -7152,11 +6855,10 @@ def test_callable_mapping_v2_seen_columns_keeps_later_equal_str_subclass_observa
 
 @pytest.mark.parametrize(
     "kernel_name",
-    ["join_hashable_unique_records_v2", "join_hashable_many_records_v2"],
+    ["join_hashable_unique_records", "join_hashable_many_records"],
 )
-def test_callable_v2_custom_adapter_keeps_right_lookup_observable(kernel_name: str) -> None:
+def test_callable_custom_adapter_keeps_right_lookup_observable(kernel_name: str) -> None:
     """An untrusted adapter cannot enable the private exact-string lookup shortcut."""
-    from collections.abc import Mapping
 
     from fpstreams import _native
 
@@ -7221,9 +6923,9 @@ def test_callable_v2_custom_adapter_keeps_right_lookup_observable(kernel_name: s
 
 @pytest.mark.parametrize(
     "kernel_name",
-    ["join_hashable_unique_records_v1", "join_hashable_many_records_v1"],
+    ["join_hashable_unique_exact_dict_records", "join_hashable_many_exact_dict_records"],
 )
-def test_callable_v1_live_replacement_rechecks_snapshot_ownership(kernel_name: str) -> None:
+def test_callable_exact_dict_live_replacement_rechecks_snapshot_ownership(kernel_name: str) -> None:
     """An earlier selector may invalidate exact-dict preflight for a later right row."""
     from fpstreams import _native
 
@@ -7288,13 +6990,16 @@ def test_callable_join_live_replacement_restores_canonical_record_protocol(  # n
     replacement_kind: str,
 ) -> None:
     """A callback-replaced future row must use canonical record conversion before selection."""
-    from collections.abc import Mapping
 
     from fpstreams import _native
 
     cardinality = "unique" if validate == "m:1" else "many"
     version = 1 if record_kind == "dict" else 2
-    kernel_name = f"join_hashable_{cardinality}_records_v{version}"
+    kernel_name = (
+        f"join_hashable_{cardinality}_exact_dict_records"
+        if version == 1
+        else f"join_hashable_{cardinality}_records"
+    )
     native_kernel = getattr(_native, kernel_name)
     native_calls = 0
 
@@ -7400,15 +7105,14 @@ def test_native_mapping_join_rechecks_live_mro_without_replay(  # noqa: C901
     mutation_row: str,
 ) -> None:
     """The same exact row type stops being a Mapping after its retained MRO changes."""
-    from collections.abc import Mapping
 
     from fpstreams import _native
 
     cardinality = "unique" if validate == "m:1" else "many"
     kernel_name = (
-        f"join_hashable_{cardinality}_records_v2"
+        f"join_hashable_{cardinality}_records"
         if selector_kind == "callable"
-        else f"join_hashable_{cardinality}_direct_records_v1"
+        else f"join_hashable_{cardinality}_direct_records"
     )
     native_kernel = getattr(_native, kernel_name)
     calls: list[tuple[object, ...]] = []
@@ -7537,27 +7241,27 @@ def test_native_mapping_join_rechecks_live_mro_without_replay(  # noqa: C901
     assert token_mro is not automatic_type.__mro__
 
 
-def test_callable_namedtuple_v2_preserves_dynamic_fields_protocol_trace(
+def test_callable_namedtuple_preserves_dynamic_fields_protocol_trace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A standard NamedTuple keeps canonical live ``_fields`` protocol callbacks in v2."""
+    """A standard NamedTuple keeps canonical live ``_fields`` protocol callbacks at runtime."""
     from collections import namedtuple
 
     from fpstreams import _native
     from fpstreams.data.tabular.records import _as_record
 
-    native = _native.join_hashable_unique_records_v2
+    native = _native.join_hashable_unique_records
     calls: list[tuple[object, ...]] = []
 
     def tracked(*arguments: object) -> object:
         calls.append(arguments)
         return native(*arguments)
 
-    def v1_forbidden(*_arguments: object) -> None:
-        raise AssertionError("NamedTuple rows require v2 exact-type preflight")
+    def exact_dict_forbidden(*_arguments: object) -> None:
+        raise AssertionError("NamedTuple rows require exact-type preflight")
 
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v2", tracked)
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", v1_forbidden)
+    monkeypatch.setattr(_native, "join_hashable_unique_records", tracked)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", exact_dict_forbidden)
 
     def run(
         engine: str,
@@ -7650,7 +7354,6 @@ def test_callable_namedtuple_v2_preserves_dynamic_fields_protocol_trace(
 def test_callable_namedtuple_adapter_deopts_for_live_replacement_type(validate: str) -> None:
     """A selector replacing a future row must restore canonical protocol priority."""
     from collections import namedtuple
-    from collections.abc import Mapping
 
     def run(engine: str) -> tuple[list[dict[str, object]], list[str]]:
         events: list[str] = []
@@ -7706,7 +7409,7 @@ def test_callable_namedtuple_adapter_deopts_for_live_replacement_type(validate: 
 def test_standard_namedtuple_adapter_deopts_when_protocol_priority_changes() -> None:
     """ABC registration and dataclass markers return the fast adapter to canonical conversion."""
     from collections import namedtuple
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
 
     from fpstreams.data.tabular.records import _as_record
     from fpstreams.engine.execution.relational import _make_standard_namedtuple_record_adapter
@@ -7758,7 +7461,13 @@ def test_direct_field_namedtuple_join_stays_on_attribute_selection(
         raise AssertionError("direct NamedTuple joins must stay outside callable native ABIs")
 
     for version in (1, 2):
-        monkeypatch.setattr(_native, f"join_hashable_unique_records_v{version}", forbidden)
+        monkeypatch.setattr(
+            _native,
+            "join_hashable_unique_exact_dict_records"
+            if version == 1
+            else "join_hashable_unique_records",
+            forbidden,
+        )
 
     result = (
         fpstreams.rows([Left(1, "L1"), Left(2, "L2")])
@@ -7775,17 +7484,17 @@ def test_direct_field_namedtuple_join_stays_on_attribute_selection(
 @pytest.mark.parametrize(
     ("validate", "kernel_name", "right_values"),
     [
-        ("m:1", "join_hashable_unique_records_v2", ((1, "R1"),)),
-        ("m:m", "join_hashable_many_records_v2", ((1, "R1"), (1, "R2"))),
+        ("m:1", "join_hashable_unique_records", ((1, "R1"),)),
+        ("m:m", "join_hashable_many_records", ((1, "R1"), (1, "R2"))),
     ],
 )
-def test_callable_namedtuple_join_uses_v2_with_guarded_record_adapter(
+def test_callable_namedtuple_join_uses_with_guarded_record_adapter(
     monkeypatch: pytest.MonkeyPatch,
     validate: str,
     kernel_name: str,
     right_values: tuple[tuple[int, str], ...],
 ) -> None:
-    """Exact NamedTuple sources use v2 through a live, protocol-invalidating record adapter."""
+    """Named tuples use the native join with an adapter that rechecks live field protocols."""
     from typing import NamedTuple
 
     from fpstreams import _native
@@ -7821,7 +7530,7 @@ def test_callable_namedtuple_join_uses_v2_with_guarded_record_adapter(
         .to_list()
     )
     native = getattr(_native, kernel_name)
-    adapter_factory = _native.standard_namedtuple_record_adapter_v1
+    adapter_factory = _native.standard_namedtuple_record_adapter
     calls: list[tuple[object, ...]] = []
     adapters: list[object] = []
 
@@ -7834,19 +7543,19 @@ def test_callable_namedtuple_join_uses_v2_with_guarded_record_adapter(
         adapters.append(adapter)
         return adapter
 
-    def v1_forbidden(*_arguments: object) -> None:
-        raise AssertionError("NamedTuple rows require v2 exact-type preflight")
+    def exact_dict_forbidden(*_arguments: object) -> None:
+        raise AssertionError("NamedTuple rows require exact-type preflight")
 
     monkeypatch.setattr(_native, kernel_name, tracked)
     monkeypatch.setattr(
         _native,
-        "standard_namedtuple_record_adapter_v1",
+        "standard_namedtuple_record_adapter",
         tracked_factory,
     )
     monkeypatch.setattr(
         _native,
-        kernel_name.replace("_v2", "_v1"),
-        v1_forbidden,
+        kernel_name.replace("_records", "_exact_dict_records"),
+        exact_dict_forbidden,
     )
 
     automatic = (
@@ -7875,7 +7584,6 @@ def test_namedtuple_snapshot_factory_receives_closed_guard_capabilities(
 ) -> None:
     """Python supplies exact types, fallback, ABC guard, and canonical `_asdict` code once."""
     from collections import namedtuple
-    from collections.abc import Mapping
     from types import CodeType
     from typing import NamedTuple
 
@@ -7909,11 +7617,11 @@ def test_namedtuple_snapshot_factory_receives_closed_guard_capabilities(
 
     monkeypatch.setattr(
         _native,
-        "standard_namedtuple_record_adapter_v1",
+        "standard_namedtuple_record_adapter",
         factory,
         raising=False,
     )
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v2", kernel)
+    monkeypatch.setattr(_native, "join_hashable_unique_records", kernel)
 
     def select(row: object) -> object:
         return row.id  # type: ignore[attr-defined]
@@ -7949,10 +7657,9 @@ def test_namedtuple_snapshot_factory_receives_closed_guard_capabilities(
 
 def test_namedtuple_snapshot_emits_no_dynamic_code_or_function_code_audit_events() -> None:
     """Adapter admission and row guards avoid observable code compilation/introspection."""
-    import sys
     from typing import NamedTuple
 
-    from fpstreams.engine.execution import relational as _relational  # noqa: F401
+    from fpstreams.engine.execution import relational  # noqa: F401
 
     class Left(NamedTuple):
         id: int
@@ -7994,7 +7701,6 @@ def test_namedtuple_snapshot_emits_no_dynamic_code_or_function_code_audit_events
 def _require_native_namedtuple_snapshot(adapter: object, fallback: object) -> None:
     if adapter is not fallback:
         return
-    import sys
 
     is_gil_enabled = getattr(sys, "_is_gil_enabled", None)
     if callable(is_gil_enabled) and not is_gil_enabled():
@@ -8004,14 +7710,13 @@ def _require_native_namedtuple_snapshot(adapter: object, fallback: object) -> No
 
 def test_standard_namedtuple_adapter_stays_disabled_without_the_gil() -> None:
     """The guarded native adapter must decline on free-threaded CPython."""
-    import sys
 
     if getattr(sys, "_is_gil_enabled", lambda: True)():
         pytest.skip("requires a free-threaded interpreter")
 
     from fpstreams import _native
 
-    assert _native.standard_namedtuple_record_adapter_v1(*(None,) * 9) is None
+    assert _native.standard_namedtuple_record_adapter(*(None,) * 9) is None
 
 
 def test_namedtuple_snapshot_keeps_native_capability_opaque() -> None:
@@ -8080,7 +7785,7 @@ def test_namedtuple_snapshot_state_exposes_cycles_to_python_gc() -> None:
 def test_namedtuple_adapters_follow_mapping_subclasshook_without_abc_token_change() -> None:
     """Clearing ABC caches can change Mapping priority without advancing the global token."""
     from abc import get_cache_token
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
     from typing import NamedTuple
 
     from fpstreams import _native
@@ -8132,7 +7837,6 @@ def test_namedtuple_adapters_follow_mapping_subclasshook_without_abc_token_chang
 
 def test_namedtuple_snapshot_rechecks_asdict_closure_after_mapping_subclasshook() -> None:
     """A false Mapping hook may mutate `_asdict` closure before canonical conversion."""
-    from collections.abc import Mapping
     from typing import NamedTuple
 
     from fpstreams import _native
@@ -8196,7 +7900,7 @@ def test_namedtuple_snapshot_rechecks_asdict_closure_after_mapping_subclasshook(
 
 def test_namedtuple_snapshot_mapping_hook_shares_prefetched_converter() -> None:
     """A true Mapping hook mutating converter code is seen by canonical and native paths."""
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
     from typing import NamedTuple
 
     from fpstreams import _native
@@ -8265,7 +7969,7 @@ def test_namedtuple_snapshot_mapping_hook_rebind_uses_prefetched_continuations(
     mapping_result: bool,
 ) -> None:
     """A hook rebind affects the next row, not the current canonical/native conversion."""
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable
     from typing import NamedTuple
 
     from fpstreams import _native
@@ -8377,9 +8081,7 @@ def test_namedtuple_snapshot_empty_closure_cell_uses_canonical_name_error() -> N
 
 
 @pytest.mark.parametrize("validate", ["m:1", "m:m"])
-def test_callable_join_v2_unlisted_type_declines_before_callbacks(
-    monkeypatch, validate: str
-) -> None:
+def test_callable_join_unlisted_type_declines_before_callbacks(monkeypatch, validate: str) -> None:
     """A later unlisted nominal Mapping type declines before selector ownership."""
     from fpstreams import _native
 
@@ -8402,8 +8104,8 @@ def test_callable_join_v2_unlisted_type_declines_before_callbacks(
     events: list[str] = []
     native_calls = 0
     kind = "many" if validate == "m:m" else "unique"
-    symbol = f"join_hashable_{kind}_records_v2"
-    native_v2 = getattr(_native, symbol)
+    symbol = f"join_hashable_{kind}_records"
+    native_result = getattr(_native, symbol)
 
     def select(row: Mapping[str, object]) -> object:
         if validate == "m:m":
@@ -8413,12 +8115,12 @@ def test_callable_join_v2_unlisted_type_declines_before_callbacks(
         events.append(f"select:{value}")
         return value
 
-    def tracked_v2(*arguments: object) -> object:
+    def tracked_native(*arguments: object) -> object:
         nonlocal native_calls
         native_calls += 1
-        return native_v2(*arguments)
+        return native_result(*arguments)
 
-    monkeypatch.setattr(_native, symbol, tracked_v2)
+    monkeypatch.setattr(_native, symbol, tracked_native)
     right = (
         (Record({"id": 1, "right": "first"}), Unlisted({"id": 1, "right": "second"}))
         if validate == "m:m"
@@ -8462,8 +8164,8 @@ def test_callable_many_join_native_decline_runs_canonical_selectors_once(monkeyp
     def forbidden(*_arguments: object) -> None:
         raise AssertionError("a many decline must not probe the unique callable ABI")
 
-    monkeypatch.setattr(_native, "join_hashable_many_records_v1", decline)
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", forbidden)
+    monkeypatch.setattr(_native, "join_hashable_many_exact_dict_records", decline)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", forbidden)
     result = (
         fpstreams.rows([{"id": 1, "left": 10}])
         .join(
@@ -8509,20 +8211,21 @@ def test_join_native_errors_propagate_without_opening_sources(
     monkeypatch.setattr(Source, "open", forbidden)
     if selector_kind == "callable":
         kind = "many" if validate == "m:m" else "unique"
-        monkeypatch.setattr(_native, f"join_hashable_{kind}_records_v1", fail, raising=False)
+        monkeypatch.setattr(
+            _native, f"join_hashable_{kind}_exact_dict_records", fail, raising=False
+        )
         right = ({"id": 1}, {"id": 1}) if validate == "m:m" else ({"id": 1},)
         joined = fpstreams.rows([{"id": 1}]).join(
             right, left_on=key, right_on=key, validate=validate
         )
     else:
-        monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
+        monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
         if validate == "m:1":
-            monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v2", fail, raising=False)
-            monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", fail, raising=False)
+            monkeypatch.setattr(_native, "join_i64_unique_dict_rows", fail, raising=False)
             joined = fpstreams.rows([{"id": 1}]).join(({"id": 1},), on="id", validate=validate)
         else:
-            monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", fail, raising=False)
-            monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", forbidden, raising=False)
+            monkeypatch.setattr(_native, "join_i64_many_dict_rows", fail, raising=False)
+            monkeypatch.setattr(_native, "join_i64_unique_dict_rows", forbidden, raising=False)
             joined = fpstreams.rows([{"id": 1}]).join(({"id": 1},), on="id")
 
     with pytest.raises(RuntimeError, match=message) as captured:
@@ -8634,9 +8337,8 @@ def test_callable_many_join_native_matches_python_hash_and_equality_trace() -> N
     assert [row["right"] for row in python_result] == [1, 2]
 
 
-def test_callable_unique_join_nominal_mapping_uses_observed_v2_mro_capability(monkeypatch) -> None:
-    """A nominal Mapping delegates both its exact type and retained MRO to v2."""
-    from collections.abc import Mapping
+def test_callable_unique_join_nominal_mapping_uses_observed_mro_capability(monkeypatch) -> None:
+    """A nominal Mapping delegates both its exact type and retained MRO to the native join."""
 
     from fpstreams import _native
     from fpstreams.data.tabular.records import _as_record
@@ -8656,24 +8358,24 @@ def test_callable_unique_join_nominal_mapping_uses_observed_v2_mro_capability(mo
 
     left = [Record({"id": 1, "left": "a"})]
     right = (Record({"id": 1, "right": "A"}),)
-    expected = [{"native_v2": True}]
+    expected = [{"native_result": True}]
     calls: list[tuple[object, ...]] = []
 
     def select(row: Mapping[str, object]) -> object:
         return row["id"]
 
-    def unexpected_v1(*_arguments: object) -> None:
-        raise AssertionError("nominal Mapping rows must not be sent to v1")
+    def unexpected_exact_dict(*_arguments: object) -> None:
+        raise AssertionError("nominal Mapping rows must not be sent to the exact-dict join")
 
-    def native_v2(*arguments: object) -> list[dict[str, bool]]:
+    def native_result(*arguments: object) -> list[dict[str, bool]]:
         calls.append(arguments)
         return expected
 
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", unexpected_v1)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", unexpected_exact_dict)
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_records_v2",
-        native_v2,
+        "join_hashable_unique_records",
+        native_result,
         raising=False,
     )
 
@@ -8694,10 +8396,10 @@ def test_callable_unique_join_nominal_mapping_uses_observed_v2_mro_capability(mo
     assert calls[0][8] == ((Record, Record.__mro__),)
 
 
-def test_callable_unique_join_old_native_falls_back_for_mapping_without_calling_v1(
+def test_callable_unique_join_old_native_falls_back_for_mapping_without_exact_dict_kernel(
     monkeypatch,
 ) -> None:
-    """A wheel without v2 leaves Mapping rows to Python while exact-dict v1 stays untouched."""
+    """An unavailable Mapping kernel leaves the canonical Python join in charge."""
     from types import MappingProxyType
 
     from fpstreams import _native
@@ -8709,11 +8411,11 @@ def test_callable_unique_join_old_native_falls_back_for_mapping_without_calling_
         events.append(f"select:{value}")
         return value
 
-    def unexpected_v1(*_arguments: object) -> None:
-        raise AssertionError("an old wheel's v1 must not receive Mapping rows")
+    def unexpected_exact_dict(*_arguments: object) -> None:
+        raise AssertionError("the exact-dict kernel must not receive Mapping rows")
 
-    monkeypatch.delattr(_native, "join_hashable_unique_records_v2", raising=False)
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", unexpected_v1)
+    monkeypatch.delattr(_native, "join_hashable_unique_records", raising=False)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", unexpected_exact_dict)
 
     result = (
         fpstreams.rows([MappingProxyType({"id": 1, "left": True})])
@@ -8752,7 +8454,7 @@ def test_callable_unique_join_native_decline_invokes_each_selector_only_once(mon
 
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_records_v1",
+        "join_hashable_unique_exact_dict_records",
         decline,
         raising=False,
     )
@@ -8775,7 +8477,6 @@ def test_callable_unique_join_native_decline_invokes_each_selector_only_once(mon
 def test_callable_unique_join_real_kernel_preserves_order_and_snapshots(monkeypatch) -> None:
     """The compiled callback ABI owns the whole join without changing observable ordering."""
     from fpstreams import _native
-    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "left": "L1"}, {"id": 3, "left": "L3"}]
     right = ({"id": 1, "right": "R1"}, {"id": 2, "right": "R2"})
@@ -8794,7 +8495,7 @@ def test_callable_unique_join_real_kernel_preserves_order_and_snapshots(monkeypa
         row["left"] = f"{row['left']}!"
         return key
 
-    native_kernel = _native.join_hashable_unique_records_v1
+    native_kernel = _native.join_hashable_unique_exact_dict_records
 
     def tracked_kernel(*arguments: object) -> object:
         nonlocal native_calls
@@ -8805,7 +8506,7 @@ def test_callable_unique_join_real_kernel_preserves_order_and_snapshots(monkeypa
         raise AssertionError("the real callable join kernel must not reopen Python sources")
 
     monkeypatch.setattr(Source, "open", opened)
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", tracked_kernel)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", tracked_kernel)
 
     result = (
         fpstreams.rows(left)
@@ -8833,7 +8534,7 @@ def test_callable_unique_join_real_kernel_matches_python_hash_protocol(monkeypat
     """Native indexing must preserve Python dict hash/equality calls exactly."""
     from fpstreams import _native
 
-    native_kernel = _native.join_hashable_unique_records_v1
+    native_kernel = _native.join_hashable_unique_exact_dict_records
     native_calls = 0
 
     def tracked_kernel(*arguments: object) -> object:
@@ -8841,7 +8542,7 @@ def test_callable_unique_join_real_kernel_matches_python_hash_protocol(monkeypat
         native_calls += 1
         return native_kernel(*arguments)
 
-    monkeypatch.setattr(_native, "join_hashable_unique_records_v1", tracked_kernel)
+    monkeypatch.setattr(_native, "join_hashable_unique_exact_dict_records", tracked_kernel)
 
     def run(engine: str) -> tuple[list[dict[str, object]], list[str]]:
         events: list[str] = []
@@ -8970,7 +8671,6 @@ def test_callable_unique_join_cached_plan_revalidates_changed_left_shapes() -> N
 def test_exact_i64_list_uses_a_coherent_snapshot_during_slice_replacement() -> None:
     """A free-threaded list replacement cannot expose a mixed exact-i64 snapshot."""
     import os
-    import sys
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -9020,7 +8720,6 @@ def test_exact_i64_list_uses_a_coherent_snapshot_during_slice_replacement() -> N
 def test_exact_list_tuple_row_group_sum_uses_a_coherent_snapshot_during_mutation() -> None:
     """A free-threaded list replacement cannot expose a mixed native row snapshot."""
     import os
-    import sys
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -9051,7 +8750,7 @@ def test_exact_list_tuple_row_group_sum_uses_a_coherent_snapshot_during_mutation
             if stop.is_set():
                 return
             try:
-                result = _native.group_sum_i64_rows_v1(source, 0, 1, "key", "total")
+                result = _native.group_sum_i64_rows(source, 0, 1, "key", "total")
                 if result is None:
                     normalized = None
                 else:
@@ -9062,7 +8761,7 @@ def test_exact_list_tuple_row_group_sum_uses_a_coherent_snapshot_during_mutation
                     kernel_errors.append(repr(normalized))
                     stop.set()
                     return
-                fixed_result = _native.group_fixed_i64_rows_v1(
+                fixed_result = _native.group_fixed_i64_rows(
                     source,
                     0,
                     1,
@@ -9097,7 +8796,6 @@ def test_exact_list_tuple_row_group_sum_uses_a_coherent_snapshot_during_mutation
 def test_exact_dict_group_sum_locks_shape_before_selector_lookup_during_mutation() -> None:
     """A free-threaded dict mutation cannot race size/iteration or trigger key equality."""
     import os
-    import sys
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -9137,7 +8835,7 @@ def test_exact_dict_group_sum_locks_shape_before_selector_lookup_during_mutation
             if stop.is_set():
                 return
             try:
-                result = _native.group_sum_i64_dict_rows_v1(
+                result = _native.group_sum_i64_dict_rows(
                     source,
                     "key",
                     "value",
@@ -9154,7 +8852,7 @@ def test_exact_dict_group_sum_locks_shape_before_selector_lookup_during_mutation
                     kernel_errors.append(repr(normalized))
                     stop.set()
                     return
-                fixed_result = _native.group_fixed_i64_dict_rows_v1(
+                fixed_result = _native.group_fixed_i64_dict_rows(
                     source,
                     "key",
                     "value",
@@ -9190,7 +8888,6 @@ def test_exact_dict_group_sum_locks_shape_before_selector_lookup_during_mutation
 def test_exact_record_join_snapshot_never_runs_colliding_key_protocol_during_mutation() -> None:
     """A coherent native snapshot rejects a transient custom key before right-field lookup."""
     import os
-    import sys
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -9227,7 +8924,7 @@ def test_exact_record_join_snapshot_never_runs_colliding_key_protocol_during_mut
             if stop.is_set():
                 return
             try:
-                _native.join_i64_unique_dict_rows_v1(left, right, "id", "id", False)
+                _native.join_i64_unique_dict_rows(left, right, "id", "id", False)
             except AssertionError as error:
                 kernel_errors.append(str(error))
                 stop.set()
@@ -9246,7 +8943,6 @@ def test_exact_record_join_snapshot_never_runs_colliding_key_protocol_during_mut
 def test_exact_record_join_compact_right_snapshot_is_coherent_during_mutation() -> None:
     """A compact build-side snapshot owns one locked value layout without key callbacks."""
     import os
-    import sys
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
@@ -9294,7 +8990,7 @@ def test_exact_record_join_compact_right_snapshot_is_coherent_during_mutation() 
             if stop.is_set():
                 return
             try:
-                result = _native.join_i64_unique_dict_rows_v1(left, right, "id", "id", False)
+                result = _native.join_i64_unique_dict_rows(left, right, "id", "id", False)
                 if result not in expected:
                     kernel_errors.append(repr(result))
                     stop.set()
@@ -9314,79 +9010,6 @@ def test_exact_record_join_compact_right_snapshot_is_coherent_during_mutation() 
     assert kernel_errors == []
 
 
-def test_unique_record_join_prefers_v2_and_retries_v1_only_after_decline(
-    monkeypatch,
-) -> None:
-    """The borrowed GIL ABI is preferred, while old-shape declines retain v1 coverage."""
-    from fpstreams import _native
-
-    left = [{"id": 1, "left": "L"}]
-    right = ({"id": 1, "right": "R"},)
-    expected_v2 = [{"native": "v2"}]
-    expected_v1 = [{"native": "v1"}]
-    calls: list[tuple[str, object, object, str, str, bool]] = []
-
-    def v2_result(
-        left_source: object,
-        right_source: object,
-        left_field: str,
-        right_field: str,
-        left_join: bool,
-    ) -> list[dict[str, str]]:
-        calls.append(("v2", left_source, right_source, left_field, right_field, left_join))
-        return expected_v2
-
-    def v1_forbidden(*_arguments: object) -> None:
-        raise AssertionError("a successful v2 join must bypass v1")
-
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v2", v2_result, raising=False)
-    monkeypatch.setattr(
-        _native,
-        "join_i64_unique_dict_rows_v1",
-        v1_forbidden,
-        raising=False,
-    )
-
-    result = fpstreams.rows(left).join(right, on="id", validate="m:1").to_list()
-
-    assert result is expected_v2
-    assert calls == [("v2", left, right, "id", "id", False)]
-
-    calls.clear()
-
-    def v2_decline(
-        left_source: object,
-        right_source: object,
-        left_field: str,
-        right_field: str,
-        left_join: bool,
-    ) -> None:
-        calls.append(("v2", left_source, right_source, left_field, right_field, left_join))
-        return None
-
-    def v1_result(
-        left_source: object,
-        right_source: object,
-        left_field: str,
-        right_field: str,
-        left_join: bool,
-    ) -> list[dict[str, str]]:
-        calls.append(("v1", left_source, right_source, left_field, right_field, left_join))
-        return expected_v1
-
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v2", v2_decline)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", v1_result)
-
-    result = fpstreams.rows(left).join(right, on="id", validate="m:1").to_list()
-
-    assert result is expected_v1
-    assert calls == [
-        ("v2", left, right, "id", "id", False),
-        ("v1", left, right, "id", "id", False),
-    ]
-
-
 @pytest.mark.parametrize("join_options", ({}, {"validate": "m:m"}))
 def test_many_to_many_record_join_prefers_many_kernel_without_opening_sources(
     monkeypatch,
@@ -9394,7 +9017,6 @@ def test_many_to_many_record_join_prefers_many_kernel_without_opening_sources(
 ) -> None:
     """Default and explicit m:m joins consume duplicate native output before opening sources."""
     from fpstreams import _native
-    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "left": "L"}]
     right = ({"id": 1, "right": "a"}, {"id": 1, "right": "b"})
@@ -9421,11 +9043,11 @@ def test_many_to_many_record_join_prefers_many_kernel_without_opening_sources(
         raise AssertionError("a successful m:m kernel must not open either source")
 
     monkeypatch.setattr(Source, "open", opened)
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", many_result, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_many_dict_rows", many_result, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_i64_unique_dict_rows_v1",
+        "join_i64_unique_dict_rows",
         unique_forbidden,
         raising=False,
     )
@@ -9434,41 +9056,6 @@ def test_many_to_many_record_join_prefers_many_kernel_without_opening_sources(
 
     assert result is expected
     assert calls == [(left, right, "id", "id", False)]
-
-
-@pytest.mark.parametrize("many_symbol", ["missing", "non-callable"])
-def test_many_join_old_wheel_symbol_falls_back_to_unique_kernel(
-    monkeypatch,
-    many_symbol: str,
-) -> None:
-    """An old wheel can still accelerate a proven-unique default join with its v1 ABI."""
-    from fpstreams import _native
-
-    expected = [{"native": "unique"}]
-    calls = 0
-
-    def unique_result(*_arguments: object) -> list[dict[str, str]]:
-        nonlocal calls
-        calls += 1
-        return expected
-
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.delattr(_native, "join_i64_unique_dict_rows_v2", raising=False)
-    if many_symbol == "missing":
-        monkeypatch.delattr(_native, "join_i64_many_dict_rows_v1", raising=False)
-    else:
-        monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", object(), raising=False)
-    monkeypatch.setattr(
-        _native,
-        "join_i64_unique_dict_rows_v1",
-        unique_result,
-        raising=False,
-    )
-
-    result = fpstreams.rows([{"id": 1}]).join(({"id": 1},), on="id").to_list()
-
-    assert result is expected
-    assert calls == 1
 
 
 def test_many_record_join_decline_does_not_repeat_the_native_scan(monkeypatch) -> None:
@@ -9484,11 +9071,11 @@ def test_many_record_join_decline_does_not_repeat_the_native_scan(monkeypatch) -
     def unique_forbidden(*_arguments: object) -> None:
         raise AssertionError("many decline must not repeat the same native source scan")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", many_decline, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_many_dict_rows", many_decline, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_i64_unique_dict_rows_v1",
+        "join_i64_unique_dict_rows",
         unique_forbidden,
         raising=False,
     )
@@ -9521,11 +9108,11 @@ def test_duplicate_right_native_decline_preserves_cardinality_semantics(
         calls.append("unique")
         return None
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", many_decline, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_many_dict_rows", many_decline, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_i64_unique_dict_rows_v1",
+        "join_i64_unique_dict_rows",
         unique_decline,
         raising=False,
     )
@@ -9551,14 +9138,13 @@ def test_exact_record_join_i64_decline_uses_direct_kernel_without_opening_source
 ) -> None:
     """An i64 decline proceeds to suffix-aware direct fields before source fallback."""
     from fpstreams import _native
-    from fpstreams.engine.planning.model.source import Source
 
     left = [{"id": 1, "left": "a"}, {"id": 2, "left": "b"}]
     right = ({"id": 1, "right": "A"},)
     opened: list[Source[object]] = []
     native_calls: list[str] = []
     original_open = Source.open
-    native_direct = _native.join_hashable_unique_direct_records_v1
+    native_direct = _native.join_hashable_unique_direct_records
 
     def tracked_open(source: Source[object]) -> object:
         opened.append(source)
@@ -9578,23 +9164,22 @@ def test_exact_record_join_i64_decline_uses_direct_kernel_without_opening_source
         raise AssertionError("a successful direct-field ABI must bypass callable selectors")
 
     monkeypatch.setattr(Source, "open", tracked_open)
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.delattr(_native, "join_i64_unique_dict_rows_v2", raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_i64_unique_dict_rows_v1",
+        "join_i64_unique_dict_rows",
         narrow_decline,
         raising=False,
     )
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_direct_records_v1",
+        "join_hashable_unique_direct_records",
         direct_result,
         raising=False,
     )
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_records_v1",
+        "join_hashable_unique_exact_dict_records",
         callable_forbidden,
         raising=False,
     )
@@ -9616,19 +9201,19 @@ def test_exact_record_join_falls_back_for_old_wheels_and_active_failpoints(monke
     expected = [{"id": 1, "left": "a", "right": "A"}]
 
     with monkeypatch.context() as old_wheel:
-        old_wheel.delattr(_native, "join_i64_unique_dict_rows_v1", raising=False)
-        old_wheel.delattr(_native, "record_join_v1_max_fields", raising=False)
+        old_wheel.delattr(_native, "join_i64_unique_dict_rows", raising=False)
+        old_wheel.delattr(_native, "record_join_max_fields", raising=False)
         assert fpstreams.rows(left).join(right, on="id", validate="m:1").to_list() == expected
 
     def forbidden(*_arguments: object) -> None:
         raise AssertionError("active failpoints must disable native record joins")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", forbidden, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", forbidden, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_many_dict_rows", forbidden, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", forbidden, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_direct_records_v1",
+        "join_hashable_unique_direct_records",
         forbidden,
         raising=False,
     )
@@ -9646,9 +9231,9 @@ def test_record_join_terminals_other_than_list_never_invoke_the_native_kernel(mo
     def forbidden(*_arguments: object) -> None:
         raise AssertionError("only to_list may invoke the eager record-join ABI")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", forbidden, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", forbidden, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_many_dict_rows", forbidden, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", forbidden, raising=False)
     joined = fpstreams.rows([{"id": 1, "left": "a"}]).join(
         ({"id": 1, "right": "A"},),
         on="id",
@@ -9693,7 +9278,6 @@ def test_record_join_native_marker_rejects_non_direct_or_non_auto_plans() -> Non
 def test_record_join_native_path_never_bypasses_one_shot_source_claims(monkeypatch) -> None:
     """Retained native_data on a custom one-shot Source must still use canonical claiming."""
     from fpstreams import _native
-    from fpstreams.engine.planning.model.source import Source
 
     left_data = [{"id": 1, "left": "a"}]
     one_shot = Source(
@@ -9710,12 +9294,12 @@ def test_record_join_native_path_never_bypasses_one_shot_source_claims(monkeypat
     def forbidden(*_arguments: object) -> None:
         raise AssertionError("native join must not bypass a one-shot source claim")
 
-    monkeypatch.setattr(_native, "record_join_v1_max_fields", 64, raising=False)
-    monkeypatch.setattr(_native, "join_i64_many_dict_rows_v1", forbidden, raising=False)
-    monkeypatch.setattr(_native, "join_i64_unique_dict_rows_v1", forbidden, raising=False)
+    monkeypatch.setattr(_native, "record_join_max_fields", 64, raising=False)
+    monkeypatch.setattr(_native, "join_i64_many_dict_rows", forbidden, raising=False)
+    monkeypatch.setattr(_native, "join_i64_unique_dict_rows", forbidden, raising=False)
     monkeypatch.setattr(
         _native,
-        "join_hashable_unique_direct_records_v1",
+        "join_hashable_unique_direct_records",
         forbidden,
         raising=False,
     )

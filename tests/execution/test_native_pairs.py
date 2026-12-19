@@ -129,7 +129,6 @@ def test_arrow_dictionary_group_sum_active_failpoint_uses_canonical_rows(
 ) -> None:
     """Instrumentation disables the dictionary specialization without changing results."""
     from fpstreams.data.tabular.adapters import arrow as arrow_adapter
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted: list[int] = []
     convert_rows = arrow_adapter.batch_to_rows
@@ -155,7 +154,6 @@ def test_arrow_dictionary_guard_decline_does_not_reopen_native_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A speculative dictionary decline performs one native open before row fallback."""
-    from fpstreams.engine.planning.model.source import Source
 
     pa = pytest.importorskip("pyarrow")
     native_opens = 0
@@ -219,16 +217,12 @@ def test_direct_pair_sum_accepts_a_final_native_dictionary(
         assert output_name == "total"
         return True, final
 
-    def unexpected_legacy_kernel(*_args: object) -> object:
-        raise AssertionError("a handled v2 result reached the legacy pair kernel")
-
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_exact_pairs_v2",
+        "group_sum_i64_exact_pairs",
         final_dictionary,
         raising=False,
     )
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v1", unexpected_legacy_kernel)
 
     result = fpstreams.pairs(source).aggregate_values(total=fpstreams.agg.sum())
 
@@ -246,7 +240,7 @@ def test_direct_pair_multi_aggregate_reuses_native_group_kernel_without_opening_
     assert type(first_key) is type(equal_key) is int
     assert first_key == equal_key and first_key is not equal_key
     source = [(first_key, 7), (-3, 4), (equal_key, 2)]
-    native_kernel = _native.group_multi_i64_exact_pairs_v1
+    native_kernel = _native.group_multi_i64_exact_pairs
     calls = 0
 
     def tracked_kernel(
@@ -270,7 +264,7 @@ def test_direct_pair_multi_aggregate_reuses_native_group_kernel_without_opening_
     def unexpected_open(*_args: object) -> Iterator[Any]:
         raise AssertionError("native pair aggregation opened its Python source")
 
-    monkeypatch.setattr(_native, "group_multi_i64_exact_pairs_v1", tracked_kernel)
+    monkeypatch.setattr(_native, "group_multi_i64_exact_pairs", tracked_kernel)
     monkeypatch.setattr(Source, "open", unexpected_open)
 
     result = fpstreams.pairs(source).aggregate_values(
@@ -307,7 +301,7 @@ def test_direct_pair_multi_native_decline_opens_only_the_canonical_fallback(
         events.append("open")
         return original_open(source)
 
-    monkeypatch.setattr(_native, "group_multi_i64_exact_pairs_v1", decline)
+    monkeypatch.setattr(_native, "group_multi_i64_exact_pairs", decline)
     monkeypatch.setattr(Source, "open", tracked_open)
 
     result = fpstreams.pairs([(1, 2), (1, 3)]).aggregate_values(
@@ -392,11 +386,9 @@ def test_pair_sum_native_unavailability_opens_only_the_canonical_fallback(
 
     monkeypatch.setattr(Source, "open", tracked_open)
     if native_mode == "missing":
-        monkeypatch.delattr(_native, "group_sum_i64_exact_pairs_v2")
-        monkeypatch.delattr(_native, "group_sum_i64_exact_pairs_v1")
+        monkeypatch.delattr(_native, "group_sum_i64_exact_pairs")
     elif native_mode == "noncallable":
-        monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", None)
-        monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v1", None)
+        monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", None)
     else:
 
         def decline(_source: object, _output_name: object) -> None:
@@ -404,7 +396,7 @@ def test_pair_sum_native_unavailability_opens_only_the_canonical_fallback(
             events.append("native")
             return None
 
-        monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", decline)
+        monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", decline)
 
     result = fpstreams.pairs([(1, 2), (1, 3)]).aggregate_values(total=fpstreams.agg.sum())
 
@@ -428,7 +420,7 @@ def test_pair_sum_native_error_propagates_without_opening_source(
         events.append("open")
         raise AssertionError("native failure opened the source")
 
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", fail)
+    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", fail)
     monkeypatch.setattr(Source, "open", unexpected_open)
 
     with pytest.raises(MemoryError, match="native grouping allocation failed"):
@@ -445,7 +437,7 @@ def test_pair_sum_native_requires_a_direct_replayable_exact_container(
     def unexpected_native(*_args: object) -> None:
         raise AssertionError("ineligible pair source reached native execution")
 
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", unexpected_native)
+    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", unexpected_native)
 
     def one_shot() -> Iterator[tuple[int, int]]:
         yield 1, 2
@@ -485,7 +477,7 @@ def test_pair_sum_native_checks_retained_source_replayability_and_order(
     def unexpected_native(*_args: object) -> None:
         raise AssertionError("unproven pair source reached native execution")
 
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", unexpected_native)
+    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", unexpected_native)
 
     assert fpstreams.Flow(source).pairs().aggregate_values(total=fpstreams.agg.sum()) == {
         1: {"total": 5}
@@ -501,7 +493,7 @@ def test_pair_sum_native_honors_forced_python_and_active_failpoints(
     def unexpected_native(*_args: object) -> None:
         raise AssertionError("execution policy allowed native pair grouping")
 
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", unexpected_native)
+    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", unexpected_native)
     forced_python = fpstreams.pairs([(1, 2), (1, 3)]).to_flow().with_engine("python").pairs()
 
     assert forced_python.aggregate_values(total=fpstreams.agg.sum()) == {1: {"total": 5}}
@@ -520,7 +512,7 @@ def test_narrow_pair_sum_kernel_requires_one_builtin_whole_value_sum(
     def unexpected_native(*_args: object) -> None:
         raise AssertionError("noncanonical aggregation reached native pair grouping")
 
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", unexpected_native)
+    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", unexpected_native)
     source = [(1, 2), (1, 3)]
 
     assert fpstreams.pairs(source).aggregate_values(
@@ -560,7 +552,7 @@ def test_pair_sum_native_requires_an_exact_output_name(monkeypatch: pytest.Monke
     def unexpected_native(*_args: object) -> None:
         raise AssertionError("nonexact output name reached native pair grouping")
 
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", unexpected_native)
+    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", unexpected_native)
     output_name = OutputName("total")
 
     result = fpstreams.pairs([(1, 2)]).aggregate_values(**{output_name: fpstreams.agg.sum()})
@@ -585,14 +577,14 @@ def test_pair_sum_native_decline_preserves_pair_unpack_errors(
     from fpstreams import _native
 
     calls = 0
-    strict_kernel = _native.group_sum_i64_exact_pairs_v2
+    strict_kernel = _native.group_sum_i64_exact_pairs
 
     def tracked_kernel(rows: object, output_name: object) -> object:
         nonlocal calls
         calls += 1
         return strict_kernel(rows, output_name)
 
-    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs_v2", tracked_kernel)
+    monkeypatch.setattr(_native, "group_sum_i64_exact_pairs", tracked_kernel)
 
     with pytest.raises(ValueError, match=message):
         fpstreams.pairs(source).aggregate_values(total=fpstreams.agg.sum())
@@ -657,7 +649,7 @@ def test_pair_row_expression_group_sum_attempts_native_before_clean_fallback(
         calls.append((rows, key_program, value_program, key_name, output_name))
         return None
 
-    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows_v1", decline, raising=False)
+    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows", decline, raising=False)
     grouped = (
         fpstreams.rows(source)
         .group_by(key=col(0) % 3)
@@ -695,7 +687,7 @@ def test_pair_row_expression_group_sum_keeps_sub_crossover_sources_in_python(
 
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_native,
         raising=False,
     )
@@ -762,7 +754,7 @@ def test_pair_row_expression_group_sum_observes_replaced_python_boundaries(
         monkeypatch.setattr(RowExpr, "__getattribute__", observed_getattribute)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_native,
         raising=False,
     )
@@ -787,14 +779,14 @@ def test_pair_row_expression_group_sum_matches_python_negative_floor_division_an
         {"key": 0, "total": -12},
     ]
     native_calls = 0
-    native_kernel = _native.group_sum_i64_pair_expr_rows_v1
+    native_kernel = _native.group_sum_i64_pair_expr_rows
 
     def tracked_native(*arguments: object) -> object:
         nonlocal native_calls
         native_calls += 1
         return native_kernel(*arguments)
 
-    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows_v1", tracked_native)
+    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows", tracked_native)
 
     def run(engine: str) -> list[dict[str, int]]:
         return (
@@ -820,14 +812,14 @@ def test_pair_row_expression_group_sum_replays_after_a_late_non_tuple_row(
 
     source = [(1, 2), (2, 3)] * 15 + [(1, 2), late_row]
     native_calls = 0
-    native_kernel = _native.group_sum_i64_pair_expr_rows_v1
+    native_kernel = _native.group_sum_i64_pair_expr_rows
 
     def tracked_native(*arguments: object) -> object:
         nonlocal native_calls
         native_calls += 1
         return native_kernel(*arguments)
 
-    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows_v1", tracked_native)
+    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows", tracked_native)
 
     assert fpstreams.rows(source).group_by(key=col(0) % 2).aggregate(
         total=fpstreams.agg.sum(col(1) * 2)
@@ -846,7 +838,7 @@ def test_pair_row_expression_group_sum_keeps_generators_and_python_engine_off_na
 
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_native,
         raising=False,
     )
@@ -874,14 +866,13 @@ def test_pair_row_expression_group_sum_declines_active_failpoints(
 ) -> None:
     """Active failpoints retain the observable Python execution path."""
     from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     def unexpected_native(*_arguments: object) -> object:
         raise AssertionError("an observed RowExpr group reached native execution")
 
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_native,
         raising=False,
     )
@@ -909,7 +900,7 @@ def test_pair_row_expression_group_sum_keeps_boolean_roots_in_python(
 
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_native,
         raising=False,
     )
@@ -949,7 +940,7 @@ def test_pair_row_expression_group_sum_preserves_non_arithmetic_key_identity(
 
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_expr_native,
         raising=False,
     )
@@ -987,14 +978,14 @@ def test_pair_row_expression_group_sum_preserves_modulo_dividend_identity(
     assert first_key is not equal_key
     source = [(first_key, 2), (equal_key, 3)] * 16
     native_calls = 0
-    native_kernel = _native.group_sum_i64_pair_expr_rows_v1
+    native_kernel = _native.group_sum_i64_pair_expr_rows
 
     def tracked_native(*arguments: object) -> object:
         nonlocal native_calls
         native_calls += 1
         return native_kernel(*arguments)
 
-    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows_v1", tracked_native)
+    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows", tracked_native)
 
     def run(engine: str) -> list[dict[str, int]]:
         return (
@@ -1035,7 +1026,7 @@ def test_pair_row_expression_group_sum_respects_a_replaced_lazy_program(
     monkeypatch.setattr(value._evaluate, "_program", constant_value)
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_native,
         raising=False,
     )
@@ -1059,14 +1050,14 @@ def test_pair_row_expression_group_sum_cleanly_replays_python_integer_edges(
     calls: list[str] = []
     custom_key = object()
     native_calls = 0
-    native_kernel = _native.group_sum_i64_pair_expr_rows_v1
+    native_kernel = _native.group_sum_i64_pair_expr_rows
 
     def tracked_native(*arguments: object) -> object:
         nonlocal native_calls
         native_calls += 1
         return native_kernel(*arguments)
 
-    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows_v1", tracked_native)
+    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows", tracked_native)
 
     class CustomInt(int):
         def __mod__(self, _other: object) -> object:
@@ -1117,14 +1108,14 @@ def test_pair_row_expression_group_sum_preserves_python_error_after_native_decli
     from fpstreams import _native
 
     native_calls = 0
-    native_kernel = _native.group_sum_i64_pair_expr_rows_v1
+    native_kernel = _native.group_sum_i64_pair_expr_rows
 
     def tracked_native(*arguments: object) -> object:
         nonlocal native_calls
         native_calls += 1
         return native_kernel(*arguments)
 
-    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows_v1", tracked_native)
+    monkeypatch.setattr(_native, "group_sum_i64_pair_expr_rows", tracked_native)
     canonical = (
         fpstreams.rows([(0, 0)] * 32)
         .with_engine("python")
@@ -1157,7 +1148,7 @@ def test_pair_row_expression_group_sum_keeps_opaque_callbacks_in_python(
 
     monkeypatch.setattr(
         _native,
-        "group_sum_i64_pair_expr_rows_v1",
+        "group_sum_i64_pair_expr_rows",
         unexpected_native,
         raising=False,
     )
@@ -1227,10 +1218,10 @@ def test_optional_backend_fallback_contract(monkeypatch) -> None:
     from fpstreams import _native
     from fpstreams.engine.execution import relational
 
-    monkeypatch.delattr(_native, "group_fixed_i64_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "group_fixed_i64_dict_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "group_multi_i64_rows_v1", raising=False)
-    monkeypatch.delattr(_native, "group_multi_i64_dict_rows_v1", raising=False)
+    monkeypatch.delattr(_native, "group_fixed_i64_rows", raising=False)
+    monkeypatch.delattr(_native, "group_fixed_i64_dict_rows", raising=False)
+    monkeypatch.delattr(_native, "group_multi_i64_rows", raising=False)
+    monkeypatch.delattr(_native, "group_multi_i64_dict_rows", raising=False)
     query = fpstreams.rows([(1, 3), (1, 4)]).group_by(key=0).aggregate(total=fpstreams.agg.sum(1))
     assert query.to_list() == [{"key": 1, "total": 7}]
     failure = MemoryError("user key allocation")

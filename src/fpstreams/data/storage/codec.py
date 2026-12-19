@@ -34,7 +34,9 @@ class _SpillBatch:
 
     records: tuple[object, ...]
 
-    def __reduce_ex__(self, _protocol: SupportsIndex) -> tuple[object, tuple[object, ...]]:
+    def __reduce_ex__(
+        self, _protocol: SupportsIndex
+    ) -> tuple[object, tuple[object, ...]]:
         """Avoid the reflective state walker generated for frozen slot dataclasses."""
         return type(self), (self.records,)
 
@@ -111,4 +113,6 @@ class SpillCodec:
         try:
             return pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
         except (pickle.PicklingError, AttributeError, TypeError, ValueError) as error:
-            raise _CodecSerializationError(f"spill record is not serializable: {error}") from error
+            raise _CodecSerializationError(
+                f"spill record is not serializable: {error}"
+            ) from error

@@ -58,21 +58,9 @@ pub(crate) fn validate_aggregate_mask(mask: u8) -> Result<u8, KernelError> {
     Ok(mask)
 }
 
-/// Report the exact-container ABI used by current wheels.
-///
-/// Planning checks this positive marker before sending a Python container to
-/// native code.  Wheels released before this contract accepted ``Vec``
-/// arguments directly, which let PyO3 invoke user-defined numeric conversion
-/// protocols while parsing an argument.  A named marker lets new Python code
-/// keep those older wheels on the canonical interpreter path instead.
-#[pyfunction]
-pub(crate) const fn exact_container_extraction_v1() -> bool {
-    true
-}
-
 /// Prove an exact list contains only exact dictionaries without protocol dispatch.
 #[pyfunction]
-pub(crate) fn all_exact_dict_rows_v1(source: &Bound<'_, PyAny>) -> PyResult<bool> {
+pub(crate) fn all_exact_dict_rows(source: &Bound<'_, PyAny>) -> PyResult<bool> {
     let Ok(rows) = source.cast_exact::<PyList>() else {
         return Ok(false);
     };
@@ -311,9 +299,9 @@ fn direct_dict_field_key_method() -> PyResult<*mut ffi::PyMethodDef> {
     }
 }
 
-/// Build the direct exact-dict key callable used only after all_exact_dict_rows_v1 succeeds.
+/// Build the direct exact-dict key callable used only after all_exact_dict_rows succeeds.
 #[pyfunction]
-pub(crate) fn direct_dict_field_key_v1(
+pub(crate) fn direct_dict_field_key(
     py: Python<'_>,
     field: &Bound<'_, PyAny>,
     selection_error_type: &Bound<'_, PyAny>,

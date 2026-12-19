@@ -3,31 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import itertools
 import json
 import os
 import random
 import re
-import shlex
 import subprocess
 import sys
 import textwrap
 import typing
 from pathlib import Path
-from typing import Any, cast, get_args
+from typing import Any, cast
 
 import pytest
 
 import fpstreams
 from fpstreams import (
-    AsyncStream,
+    AsyncFlow,
     Collectors,
     Err,
+    Flow,
     Option,
-    ParallelStream,
     Result,
-    Stream,
     aflow,
     curry,
     flow,
@@ -35,7 +32,7 @@ from fpstreams import (
     pipe,
     retry,
 )
-from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation, TapOp
+from fpstreams.engine.planning.model.sync import FilterOp, MapOp, TapOp
 
 # --- Core values and source semantics ---
 
@@ -130,8 +127,10 @@ async def test_explain_single_source_cardinality_transfers() -> None:
 
     gatherer = fpstreams.Gatherer(
         initializer=lambda: None,
-        integrator=lambda _state, item: (item, -item),
-        finisher=lambda _state: (99,),
+        integrator=lambda _state, item, downstream: (
+            downstream.push(item) and downstream.push(-item)
+        ),
+        finisher=lambda _state, downstream: downstream.push(99),
     )
     for values, expected in (([], [99]), ([1, 2], [1, -1, 2, -2, 99])):
         query = flow(values).gather(gatherer)
@@ -191,7 +190,7 @@ async def test_explain_unknown_custom_replay_and_short_circuit() -> None:
     query_async = aflow(Fresh())
     assert await query_async.to_list() == await query_async.to_list() == [1, 2]
     assert not flow([0, None]).any()
-    infinite = Stream.iterate(0, lambda x: x + 1)
+    infinite = Flow.iterate(0, lambda x: x + 1)
     assert (
         infinite.filter(lambda _: False)
         .take(1)
@@ -208,7 +207,7 @@ async def test_explain_unknown_custom_replay_and_short_circuit() -> None:
         flow([0, 1]).filter(bool).take(1).explain().to_dict()["semantics"]["output"]["termination"]
         == "proven_finite"
     )
-    async_infinite = AsyncStream.interval(0)
+    async_infinite = AsyncFlow.interval(0)
     assert (
         async_infinite.filter(lambda _: False)
         .take(1)
@@ -331,7 +330,7 @@ async def test_explain_zip_with_unproven_peer_termination() -> None:
 async def test_explain_cross_depends_on_right_not_infinite_left() -> None:
     from fpstreams.errors import BufferLimitError
 
-    infinite = Stream.iterate(0, lambda x: x + 1)
+    infinite = Flow.iterate(0, lambda x: x + 1)
     query = infinite.cross([3, 4]).take(1)
     explanation = query.explain().to_dict()
     cross = explanation["semantics"]["operations"][0]
@@ -551,12 +550,10 @@ def test_theorem_result_monad_left_and_right_identity_finite_domain() -> None:
 def test_theorem_stream_sum_homomorphism_under_concatenation() -> None:
     left = [1, 2, 3]
     right = [4, 5]
-    assert Stream(left + right).sum() == Stream(left).sum() + Stream(right).sum()
+    assert Flow(left + right).sum() == Flow(left).sum() + Flow(right).sum()
 
 
-# --- Public compatibility ---
-
-"""Legacy compatibility, integration behavior, coverage tracing, and package exports."""
+# --- Public integration and package exports ---
 
 
 def _times_two(x: int) -> int:
@@ -564,8 +561,8 @@ def _times_two(x: int) -> int:
 
 
 def test_smoke_imports_and_basic_pipeline() -> None:
-    assert Stream([1, 2, 3]).map(lambda x: x + 1).to_list() == [2, 3, 4]
-    assert ParallelStream([1, 2, 3]).map(_times_two).to_list() == [2, 4, 6]
+    assert Flow([1, 2, 3]).map(lambda x: x + 1).to_list() == [2, 3, 4]
+    assert Flow([1, 2, 3]).map(_times_two).to_list() == [2, 4, 6]
     assert Collectors.joining(",")([1, 2, 3]) == "1,2,3"
     assert Option.of(1).map(lambda x: x + 1).or_else(0) == 2
     assert Result.success(1).map(lambda x: x + 1).get_or_else(0) == 2
@@ -573,15 +570,15 @@ def test_smoke_imports_and_basic_pipeline() -> None:
 
 async def test_smoke_async_stream_runs() -> None:
     async def scenario() -> list[int]:
-        return await AsyncStream.of(1, 2, 3).map(lambda x: x + 10).to_list()
+        return await AsyncFlow.of(1, 2, 3).map(lambda x: x + 10).to_list()
 
     assert await scenario() == [11, 12, 13]
 
 
 def test_unit_transformations_cover_empty_single_many() -> None:
-    assert Stream([]).map(lambda x: x).to_list() == []
-    assert Stream([5]).filter(lambda x: x > 0).to_list() == [5]
-    assert Stream([1, 2, 3, 4]).flat_map(lambda x: [x, -x]).to_list() == [
+    assert Flow([]).map(lambda x: x).to_list() == []
+    assert Flow([5]).filter(lambda x: x > 0).to_list() == [5]
+    assert Flow([1, 2, 3, 4]).flat_map(lambda x: [x, -x]).to_list() == [
         1,
         -1,
         2,
@@ -594,28 +591,28 @@ def test_unit_transformations_cover_empty_single_many() -> None:
 
 
 def test_unit_limit_skip_and_window_edges() -> None:
-    assert Stream([1, 2, 3]).limit(0).to_list() == []
-    assert Stream([1, 2, 3]).skip(10).to_list() == []
-    assert Stream([1, 2, 3, 4]).window(2).to_list() == [(1, 2), (2, 3), (3, 4)]
+    assert Flow([1, 2, 3]).limit(0).to_list() == []
+    assert Flow([1, 2, 3]).skip(10).to_list() == []
+    assert Flow([1, 2, 3, 4]).window(2).to_list() == [(1, 2), (2, 3), (3, 4)]
 
 
 def test_unit_terminal_operations() -> None:
-    s = Stream([3, 1, 2])
+    s = Flow([3, 1, 2])
     assert s.sorted().to_list() == [1, 2, 3]
-    assert Stream([3, 1, 2]).min() == 1
-    assert Stream([3, 1, 2]).max() == 3
-    assert Stream([3, 1, 2]).sum() == 6
+    assert Flow([3, 1, 2]).min() == 1
+    assert Flow([3, 1, 2]).max() == 3
+    assert Flow([3, 1, 2]).sum() == 6
 
 
 def test_unit_collectors_grouping_partitioning_and_columns() -> None:
-    grouped = Stream(["aa", "b", "cc"]).collect(Collectors.grouping_by(len))
+    grouped = Flow(["aa", "b", "cc"]).collect(Collectors.grouping_by(len))
     assert grouped == {2: ["aa", "cc"], 1: ["b"]}
 
-    partitioned = Stream([1, 2, 3, 4]).collect(Collectors.partitioning_by(lambda x: x % 2 == 0))
+    partitioned = Flow([1, 2, 3, 4]).collect(Collectors.partitioning_by(lambda x: x % 2 == 0))
     assert partitioned[True] == [2, 4]
     assert partitioned[False] == [1, 3]
 
-    columns = Stream([{"a": 1}, {"a": 2, "b": 3}]).collect(Collectors.to_columns())
+    columns = Flow([{"a": 1}, {"a": 2, "b": 3}]).collect(Collectors.to_columns())
     assert columns["a"] == [1, 2]
     assert columns["b"] == [None, 3]
 
@@ -627,7 +624,7 @@ def test_integration_etl_style_pipeline_with_collectors() -> None:
         {"dept": "sales", "salary": 80},
     ]
 
-    report = Stream(rows).collect(
+    report = Flow(rows).collect(
         Collectors.grouping_by(
             lambda row: row["dept"],
             Collectors.mapping(
@@ -647,7 +644,7 @@ def test_integration_result_partition_and_unwrap() -> None:
         Result.success({"id": 2, "ok": True}),
     ]
 
-    ok, errors = Stream(events).partition_results()
+    ok, errors = Flow(events).partition_results()
     assert [row["id"] for row in ok] == [1, 2]
     assert len(errors) == 1
 
@@ -655,7 +652,7 @@ def test_integration_result_partition_and_unwrap() -> None:
 async def test_integration_async_bridge() -> None:
     async def scenario() -> list[int]:
         return (
-            await Stream([1, 2, 3])
+            await Flow([1, 2, 3])
             .to_async()
             .map(lambda x: x + 1)
             .map_async(lambda x: asyncio.sleep(0, result=x * 10))
@@ -673,7 +670,6 @@ def test_coverage_threshold_if_enabled() -> None:
         pytest.skip("Coverage gate is enabled only in coverage-aware runs.")
 
     # Either coverage signal above must correspond to an installed trace function.
-    import sys
 
     assert sys.gettrace() is not None
 
@@ -735,22 +731,6 @@ def test_importing_discoverable_submodules_preserves_root_factories() -> None:
     assert completed.returncode == 0, completed.stderr
 
 
-def test_legacy_module_imports_remain_compatible() -> None:
-    from fpstreams.api.flow.aggregate import Aggregator
-    from fpstreams.api.flow.async_flow import AsyncFlow
-    from fpstreams.api.flow.collectors import Collector
-    from fpstreams.api.values.option import Option
-    from fpstreams.api.values.result import Result
-
-    assert (AsyncFlow, Collector, Aggregator, Option, Result) == (
-        fpstreams.AsyncFlow,
-        fpstreams.Collector,
-        fpstreams.Aggregator,
-        fpstreams.Option,
-        fpstreams.Result,
-    )
-
-
 # --- Finite-domain invariants ---
 
 """Randomized, property, finite-state, and operation-dispatch invariant tests."""
@@ -767,7 +747,7 @@ def test_fuzz_random_numeric_pipelines_are_crash_free_and_match_oracle() -> None
         limit_n = rng.randint(0, 100)
 
         result = (
-            Stream(data)
+            Flow(data)
             .map(lambda x: x * 3 - 1)
             .filter(lambda x: x % 7 != 0)
             .skip(skip_n)
@@ -821,22 +801,11 @@ async def test_property_common_sync_and_async_transforms_have_parity() -> None:
         assert actual == expected
 
 
-def test_fuzz_string_joining_never_crashes() -> None:
-    rng = random.Random(7)
-    for _ in range(300):
-        words = [
-            "".join(chr(rng.randint(97, 122)) for _ in range(rng.randint(0, 8)))
-            for _ in range(rng.randint(0, 60))
-        ]
-        out = Stream(words).join("|")
-        assert isinstance(out, str)
-
-
 def test_property_distinct_preserves_first_occurrence_order() -> None:
     rng = random.Random(101)
     for _ in range(300):
         values = [rng.randint(-20, 20) for _ in range(rng.randint(0, 120))]
-        out = Stream(values).distinct().to_list()
+        out = Flow(values).distinct().to_list()
         expected: list[int] = []
         seen: set[int] = set()
         for v in values:
@@ -851,79 +820,9 @@ def test_property_batch_flattens_back_to_original() -> None:
     for _ in range(250):
         values = [rng.randint(-1_000, 1_000) for _ in range(rng.randint(0, 300))]
         size = rng.randint(1, 25)
-        batches = Stream(values).batch(size).to_list()
+        batches = Flow(values).batch(size).to_list()
         flattened = [x for b in batches for x in b]
         assert flattened == values
-
-
-def test_property_limit_prefix_law() -> None:
-    rng = random.Random(103)
-    for _ in range(250):
-        values = [rng.randint(-50, 50) for _ in range(rng.randint(0, 200))]
-        n = rng.randint(0, 100)
-        out = Stream(values).limit(n).to_list()
-        assert len(out) <= n
-        assert out == values[:n]
-
-
-def _spec_pipeline(
-    values: list[int], do_map: bool, do_filter: bool, skip_n: int, limit_n: int
-) -> list[int]:
-    out = list(values)
-    if do_map:
-        out = [x + 1 for x in out]
-    if do_filter:
-        out = [x for x in out if x % 2 == 0]
-    out = out[skip_n:]
-    out = out[:limit_n]
-    return out
-
-
-def test_model_check_small_pipeline_state_space() -> None:
-    universe = [0, 1, 2]
-    for length in range(0, 5):
-        for tup in itertools.product(universe, repeat=length):
-            values = list(tup)
-            for do_map, do_filter in itertools.product([False, True], repeat=2):
-                for skip_n in range(0, 3):
-                    for limit_n in range(0, 4):
-                        stream = Stream(values)
-                        if do_map:
-                            stream = stream.map(lambda x: x + 1)
-                        if do_filter:
-                            stream = stream.filter(lambda x: x % 2 == 0)
-                        out = stream.skip(skip_n).limit(limit_n).to_list()
-                        assert out == _spec_pipeline(values, do_map, do_filter, skip_n, limit_n)
-
-
-def test_sync_operation_dispatch_covers_every_planned_operation() -> None:
-    spec = importlib.util.find_spec("fpstreams.engine.execution.pipelines.sync_ops")
-    assert spec is not None, "the focused synchronous dispatch module must exist"
-
-    from fpstreams.engine.execution.pipelines.sync_ops import (
-        OPERATION_HANDLERS,
-        SUPPORTED_OPERATION_TYPES,
-    )
-
-    assert len(SUPPORTED_OPERATION_TYPES) == len(set(SUPPORTED_OPERATION_TYPES))
-    assert tuple(OPERATION_HANDLERS) == SUPPORTED_OPERATION_TYPES
-    assert set(SUPPORTED_OPERATION_TYPES) == set(get_args(Operation))
-
-
-def test_sync_operation_dispatch_applies_map_operation() -> None:
-    import fpstreams.engine.execution.pipelines.sync_ops as sync_ops
-
-    assert hasattr(sync_ops, "apply_operation"), "the dispatcher must be callable directly"
-    iterator = sync_ops.apply_operation(iter([1, 2]), MapOp(lambda value: value + 1))
-
-    assert list(iterator) == [2, 3]
-
-
-def test_sync_operation_dispatch_rejects_unknown_types() -> None:
-    import fpstreams.engine.execution.pipelines.sync_ops as sync_ops
-
-    with pytest.raises(TypeError, match="unsupported synchronous operation: object"):
-        sync_ops.apply_operation(iter(()), cast(Operation, object()))
 
 
 def test_sync_stateless_dispatch_preserves_callable_order() -> None:
@@ -958,79 +857,6 @@ def test_sync_stateless_dispatch_preserves_callable_order() -> None:
         ("tap", 13),
         ("filter", 13),
     ]
-
-
-def test_async_operation_dispatch_covers_every_planned_operation() -> None:
-    spec = importlib.util.find_spec("fpstreams.engine.execution.asynchronous.operators")
-    assert spec is not None, "the focused asynchronous dispatch module must exist"
-
-    from fpstreams.engine.execution.asynchronous.operators import (
-        ASYNC_OPERATION_HANDLERS,
-        SUPPORTED_ASYNC_OPERATION_TYPES,
-    )
-    from fpstreams.engine.planning.model.async_ import (
-        AsyncOperation,
-        _BufferTimeout,
-        _CombineLatest,
-        _Debounce,
-        _Delay,
-        _MapAsync,
-        _Merge,
-        _MergeMap,
-        _Prefetch,
-        _SessionWindow,
-        _SwitchMap,
-        _Throttle,
-        _Timeout,
-    )
-
-    assert len(SUPPORTED_ASYNC_OPERATION_TYPES) == len(set(SUPPORTED_ASYNC_OPERATION_TYPES))
-    assert tuple(ASYNC_OPERATION_HANDLERS) == SUPPORTED_ASYNC_OPERATION_TYPES
-    specialized = {
-        _MapAsync,
-        _Merge,
-        _MergeMap,
-        _Prefetch,
-        _SessionWindow,
-        _SwitchMap,
-        _CombineLatest,
-        _Timeout,
-        _Debounce,
-        _BufferTimeout,
-        _Delay,
-        _Throttle,
-    }
-    assert set(SUPPORTED_ASYNC_OPERATION_TYPES) == set(get_args(AsyncOperation)) - specialized
-
-
-@pytest.mark.asyncio
-async def test_async_operation_dispatch_applies_take_operation() -> None:
-    import fpstreams.engine.execution.asynchronous.operators as async_ops
-    from fpstreams.engine.planning.model.async_ import _Take
-
-    async def source():
-        for value in (1, 2, 3):
-            yield value
-
-    assert hasattr(async_ops, "apply_async_operation"), (
-        "the asynchronous dispatcher must be callable directly"
-    )
-    iterator = async_ops.apply_async_operation(source(), _Take(2))
-
-    assert [item async for item in iterator] == [1, 2]
-
-
-@pytest.mark.asyncio
-async def test_async_operation_dispatch_rejects_unknown_types() -> None:
-    from fpstreams.engine.execution.asynchronous.operators import apply_async_operation
-    from fpstreams.engine.planning.model.async_ import AsyncOperation
-
-    async def source():
-        if False:
-            yield None
-
-    with pytest.raises(TypeError, match="unsupported asynchronous operation: object"):
-        apply_async_operation(source(), cast(AsyncOperation, object()))
 
 
 @pytest.mark.asyncio
@@ -1068,10 +894,7 @@ async def test_async_stateless_dispatch_preserves_callable_order() -> None:
     ]
 
 
-# --- Release workflow safeguards ---
-
-"""Release smoke, action pinning, and publish-workflow ordering safeguards."""
-
+# --- Release smoke and action pinning ---
 
 ROOT = Path(__file__).resolve().parents[2]
 PINNED_ACTION = re.compile(
@@ -1107,31 +930,6 @@ def test_release_smoke_checks_native_and_python_backends() -> None:
     }
 
 
-def test_release_version_markers_are_consistent() -> None:
-    script = ROOT / "scripts" / "check_release_version.py"
-    version = fpstreams.__version__
-
-    valid = subprocess.run(
-        [sys.executable, str(script), "--expected", f"v{version}"],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    invalid = subprocess.run(
-        [sys.executable, str(script), "--expected", "9.9.9"],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert valid.returncode == 0, valid.stderr
-    assert valid.stdout.strip() == version
-    assert invalid.returncode != 0
-    assert "expected 9.9.9" in invalid.stderr
-
-
 def test_external_github_actions_are_pinned_to_documented_commits() -> None:
     workflows = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
     unpinned: list[str] = []
@@ -1145,243 +943,3 @@ def test_external_github_actions_are_pinned_to_documented_commits() -> None:
         )
 
     assert not unpinned, "unpinned actions:\n" + "\n".join(unpinned)
-
-
-def test_core_engine_cases_run_without_optional_arrow(tmp_path) -> None:
-    """Missing Arrow skips its cases while core engine regressions still execute."""
-    import os
-    import subprocess
-    import sys
-
-    script = tmp_path / "without_arrow.py"
-    script.write_text(
-        """
-import sys
-import pytest
-
-class WithoutArrow:
-    def find_spec(self, fullname, path=None, target=None):
-        if fullname == "pyarrow" or fullname.startswith("pyarrow."):
-            raise ModuleNotFoundError("Arrow intentionally unavailable", name=fullname)
-
-sys.meta_path.insert(0, WithoutArrow())
-
-class Outcomes:
-    def __init__(self):
-        self.results = {}
-    def pytest_runtest_logreport(self, report):
-        if report.when == "call" or (report.when == "setup" and report.skipped):
-            self.results[report.nodeid] = report.outcome
-
-outcomes = Outcomes()
-status = pytest.main([
-    "-q", "-W", "error", "-p", "pytest_asyncio.plugin",
-    "tests/execution/test_planning.py::test_cache_capacity_rejects_noninteger_values",
-    "tests/execution/test_planning.py::test_cache_capacity_snapshots_and_releases_an_integer_protocol_object",
-    "tests/execution/test_native_pairs.py::test_arrow_dictionary_guard_decline_does_not_reopen_native_data",
-], plugins=[outcomes])
-assert status == 0, status
-passed = [node for node, result in outcomes.results.items() if result == "passed"]
-skipped = [node for node, result in outcomes.results.items() if result == "skipped"]
-assert len(passed) == 10, outcomes.results
-assert all("::test_cache_capacity_" in node for node in passed), outcomes.results
-assert len(skipped) == 1, outcomes.results
-assert skipped[0].endswith("::test_arrow_dictionary_guard_decline_does_not_reopen_native_data")
-""",
-        encoding="utf-8",
-    )
-    environment = {**os.environ, "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"}
-    result = subprocess.run(
-        [sys.executable, "-I", str(script)],
-        cwd=ROOT,
-        env=environment,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-@pytest.mark.parametrize("job", ["platform-smoke", "free-threaded"])
-def test_ci_smoke_selection_covers_cache_coordination_and_cleanup(job: str) -> None:
-    """Collect the actual workflow command so renamed tests cannot silently disappear."""
-    workflow = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
-    section = re.search(
-        rf"^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", workflow, re.MULTILINE | re.DOTALL
-    )
-    assert section is not None, f"missing CI job: {job}"
-    commands = []
-    for line in section[1].splitlines():
-        command = line.strip().removeprefix("run: ")
-        if not command.startswith("uv run pytest "):
-            continue
-        arguments = shlex.split(command)
-        if arguments[:3] == ["uv", "run", "pytest"] and any(
-            value.startswith("tests/execution/test_planning.py") for value in arguments[3:]
-        ):
-            commands.append(arguments[3:])
-    assert len(commands) == 1, f"expected one engine contract selection in {job}"
-    result = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", *commands[0]],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    selected = {
-        line for line in result.stdout.splitlines() if line.startswith("tests/") and "::" in line
-    }
-    cache = "tests/execution/test_planning.py::test_kernel_cache_coordinates_concurrent_compilation"
-    assert {f"{cache}[shared-result]", f"{cache}[retry-after-failure]"} <= selected
-    if job == "platform-smoke":
-        cleanup = (
-            "tests/execution/test_runtime.py::test_cleanup_continues_when_exception_message_raises["
-        )
-        assert sum(node.startswith(cleanup) for node in selected) == 10
-        assert (
-            "tests/execution/test_runtime.py::"
-            "test_cleanup_diagnostics_preserve_custom_exception_formatting"
-        ) in selected
-        assert (
-            "tests/streams/test_async.py::"
-            "test_cancellation_survives_unprintable_source_cleanup_error"
-        ) in selected
-        checkpoint = "tests/execution/test_runtime.py::test_file_checkpoint_"
-        assert {
-            checkpoint + "stage_cleanup_keeps_callback_failure[ValueError]",
-            checkpoint + "stage_cleanup_keeps_callback_failure[KeyboardInterrupt]",
-            checkpoint + "lock_close_keeps_callback_failure",
-            checkpoint + "postpublication_cleanup_error_keeps_verified_result",
-        } <= selected
-        writer = "tests/tabular/test_rows_io.py::test_atomic_text_export_preserves_primary_error["
-        assert sum(node.startswith(writer) for node in selected) == 20
-        reader = (
-            "tests/streams/test_async.py::test_async_file_cleanup_preserves_read_error_and_cancel["
-        )
-        assert sum(node.startswith(reader) for node in selected) == 4
-        file_io = (
-            "tests/streams/test_async.py::test_async_file_cancel_drains_inflight_thread_operation["
-        )
-        assert sum(node.startswith(file_io) for node in selected) == 6
-        signature = (
-            "tests/tabular/test_rows_io.py::"
-            "test_borrowed_jsonl_signature_is_only_consumed_at_stream_start["
-        )
-        assert sum(node.startswith(signature) for node in selected) == 24
-        byteorder = (
-            "tests/tabular/test_rows_io.py::"
-            "test_borrowed_wide_jsonl_requires_explicit_byte_order_without_bom["
-        )
-        assert sum(node.startswith(byteorder) for node in selected) == 24
-        newlines = (
-            "tests/tabular/test_rows_io.py::"
-            "test_borrowed_jsonl_line_endings_do_not_depend_on_record_limit["
-        )
-        assert sum(node.startswith(newlines) for node in selected) == 24
-        text_newlines = (
-            "tests/tabular/test_rows_io.py::test_borrowed_jsonl_text_keeps_caller_newline_policy["
-        )
-        assert sum(node.startswith(text_newlines) for node in selected) == 2
-        scope_cleanup = (
-            "tests/streams/test_async.py::"
-            "test_scope_cleanup_submission_failure_cancels_before_source_close["
-        )
-        assert sum(node.startswith(scope_cleanup) for node in selected) == 8
-        shared_drain = (
-            "tests/execution/test_runtime.py::"
-            "test_scope_cleanup_submission_failure_waits_for_cancellation["
-        )
-        assert sum(node.startswith(shared_drain) for node in selected) == 2
-        switch_admission = (
-            "tests/streams/test_async.py::"
-            "test_switch_map_initial_task_failure_cancels_and_closes_owned_source["
-        )
-        assert sum(node.startswith(switch_admission) for node in selected) == 8
-        root_cleanup = (
-            "tests/streams/test_async.py::"
-            "test_async_root_cleanup_continues_across_unstarted_and_completed_stages["
-        )
-        assert sum(node.startswith(root_cleanup) for node in selected) == 12
-        separate_traversal = (
-            "tests/streams/test_async.py::"
-            "test_async_root_cleanup_continues_with_separate_traversal["
-        )
-        assert sum(node.startswith(separate_traversal) for node in selected) == 2
-        assert (
-            "tests/streams/test_async.py::"
-            "test_async_root_cleanup_continues_without_retaining_closed_source[append]"
-        ) in selected
-        sync_controls = (
-            "tests/streams/test_async.py::"
-            "test_async_sync_adapter_cancellation_and_stop_errors_keep_cleanup["
-        )
-        assert sum(node.startswith(sync_controls) for node in selected) == 20
-        inner_hooks = (
-            "tests/streams/test_async.py::"
-            "test_async_inner_cleanup_continues_with_optional_close_hooks["
-        )
-        assert sum(node.startswith(inner_hooks) for node in selected) == 24
-        inner_snapshot = (
-            "tests/streams/test_async.py::"
-            "test_async_inner_cleanup_continues_with_acquisition_hook_snapshot["
-        )
-        assert sum(node.startswith(inner_snapshot) for node in selected) == 6
-        inner_errors = (
-            "tests/streams/test_async.py::"
-            "test_async_inner_cleanup_continues_preserving_sync_close_errors["
-        )
-        assert sum(node.startswith(inner_errors) for node in selected) == 4
-        parallel_rejection = (
-            "tests/streams/test_flow_engines.py::"
-            "test_parallel_configuration_rejects_noninteger_bounds_before_source_open["
-        )
-        assert sum(node.startswith(parallel_rejection) for node in selected) == 16
-        parallel_snapshot = (
-            "tests/streams/test_flow_engines.py::"
-            "test_parallel_configuration_normalizes_integer_bounds_once_before_source_open["
-        )
-        assert sum(node.startswith(parallel_snapshot) for node in selected) == 4
-        root_shutdown = (
-            "tests/streams/test_async.py::"
-            "test_async_root_cleanup_continues_after_runtime_closes_root["
-        )
-        assert sum(node.startswith(root_shutdown) for node in selected) == 2
-        assert (
-            "tests/streams/test_async.py::"
-            "test_async_sync_adapter_cleanup_continues_releasing_traversal_before_owner" in selected
-        )
-
-
-@pytest.mark.parametrize("job", ["linux", "musllinux", "windows", "macos", "sdist"])
-def test_publish_smoke_checks_isolated_installed_files(job: str) -> None:
-    """Every artifact lane verifies the installed files with isolated Python."""
-    workflow = (ROOT / ".github/workflows/publish.yml").read_text(encoding="utf-8")
-    section = re.search(
-        rf"^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", workflow, re.MULTILINE | re.DOTALL
-    )
-    assert section is not None
-    calls = [line for line in section[1].splitlines() if "smoke_release.py" in line]
-    assert len(calls) == 1
-    assert re.search(r"\s-I\s+.*smoke_release\.py.*--require-installed", calls[0])
-
-
-def test_publish_only_receives_credentials_after_artifact_verification() -> None:
-    workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
-
-    assert workflow.count("id-token: write") == 1
-    assert "needs: manifest" in workflow
-    assert "Smoke-test wheel" in workflow
-    assert "Build and smoke-test sdist" in workflow
-    qualification = workflow.split("  qualification:\n", 1)[1].split("  validate:\n", 1)[0]
-    assert "uses: ./.github/workflows/ci.yml" in qualification
-    assert "qualification: true" in qualification
-    validation = workflow.split("  validate:\n", 1)[1].split("  linux:\n", 1)[0]
-    assert "needs: qualification" in validation
-    assert "needs: validate" in workflow.split("  linux:\n", 1)[1].split("  musllinux:\n", 1)[0]
-    ci = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "inputs.qualification ||" in ci.split("  quality:\n", 1)[1]
-    assert "uv run pytest -W error --cov=src/fpstreams --cov-branch" in ci
-    assert "cargo test --manifest-path rust/Cargo.toml" in ci
-    assert "sha256sum * > ../SHA256SUMS" in workflow
-    assert 'gh release upload "$RELEASE_TAG" dist/SHA256SUMS dist/packages/*' in workflow

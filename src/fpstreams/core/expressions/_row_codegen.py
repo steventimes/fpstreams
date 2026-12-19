@@ -71,7 +71,9 @@ def compile_row_evaluator(
             return None
         builder = _ExpressionBuilder(selectors)
         expression = builder.build(root)
-        tree = ast.Expression(ast.Lambda(_lambda_arguments(builder.row_name), expression))
+        tree = ast.Expression(
+            ast.Lambda(_lambda_arguments(builder.row_name), expression)
+        )
         code = compile(locate_generated_ast(tree), "<fpstreams-row-expr>", "eval")
         globals_: dict[str, Any] = {
             "__builtins__": {},
@@ -125,7 +127,11 @@ def _closed_children(node: object) -> tuple[object, ...] | None:
             return (node.left, node.right)
         return None
     if isinstance(node, Cast):
-        return (node.value,) if any(node.target is target for target in _EXACT_CASTS) else None
+        return (
+            (node.value,)
+            if any(node.target is target for target in _EXACT_CASTS)
+            else None
+        )
     if isinstance(node, IsNull):
         return (node.value,)
     if isinstance(node, Coalesce):
@@ -138,7 +144,11 @@ def _closed_children(node: object) -> tuple[object, ...] | None:
             "contains": 2,
             "isin": 2,
         }
-        return node.arguments if expected_arguments.get(node.kind) == len(node.arguments) else None
+        return (
+            node.arguments
+            if expected_arguments.get(node.kind) == len(node.arguments)
+            else None
+        )
     if isinstance(node, IfElse):
         return (node.condition, node.yes, node.no)
     if isinstance(node, PythonUDF):
@@ -170,7 +180,9 @@ class _ExpressionBuilder:
                 [],
             )
         if isinstance(node, GetItem):
-            return ast.Subscript(self.build(node.value), self.build(node.key), ast.Load())
+            return ast.Subscript(
+                self.build(node.value), self.build(node.key), ast.Load()
+            )
         if isinstance(node, Unary):
             return self._unary(node)
         if isinstance(node, Binary):
@@ -235,7 +247,9 @@ class _ExpressionBuilder:
             return self.build(values[0])
         temporary = f"_fpstreams_value_{self._temporary}"
         self._temporary += 1
-        first = ast.NamedExpr(ast.Name(id=temporary, ctx=ast.Store()), self.build(values[0]))
+        first = ast.NamedExpr(
+            ast.Name(id=temporary, ctx=ast.Store()), self.build(values[0])
+        )
         saved = ast.Name(id=temporary, ctx=ast.Load())
         return ast.IfExp(
             ast.Compare(first, [ast.IsNot()], [ast.Constant(None)]),

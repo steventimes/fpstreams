@@ -30,7 +30,10 @@ from fpstreams.engine.physical.async_plan import (
     AsyncSwitchMapNode,
     AsyncTimerNode,
 )
-from fpstreams.engine.planning.async_utils import close_async_iterators, closing_async_iterators
+from fpstreams.engine.planning.async_utils import (
+    close_async_iterators,
+    closing_async_iterators,
+)
 from fpstreams.engine.planning.model.async_ import (
     AsyncOperation,
     _Concat,
@@ -42,7 +45,10 @@ from fpstreams.engine.planning.model.async_ import (
 )
 from fpstreams.engine.runtime.ownership.iterators import _IteratorIdentities
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
-from fpstreams.engine.runtime.ownership.resources import ResourceRegistry, _add_cleanup_failure
+from fpstreams.engine.runtime.ownership.resources import (
+    ResourceRegistry,
+    _add_cleanup_failure,
+)
 
 
 async def _execute_serial_stage(
@@ -130,8 +136,6 @@ class _OwnedAsyncSourceIterator(AsyncIterator[Any]):
     __slots__ = ("_active", "_resources", "_source")
 
     def __init__(self, source: AsyncIterator[Any], resources: ResourceRegistry) -> None:
-        if source is None:
-            raise TypeError("async source opener returned None instead of an iterator")
         self._source: AsyncIterator[Any] | None = source
         self._active: AsyncIterator[Any] | None = source
         self._resources = resources
@@ -151,8 +155,7 @@ class _OwnedAsyncSourceIterator(AsyncIterator[Any]):
         if self._source is None:
             return
         await self._resources.arelease(self, cleanup_boundary=False)
-        if self._source is not None:
-            await self._close_owned()
+        await self._close_owned()
 
     async def _close_owned(self) -> None:
         source = self._source
@@ -177,19 +180,27 @@ async def _iterate_async_physical(
         owned_value = (
             original
             if iterator is original
-            or (isinstance(iterator, _SyncAsyncIterator) and iterator._iterator is original)
+            or (
+                isinstance(iterator, _SyncAsyncIterator)
+                and iterator._iterator is original
+            )
             else None
         )
         owned_source = _OwnedAsyncSourceIterator(iterator, query_runtime.resources)
         iterator = owned_source
         if any(
-            isinstance(node, AsyncSerialOperationNode) and isinstance(node.operation, _Concat)
+            isinstance(node, AsyncSerialOperationNode)
+            and isinstance(node.operation, _Concat)
             for node in plan.nodes
         ):
             root = owned_source._source
-            owned_cursors.add(root._iterator if isinstance(root, _SyncAsyncIterator) else root)
+            owned_cursors.add(
+                root._iterator if isinstance(root, _SyncAsyncIterator) else root
+            )
             del root
-        await query_runtime.resources.aown(owned_source, lambda owned: owned._close_owned())
+        await query_runtime.resources.aown(
+            owned_source, lambda owned: owned._close_owned()
+        )
         for node in plan.nodes:
             if isinstance(node, AsyncSerialStage):
                 iterator = _execute_serial_stage(iterator, node.operations)
@@ -215,7 +226,9 @@ async def _iterate_async_physical(
                     owned_cursors=owned_cursors,
                 )
             else:
-                raise TypeError(f"unsupported async physical node: {type(node).__name__}")
+                raise TypeError(
+                    f"unsupported async physical node: {type(node).__name__}"
+                )
         async for item in iterator:
             yield item
     except BaseException as error:

@@ -30,9 +30,21 @@ from fpstreams.core.collecting.statistics import (
 )
 from fpstreams.core.expressions.selectors import Selector, compile_selector
 from fpstreams.core.primitives.result import Err, Ok
-from fpstreams.engine.planning.async_utils import _MISSING, _resolve, closing_async_iterators
-from fpstreams.engine.runtime._distinct import dict_get, dict_set, reraise_key_type_error
-from fpstreams.engine.runtime.report import ExecutionResult, _start_recording, _stop_recording
+from fpstreams.engine.planning.async_utils import (
+    _MISSING,
+    _resolve,
+    closing_async_iterators,
+)
+from fpstreams.engine.runtime._distinct import (
+    dict_get,
+    dict_set,
+    reraise_key_type_error,
+)
+from fpstreams.engine.runtime.report import (
+    ExecutionResult,
+    _start_recording,
+    _stop_recording,
+)
 from fpstreams.errors import BufferLimitError, EmptyFlowError
 
 T = TypeVar("T")
@@ -267,7 +279,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
                 return await anext(iterator)
             except StopAsyncIteration:
                 if default is _MISSING:
-                    raise EmptyFlowError("first() called on an empty async flow") from None
+                    raise EmptyFlowError(
+                        "first() called on an empty async flow"
+                    ) from None
                 return default
 
     @overload
@@ -301,7 +315,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
     async def find(self, predicate: Callable[[T], bool | Awaitable[bool]]) -> T: ...
 
     @overload
-    async def find(self, predicate: Callable[[T], bool | Awaitable[bool]], default: R) -> T | R: ...
+    async def find(
+        self, predicate: Callable[[T], bool | Awaitable[bool]], default: R
+    ) -> T | R: ...
 
     async def find(
         self,
@@ -329,7 +345,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
             raise EmptyFlowError("find() found no matching item")
         return result
 
-    async def find_index(self, predicate: Callable[[T], bool | Awaitable[bool]]) -> int | None:
+    async def find_index(
+        self, predicate: Callable[[T], bool | Awaitable[bool]]
+    ) -> int | None:
         """Return the index of the first matching item, or None.
 
         Args:
@@ -505,7 +523,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
                 minimum = maximum = await anext(iterator)
             except StopAsyncIteration:
                 raise EmptyFlowError("minmax() requires at least one item") from None
-            first_key: Any = minimum if select is None else await _resolve(select(minimum))
+            first_key: Any = (
+                minimum if select is None else await _resolve(select(minimum))
+            )
             minimum_key = maximum_key = first_key
             async for item in iterator:
                 item_key = item if select is None else await _resolve(select(item))
@@ -551,7 +571,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
 
     async def collect(
         self,
-        collector: (Callable[[Iterable[T]], C | Awaitable[C]] | Collector[T, Any, C] | None) = None,
+        collector: (
+            Callable[[Iterable[T]], C | Awaitable[C]] | Collector[T, Any, C] | None
+        ) = None,
         /,
         **collectors: Collector[T, Any, Any],
     ) -> C | dict[str, Any]:
@@ -569,7 +591,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
             The collector result, or a dictionary of results for named collectors.
         """
         if collector is not None and collectors:
-            raise TypeError("collect accepts either one collector or named collectors, not both")
+            raise TypeError(
+                "collect accepts either one collector or named collectors, not both"
+            )
         if isinstance(collector, Collector):
             state = collector.initializer()
             iterator = self.__aiter__()
@@ -580,16 +604,21 @@ class AsyncFlowTerminalsMixin(Generic[T]):
                         value = await anext(iterator)
                     except StopAsyncIteration:
                         break
-                    if collector.done is _collector_runtime._never_done or not collector.done(
-                        state
+                    if (
+                        collector.done is _collector_runtime._never_done
+                        or not collector.done(state)
                     ):
                         state = collector.step(state, value)
             return collector.finish(state)
         if collector is not None:
             return cast(C, await _resolve(collector(await self.to_list())))
-        return await _run_async_collectors(self, prepare_collectors(cast(Any, collectors)))
+        return await _run_async_collectors(
+            self, prepare_collectors(cast(Any, collectors))
+        )
 
-    async def aggregate(self, **aggregations: Collector[Any, Any, Any]) -> dict[str, Any]:
+    async def aggregate(
+        self, **aggregations: Collector[Any, Any, Any]
+    ) -> dict[str, Any]:
         """Compute several named aggregations while traversing the async flow once.
 
         Collectors and `agg` factory results share the same asynchronous traversal.
@@ -609,7 +638,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
         Equal keys keep their encounter order. The optional selector is synchronous and
         follows the same rules as `agg.top`; zero count does not pull the source or call it.
         """
-        return cast(list[T], (await self.aggregate(_ranked=agg.top(count, key=key)))["_ranked"])
+        return cast(
+            list[T], (await self.aggregate(_ranked=agg.top(count, key=key)))["_ranked"]
+        )
 
     async def bottom(self, count: int, *, key: Selector | None = None) -> list[T]:
         """Return up to `count` items in ascending key order using bounded state.
@@ -617,7 +648,10 @@ class AsyncFlowTerminalsMixin(Generic[T]):
         Equal keys keep their encounter order. The optional selector is synchronous and
         follows the same rules as `agg.bottom`; zero count does not pull the source or call it.
         """
-        return cast(list[T], (await self.aggregate(_ranked=agg.bottom(count, key=key)))["_ranked"])
+        return cast(
+            list[T],
+            (await self.aggregate(_ranked=agg.bottom(count, key=key)))["_ranked"],
+        )
 
     summarize = aggregate
 
@@ -746,7 +780,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
         async with closing_async_iterators((iterator,)):
             async for item in iterator:
                 if max_items is not None and len(values) >= max_items:
-                    raise BufferLimitError(f"reduce_right() exceeded max_items={max_items}")
+                    raise BufferLimitError(
+                        f"reduce_right() exceeded max_items={max_items}"
+                    )
                 values.append(item)
         if initial is _MISSING:
             if not values:
@@ -817,7 +853,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
 
     count_by = frequencies
 
-    async def any(self, predicate: Callable[[T], bool | Awaitable[bool]] = bool) -> bool:
+    async def any(
+        self, predicate: Callable[[T], bool | Awaitable[bool]] = bool
+    ) -> bool:
         """Return whether at least one item satisfies the predicate.
 
         Args:
@@ -834,7 +872,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
                     return True
             return False
 
-    async def all(self, predicate: Callable[[T], bool | Awaitable[bool]] = bool) -> bool:
+    async def all(
+        self, predicate: Callable[[T], bool | Awaitable[bool]] = bool
+    ) -> bool:
         """Return whether every item satisfies the predicate.
 
         Args:
@@ -851,7 +891,9 @@ class AsyncFlowTerminalsMixin(Generic[T]):
                     return False
             return True
 
-    async def none(self, predicate: Callable[[T], bool | Awaitable[bool]] = bool) -> bool:
+    async def none(
+        self, predicate: Callable[[T], bool | Awaitable[bool]] = bool
+    ) -> bool:
         """Return whether no item satisfies predicate.
 
         Args:

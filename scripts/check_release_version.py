@@ -47,7 +47,7 @@ def release_versions(root: Path = ROOT) -> dict[str, str]:
     cargo = _toml(root / "rust" / "Cargo.toml")
     cargo_lock = _toml(root / "rust" / "Cargo.lock")
     uv_lock = _toml(root / "uv.lock")
-    api = json.loads((root / "tests" / "public_api_v2.json").read_text(encoding="utf-8"))
+    api = json.loads((root / "tests" / "public_api.json").read_text(encoding="utf-8"))
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     changelog_match = re.search(r"^## ([0-9]+\.[0-9]+\.[0-9]+)(?:\s|$)", changelog, re.MULTILINE)
     if changelog_match is None:

@@ -1,6 +1,5 @@
 # Streaming analytics recipes
 
-These examples use v2 APIs. Sections marked 2.4.0 require that version or newer.
 Normalize identifiers, dates, units, and
 duplicate-record policy before aggregation. Keep the record grain explicit:
 a player-match row and a player-season row answer different questions.
@@ -393,7 +392,7 @@ def summarize(input_path, output_path):
     ).to_jsonl(output_path)
 
 
-checkpoint = FileCheckpoint("completed", version="team-totals-v1")
+checkpoint = FileCheckpoint("completed", version="team-totals")
 process_partition = partial(checkpoint.run, function=summarize)
 inputs = sorted(Path("partitions").glob("*.jsonl"))
 with ThreadPoolExecutor(max_workers=4) as pool:

@@ -180,11 +180,7 @@ class NumpyGlobalAggregateSpec:
 
 @dataclass(frozen=True, slots=True)
 class ArrowGlobalSumSpec:
-    """Exact Arrow field and output name for one guarded columnar reduction.
-
-    The legacy class and physical-node field names remain stable because they are
-    internal plan-inspection surfaces already exercised by downstream tests.
-    """
+    """Exact Arrow field and output name for one guarded columnar reduction."""
 
     value_field: str
     output_name: str

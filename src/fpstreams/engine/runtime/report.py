@@ -188,7 +188,9 @@ class _ExecutionRecorder:
                 kind="strategy",
             )
             return
-        self._record_event("strategy", str(physical.decision.selected_engine), strategy, reason)
+        self._record_event(
+            "strategy", str(physical.decision.selected_engine), strategy, reason
+        )
         if self._primary_plan_identity == id(physical):
             self._strategy = strategy
             self._reason = reason

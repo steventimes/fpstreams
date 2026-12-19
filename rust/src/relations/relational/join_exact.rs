@@ -1,6 +1,6 @@
 //! Exact-dictionary schema, snapshot, and merge primitives shared by joins.
 
-use super::group_numeric::{dict_item, exact_i64, snapshot_exact_list_rows};
+use super::group_numeric::{ dict_item, exact_i64, snapshot_exact_list_rows };
 use super::*;
 
 /// One fixed exact-dict field layout, retaining the first row's key objects in order.
@@ -10,7 +10,7 @@ pub(super) struct ExactDictSchema {
 
 /// Exact integer positions for a unique-right join.
 ///
-/// Compact non-negative keys stay in direct slots. A negative or sparse key migrates the
+/// Compact non-negative keys stay in direct slots. A negative or sparse key switches the
 /// already-built prefix to hashing without declining the native join.
 pub(super) enum DictJoinPositions {
     Dense {
@@ -37,13 +37,7 @@ impl DictJoinPositions {
     /// Insert a unique key, returning false when the right relation contains a duplicate.
     pub(super) fn insert_unique(&mut self, key: i64, position: usize) -> PyResult<bool> {
         if let Ok(index) = usize::try_from(key) {
-            if let Self::Dense {
-                slots,
-                keys,
-                dense_limit,
-                ..
-            } = self
-            {
+            if let Self::Dense { slots, keys, dense_limit, .. } = self {
                 let required = index.saturating_add(1);
                 let growth_limit = slots
                     .len()
@@ -52,9 +46,7 @@ impl DictJoinPositions {
                 if required <= *dense_limit && required <= growth_limit {
                     keys.try_reserve(1).map_err(join_allocation_error)?;
                     if required > slots.len() {
-                        slots
-                            .try_reserve(required - slots.len())
-                            .map_err(join_allocation_error)?;
+                        slots.try_reserve(required - slots.len()).map_err(join_allocation_error)?;
                         let new_len = slots.capacity().min(*dense_limit).max(required);
                         slots.resize(new_len, usize::MAX);
                     }
@@ -69,25 +61,18 @@ impl DictJoinPositions {
         }
         if matches!(self, Self::Dense { .. }) {
             let previous = std::mem::replace(self, Self::Hash(HashMap::new()));
-            let Self::Dense {
-                keys,
-                hash_capacity,
-                ..
-            } = previous
-            else {
+            let Self::Dense { keys, hash_capacity, .. } = previous else {
                 unreachable!("the dense join index was just replaced")
             };
             let mut positions = HashMap::new();
-            positions
-                .try_reserve(hash_capacity)
-                .map_err(join_allocation_error)?;
+            positions.try_reserve(hash_capacity).map_err(join_allocation_error)?;
             for (position, existing_key) in keys.into_iter().enumerate() {
                 positions.insert(existing_key, position);
             }
             *self = Self::Hash(positions);
         }
         let Self::Hash(positions) = self else {
-            unreachable!("dense join positions must migrate before hashed insertion")
+            unreachable!("dense join positions must switch to hashing before hashed insertion")
         };
         Ok(positions.insert(key, position).is_none())
     }
@@ -118,12 +103,13 @@ pub(crate) fn checked_join_output_size(current: usize, additional: usize) -> PyR
     let total = current
         .checked_add(additional)
         .ok_or_else(|| PyMemoryError::new_err("native record join output size overflowed"))?;
-    let py_list_limit = usize::try_from(ffi::PY_SSIZE_T_MAX)
+    let py_list_limit = usize
+        ::try_from(ffi::PY_SSIZE_T_MAX)
         .expect("Py_ssize_t maximum must fit in the platform usize");
     if total > py_list_limit {
-        return Err(PyMemoryError::new_err(
-            "native record join output exceeds Python list capacity",
-        ));
+        return Err(
+            PyMemoryError::new_err("native record join output exceeds Python list capacity")
+        );
     }
     Ok(total)
 }
@@ -132,7 +118,7 @@ pub(crate) fn checked_join_output_size(current: usize, additional: usize) -> PyR
 pub(super) fn exact_string_equal(
     py: Python<'_>,
     left: *mut ffi::PyObject,
-    right: *mut ffi::PyObject,
+    right: *mut ffi::PyObject
 ) -> PyResult<bool> {
     if left == right {
         return Ok(true);
@@ -143,7 +129,7 @@ pub(super) fn exact_string_equal(
     // PyUnicode_Compare reports errors as -1, which is also a valid ordering result. Avoid the
     // thread-local exception lookup on the much hotter equal-string result.
     // SAFETY: reading the attached thread's exception indicator has no ownership effect.
-    if comparison == -1 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+    if comparison == -1 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
         return Err(PyErr::fetch(py));
     }
     Ok(comparison == 0)
@@ -152,15 +138,16 @@ pub(super) fn exact_string_equal(
 /// Reject dotted selectors without UTF-8 conversion, including strings with lone surrogates.
 pub(super) fn exact_string_contains_dot(
     py: Python<'_>,
-    value: *mut ffi::PyObject,
+    value: *mut ffi::PyObject
 ) -> PyResult<bool> {
     // SAFETY: value is a live exact unicode object. Searching for one code point invokes no
     // Python callback and accepts the entire Py_ssize_t range as the end position.
-    let position =
-        unsafe { ffi::PyUnicode_FindChar(value, u32::from('.'), 0, ffi::PY_SSIZE_T_MAX, 1) };
+    let position = unsafe {
+        ffi::PyUnicode_FindChar(value, u32::from('.'), 0, ffi::PY_SSIZE_T_MAX, 1)
+    };
     // A missing character returns -1 without an exception; a genuine failure sets one.
     // SAFETY: reading the attached thread's exception indicator has no ownership effect.
-    if !unsafe { ffi::PyErr_Occurred() }.is_null() {
+    if !(unsafe { ffi::PyErr_Occurred() }).is_null() {
         return Err(PyErr::fetch(py));
     }
     Ok(position >= 0)
@@ -171,7 +158,7 @@ fn validate_exact_dict_schema(
     py: Python<'_>,
     row: *mut ffi::PyObject,
     selected_field: *mut ffi::PyObject,
-    schema: &mut Option<ExactDictSchema>,
+    schema: &mut Option<ExactDictSchema>
 ) -> PyResult<Option<(*mut ffi::PyObject, bool)>> {
     // SAFETY: the caller holds the exact dict's critical section.
     let field_count = unsafe { ffi::PyDict_Size(row) };
@@ -179,15 +166,13 @@ fn validate_exact_dict_schema(
         return Err(PyErr::fetch(py));
     }
     let field_count = field_count as usize;
-    if field_count > RECORD_JOIN_V1_MAX_FIELDS {
+    if field_count > RECORD_JOIN_MAX_FIELDS {
         return Ok(None);
     }
 
     let mut new_fields = if schema.is_none() {
         let mut fields = Vec::new();
-        fields
-            .try_reserve(field_count)
-            .map_err(join_allocation_error)?;
+        fields.try_reserve(field_count).map_err(join_allocation_error)?;
         Some(fields)
     } else {
         None
@@ -200,11 +185,11 @@ fn validate_exact_dict_schema(
     for field_index in 0..field_count {
         // SAFETY: row is an exact dict protected by its critical section. PyDict_Next returns
         // borrowed references in insertion order and invokes no Python callbacks.
-        if unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) } == 0 {
+        if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0 {
             return Ok(None);
         }
         // SAFETY: field is non-null for an item returned by PyDict_Next.
-        if unsafe { ffi::PyUnicode_CheckExact(field) } == 0 {
+        if (unsafe { ffi::PyUnicode_CheckExact(field) }) == 0 {
             return Ok(None);
         }
         if let Some(expected) = schema.as_ref() {
@@ -253,10 +238,10 @@ pub(super) fn snapshot_exact_join_row(
     py: Python<'_>,
     row: *mut ffi::PyObject,
     key_field: *mut ffi::PyObject,
-    schema: &mut Option<ExactDictSchema>,
+    schema: &mut Option<ExactDictSchema>
 ) -> PyResult<Option<(Py<PyDict>, i64, bool)>> {
     // SAFETY: the source container or its snapshot owns a strong reference to row for this call.
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // Reject a statically wide row before allocating a speculative copy. PyDict_Size performs
@@ -268,7 +253,7 @@ pub(super) fn snapshot_exact_join_row(
     if field_count < 0 {
         return Err(PyErr::fetch(py));
     }
-    if field_count as usize > RECORD_JOIN_V1_MAX_FIELDS {
+    if (field_count as usize) > RECORD_JOIN_MAX_FIELDS {
         return Ok(None);
     }
     // PyDict_Copy performs its own synchronization on free-threaded CPython. It must not run
@@ -278,32 +263,38 @@ pub(super) fn snapshot_exact_join_row(
     // exact dict or a null pointer with a Python error.
     let copied = unsafe { ffi::PyDict_Copy(row) };
     // SAFETY: copied is an owned reference returned by PyDict_Copy.
-    let snapshot = unsafe { Bound::from_owned_ptr_or_err(py, copied)? }
+    let snapshot = (unsafe { Bound::from_owned_ptr_or_err(py, copied)? })
         .cast_into::<PyDict>()
         .expect("PyDict_Copy must return an exact dict");
     let snapshot_ptr = snapshot.as_ptr();
-    let key = with_critical_section(snapshot.as_any(), || -> PyResult<Option<(i64, bool)>> {
-        let Some((key_object, canonical_field_objects)) =
-            validate_exact_dict_schema(py, snapshot_ptr, key_field, schema)?
-        else {
-            return Ok(None);
-        };
-        let Some(key) = exact_i64(py, key_object)? else {
-            return Ok(None);
-        };
-        Ok(Some((key, canonical_field_objects)))
-    })?;
+    let key = with_critical_section(
+        snapshot.as_any(),
+        || -> PyResult<Option<(i64, bool)>> {
+            let Some((key_object, canonical_field_objects)) = validate_exact_dict_schema(
+                py,
+                snapshot_ptr,
+                key_field,
+                schema
+            )? else {
+                return Ok(None);
+            };
+            let Some(key) = exact_i64(py, key_object)? else {
+                return Ok(None);
+            };
+            Ok(Some((key, canonical_field_objects)))
+        }
+    )?;
     Ok(key.map(|(key, canonical_field_objects)| (snapshot.unbind(), key, canonical_field_objects)))
 }
 
 /// Return one exact row's current bounded width without invoking mapping protocols.
 pub(super) fn exact_join_row_field_count(
     py: Python<'_>,
-    row: *mut ffi::PyObject,
+    row: *mut ffi::PyObject
 ) -> PyResult<Option<usize>> {
     // SAFETY: the outer source snapshot keeps row live for this call. Exact-dict size reads
     // synchronize internally on free-threaded CPython and cannot invoke user code.
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     let field_count = unsafe { ffi::PyDict_Size(row) };
@@ -311,7 +302,7 @@ pub(super) fn exact_join_row_field_count(
         return Err(PyErr::fetch(py));
     }
     let field_count = field_count as usize;
-    if field_count > RECORD_JOIN_V1_MAX_FIELDS {
+    if field_count > RECORD_JOIN_MAX_FIELDS {
         return Ok(None);
     }
     Ok(Some(field_count))
@@ -324,9 +315,9 @@ fn collect_exact_join_values<T>(
     key_field: *mut ffi::PyObject,
     schema: &mut Option<ExactDictSchema>,
     values: &mut Vec<T>,
-    mut capture: impl FnMut(Python<'_>, *mut ffi::PyObject) -> T,
+    mut capture: impl FnMut(Python<'_>, *mut ffi::PyObject) -> T
 ) -> PyResult<Option<i64>> {
-    if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
+    if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
         return Ok(None);
     }
     // SAFETY: the source container or its snapshot owns row strongly throughout this function.
@@ -338,7 +329,7 @@ fn collect_exact_join_values<T>(
             return Err(PyErr::fetch(py));
         }
         let field_count = field_count as usize;
-        if field_count > RECORD_JOIN_V1_MAX_FIELDS {
+        if field_count > RECORD_JOIN_MAX_FIELDS {
             return Ok(None);
         }
         if let Some(expected) = schema.as_ref() {
@@ -346,14 +337,10 @@ fn collect_exact_join_values<T>(
                 return Ok(None);
             }
         }
-        values
-            .try_reserve(field_count)
-            .map_err(join_allocation_error)?;
+        values.try_reserve(field_count).map_err(join_allocation_error)?;
         let mut new_fields = if schema.is_none() {
             let mut fields = Vec::new();
-            fields
-                .try_reserve(field_count)
-                .map_err(join_allocation_error)?;
+            fields.try_reserve(field_count).map_err(join_allocation_error)?;
             Some(fields)
         } else {
             None
@@ -366,11 +353,11 @@ fn collect_exact_join_values<T>(
         for field_index in 0..field_count {
             // SAFETY: the locked size fixes the successful iteration count. PyDict_Next only
             // returns borrowed references and cannot invoke Python code for this exact dict.
-            if unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) } == 0 {
+            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0 {
                 return Ok(None);
             }
             // SAFETY: field is non-null for an item returned by PyDict_Next.
-            if unsafe { ffi::PyUnicode_CheckExact(field) } == 0 {
+            if (unsafe { ffi::PyUnicode_CheckExact(field) }) == 0 {
                 return Ok(None);
             }
             if let Some(expected) = schema.as_ref() {
@@ -411,12 +398,14 @@ pub(super) fn snapshot_exact_join_values(
     row: *mut ffi::PyObject,
     key_field: *mut ffi::PyObject,
     schema: &mut Option<ExactDictSchema>,
-    values: &mut Vec<Py<PyAny>>,
+    values: &mut Vec<Py<PyAny>>
 ) -> PyResult<Option<i64>> {
     collect_exact_join_values(py, row, key_field, schema, values, |py, value| {
         // SAFETY: value is borrowed from the locked row. The new strong reference freezes this
         // build-side value independently of later source mutation.
-        unsafe { Borrowed::from_ptr(py, value).to_owned().unbind() }
+        unsafe {
+            Borrowed::from_ptr(py, value).to_owned().unbind()
+        }
     })
 }
 
@@ -427,7 +416,7 @@ pub(super) fn borrow_exact_join_values(
     row: *mut ffi::PyObject,
     key_field: *mut ffi::PyObject,
     schema: &mut Option<ExactDictSchema>,
-    values: &mut Vec<*mut ffi::PyObject>,
+    values: &mut Vec<*mut ffi::PyObject>
 ) -> PyResult<Option<i64>> {
     collect_exact_join_values(py, row, key_field, schema, values, |_py, value| value)
 }
@@ -436,7 +425,7 @@ pub(super) fn borrow_exact_join_values(
 pub(super) fn reserve_compact_join_values<T>(
     values: &mut Vec<T>,
     row_count: usize,
-    field_count: usize,
+    field_count: usize
 ) -> PyResult<()> {
     let total_values = row_count
         .checked_mul(field_count)
@@ -449,19 +438,19 @@ pub(super) fn reserve_compact_join_values<T>(
 
 /// Retain stable row references from one exact list or tuple without opening Python iteration.
 pub(super) fn snapshot_exact_join_source(
-    source: &Bound<'_, PyAny>,
+    source: &Bound<'_, PyAny>
 ) -> PyResult<Option<Vec<Py<PyAny>>>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         return snapshot_exact_list_rows(source.py(), source, rows).map(Some);
     }
     let rows = match source.cast_exact::<PyTuple>() {
         Ok(rows) => rows,
-        Err(_) => return Ok(None),
+        Err(_) => {
+            return Ok(None);
+        }
     };
     let mut snapshot = Vec::new();
-    snapshot
-        .try_reserve(rows.len())
-        .map_err(join_allocation_error)?;
+    snapshot.try_reserve(rows.len()).map_err(join_allocation_error)?;
     for index in 0..rows.len() {
         // SAFETY: exact tuples are immutable and index is within their fixed length.
         let row = unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) };
@@ -479,15 +468,13 @@ pub(super) fn shared_right_fields(
     py: Python<'_>,
     schema: Option<&ExactDictSchema>,
     right_field: *mut ffi::PyObject,
-    shared_key: bool,
+    shared_key: bool
 ) -> PyResult<Vec<bool>> {
     let Some(schema) = schema else {
         return Ok(Vec::new());
     };
     let mut shared = Vec::new();
-    shared
-        .try_reserve(schema.fields.len())
-        .map_err(join_allocation_error)?;
+    shared.try_reserve(schema.fields.len()).map_err(join_allocation_error)?;
     for field in &schema.fields {
         shared.push(shared_key && exact_string_equal(py, field.bind(py).as_ptr(), right_field)?);
     }
@@ -499,7 +486,7 @@ pub(super) fn schemas_have_no_collision(
     py: Python<'_>,
     left: &ExactDictSchema,
     right: Option<&ExactDictSchema>,
-    shared_right: &[bool],
+    shared_right: &[bool]
 ) -> PyResult<bool> {
     let Some(right) = right else {
         return Ok(true);
@@ -509,11 +496,7 @@ pub(super) fn schemas_have_no_collision(
             continue;
         }
         for left_field in &left.fields {
-            if exact_string_equal(
-                py,
-                left_field.bind(py).as_ptr(),
-                right_field.bind(py).as_ptr(),
-            )? {
+            if exact_string_equal(py, left_field.bind(py).as_ptr(), right_field.bind(py).as_ptr())? {
                 return Ok(false);
             }
         }
@@ -526,10 +509,10 @@ pub(super) fn set_dict_item(
     py: Python<'_>,
     target: *mut ffi::PyObject,
     field: *mut ffi::PyObject,
-    value: *mut ffi::PyObject,
+    value: *mut ffi::PyObject
 ) -> PyResult<()> {
     // SAFETY: target is an executor-owned exact dict; field is an exact string; value is live.
-    if unsafe { ffi::PyDict_SetItem(target, field, value) } == 0 {
+    if (unsafe { ffi::PyDict_SetItem(target, field, value) }) == 0 {
         Ok(())
     } else {
         Err(PyErr::fetch(py))
@@ -543,7 +526,7 @@ pub(super) fn merge_exact_join_match(
     right: &Py<PyDict>,
     right_schema: Option<&ExactDictSchema>,
     shared_right: &[bool],
-    bulk_merge_right: bool,
+    bulk_merge_right: bool
 ) -> PyResult<Option<()>> {
     let Some(schema) = right_schema else {
         return Ok(Some(()));
@@ -552,7 +535,10 @@ pub(super) fn merge_exact_join_match(
         // SAFETY: both operands are executor-owned exact dictionaries with exact-string keys.
         // Schema collision checks prove that override=0 only suppresses the shared join field.
         // Pointer-identical right layouts also preserve the first row's canonical key objects.
-        if unsafe { ffi::PyDict_Merge(output.bind(py).as_ptr(), right.bind(py).as_ptr(), 0) } != 0 {
+        if
+            (unsafe { ffi::PyDict_Merge(output.bind(py).as_ptr(), right.bind(py).as_ptr(), 0) }) !=
+            0
+        {
             return Err(PyErr::fetch(py));
         }
         #[cfg(test)]
@@ -578,7 +564,7 @@ pub(super) fn merge_exact_join_values(
     output: &Py<PyDict>,
     right_values: &[Py<PyAny>],
     right_schema: Option<&ExactDictSchema>,
-    shared_right: &[bool],
+    shared_right: &[bool]
 ) -> PyResult<()> {
     let Some(schema) = right_schema else {
         debug_assert!(right_values.is_empty());
@@ -592,7 +578,7 @@ pub(super) fn merge_exact_join_values(
                 py,
                 output.bind(py).as_ptr(),
                 field.bind(py).as_ptr(),
-                value.bind(py).as_ptr(),
+                value.bind(py).as_ptr()
             )?;
         }
     }
@@ -606,7 +592,7 @@ pub(super) fn merge_borrowed_exact_join_values(
     output: &Py<PyDict>,
     right_values: &[*mut ffi::PyObject],
     right_schema: Option<&ExactDictSchema>,
-    shared_right: &[bool],
+    shared_right: &[bool]
 ) -> PyResult<()> {
     let Some(schema) = right_schema else {
         debug_assert!(right_values.is_empty());
@@ -628,7 +614,7 @@ pub(super) fn merge_exact_join_unmatched(
     output: &Py<PyDict>,
     right_schema: Option<&ExactDictSchema>,
     shared_right: &[bool],
-    none: *mut ffi::PyObject,
+    none: *mut ffi::PyObject
 ) -> PyResult<()> {
     let Some(schema) = right_schema else {
         return Ok(());
@@ -644,36 +630,30 @@ pub(super) fn merge_exact_join_unmatched(
 /// Build stable contiguous right-row positions for factorized join-key codes.
 pub(super) fn factorized_right_positions(
     right_codes: &[usize],
-    group_counts: &[usize],
+    group_counts: &[usize]
 ) -> PyResult<(Vec<usize>, Vec<usize>)> {
     let offset_count = checked_join_output_size(group_counts.len(), 1)?;
     let mut offsets = Vec::new();
-    offsets
-        .try_reserve_exact(offset_count)
-        .map_err(join_allocation_error)?;
+    offsets.try_reserve_exact(offset_count).map_err(join_allocation_error)?;
     offsets.push(0);
     for &count in group_counts {
-        let next =
-            checked_join_output_size(*offsets.last().expect("offset zero was inserted"), count)?;
+        let next = checked_join_output_size(
+            *offsets.last().expect("offset zero was inserted"),
+            count
+        )?;
         offsets.push(next);
     }
     debug_assert_eq!(offsets.last().copied(), Some(right_codes.len()));
 
     let mut cursors = Vec::new();
-    cursors
-        .try_reserve_exact(group_counts.len())
-        .map_err(join_allocation_error)?;
+    cursors.try_reserve_exact(group_counts.len()).map_err(join_allocation_error)?;
     cursors.extend_from_slice(&offsets[..group_counts.len()]);
 
     let mut positions = Vec::new();
-    positions
-        .try_reserve_exact(right_codes.len())
-        .map_err(join_allocation_error)?;
+    positions.try_reserve_exact(right_codes.len()).map_err(join_allocation_error)?;
     positions.resize(right_codes.len(), usize::MAX);
     for (right_position, &code) in right_codes.iter().enumerate() {
-        let slot = *cursors
-            .get(code)
-            .expect("every factorized code has one group cursor");
+        let slot = *cursors.get(code).expect("every factorized code has one group cursor");
         positions[slot] = right_position;
         cursors[code] = slot
             .checked_add(1)
@@ -689,8 +669,10 @@ pub(super) fn copy_join_record(py: Python<'_>, source: &Py<PyDict>) -> PyResult<
     // the interpreter's allocation exception set.
     let copied = unsafe { ffi::PyDict_Copy(source.bind(py).as_ptr()) };
     // SAFETY: copied is an owned reference returned by PyDict_Copy.
-    Ok(unsafe { Bound::from_owned_ptr_or_err(py, copied)? }
-        .cast_into::<PyDict>()
-        .expect("PyDict_Copy must return an exact dict")
-        .unbind())
+    Ok(
+        (unsafe { Bound::from_owned_ptr_or_err(py, copied)? })
+            .cast_into::<PyDict>()
+            .expect("PyDict_Copy must return an exact dict")
+            .unbind()
+    )
 }

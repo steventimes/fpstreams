@@ -19,11 +19,11 @@ from fpstreams.core.expressions.row_ir import (
     Index,
     InputRow,
     IsNull,
+    Literal as RowLiteral,
     Path,
     PythonUDF,
     Unary,
 )
-from fpstreams.core.expressions.row_ir import Literal as RowLiteral
 from fpstreams.core.expressions.scalar import Expr, FExpr
 from fpstreams.core.expressions.typed_ir import Effect
 
@@ -87,14 +87,20 @@ def _encode_float_instructions(
 ) -> bytes:
     """Encode float instructions while retaining each IEEE-754 payload bit."""
     if type(instructions) is not tuple:
-        raise ValueError("float fingerprints require exact float operands and int opcodes")
+        raise ValueError(
+            "float fingerprints require exact float operands and int opcodes"
+        )
     parts = [_frame(b"fexpr")]
     for instruction in instructions:
         if type(instruction) is not tuple or len(instruction) != 2:
-            raise ValueError("float fingerprints require exact float operands and int opcodes")
+            raise ValueError(
+                "float fingerprints require exact float operands and int opcodes"
+            )
         opcode, operand = instruction
         if type(opcode) is not int or type(operand) is not float:
-            raise ValueError("float fingerprints require exact float operands and int opcodes")
+            raise ValueError(
+                "float fingerprints require exact float operands and int opcodes"
+            )
         prefix = (
             _BYTE_OPCODE_PREFIXES[opcode]
             if 0 <= opcode < 256
@@ -196,4 +202,6 @@ def _literal(value: object) -> bytes:
         return _record(b"str", value.encode("utf-8"))
     if type(value) is tuple:
         return _record(b"tuple", *(_literal(item) for item in value))
-    raise ValueError(f"literal {type(value).__name__} cannot have a compiled fingerprint")
+    raise ValueError(
+        f"literal {type(value).__name__} cannot have a compiled fingerprint"
+    )

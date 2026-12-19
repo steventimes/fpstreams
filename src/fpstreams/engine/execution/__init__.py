@@ -11,11 +11,12 @@ from fpstreams.engine.execution.pipelines.sync import execute_operations
 from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan, plan_arrow_prefix
 from fpstreams.engine.planning.backends.native import (
     EngineDecision,
+    NativeProgram,
     TerminalName,
+    exact_count as exact_count,
     select_materializing_engine,
     select_terminal_engine,
 )
-from fpstreams.engine.planning.backends.native import exact_count as exact_count
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import _CANONICAL_RETAINED_SEQUENCE, Source
 from fpstreams.engine.planning.model.sync import MapOp
@@ -36,27 +37,31 @@ NativeAggregateSnapshot = tuple[
 ]
 
 
-def _direct_i64_map_list_source(plan: Pipeline, decision: EngineDecision) -> object | None:
+def _direct_i64_map_list_source(
+    plan: Pipeline, program: NativeProgram
+) -> object | None:
     """Return the retained exact sequence for one uninstrumented scalar map."""
-    program = decision.program
     if (
-        plan.engine != "auto"
-        or plan.parallel is not None
+        plan.parallel is not None
         or len(plan.operations) != 1
         or type(operation := plan.operations[0]) is not MapOp
         or type(operation.function) is not Expr
-        or program is None
-        or decision.native_operation_count != 1
         or has_active_failpoints()
     ):
         return None
     retained = _CANONICAL_RETAINED_SEQUENCE(plan.source)
-    return retained if type(retained) in (list, tuple) and retained is program.source else None
+    return (
+        retained
+        if type(retained) in (list, tuple) and retained is program.source
+        else None
+    )
 
 
 def _native_source_type_error(kind: str) -> NativeUnsupportedError:
     """Describe a numeric-source rejection without exposing Rust ABI details."""
-    expected = "homogeneous real numbers" if kind == "f64" else "homogeneous i64 integers"
+    expected = (
+        "homogeneous real numbers" if kind == "f64" else "homogeneous i64 integers"
+    )
     return NativeUnsupportedError(f"native numeric sources must contain {expected}")
 
 
@@ -87,24 +92,23 @@ def try_native_materialize(
     """Materialize a fully selected native program into its final collection.
 
     The caller supplies the compiler's exact decision so this terminal never
-    replans. Missing direct-materialize symbols are an unhandled result, keeping
-    older native extensions on the established execution path.
+    replans.
     """
-    if decision.engine != "native" or decision.program is None:
+    program = decision.program
+    if decision.engine != "native" or program is None:
         return False, None
     from fpstreams.engine.execution.native import (
         direct_i64_map_list_endpoint,
         direct_i64_map_list_program,
         execute_materialize,
-        materialize_available,
     )
 
     if plan.engine == "auto" and target == "list":
-        phase_a_owned, expected_instructions = direct_i64_map_list_program(decision.program)
+        phase_a_owned, expected_instructions = direct_i64_map_list_program(program)
         if phase_a_owned:
             endpoint = direct_i64_map_list_endpoint()
             if endpoint is not None:
-                source = _direct_i64_map_list_source(plan, decision)
+                source = _direct_i64_map_list_source(plan, program)
                 if source is None or expected_instructions is None:
                     return True, _materialize_python_after_native_failure(plan, target)
                 direct = endpoint(source, expected_instructions)
@@ -112,13 +116,11 @@ def try_native_materialize(
                     return True, _materialize_python_after_native_failure(plan, target)
                 return True, direct
 
-    if not materialize_available(decision.program):
-        return False, None
     try:
-        return True, execute_materialize(decision.program, target)
+        return True, execute_materialize(program, target)
     except TypeError as error:
         if plan.engine != "auto":
-            raise _native_source_type_error(decision.program.kind) from error
+            raise _native_source_type_error(program.kind) from error
         return True, _materialize_python_after_native_failure(plan, target)
     except OverflowError:
         if plan.engine != "auto":
@@ -143,14 +145,20 @@ def execute(
     auto_native to false bypasses both Arrow and Rust for automatic plans.
     """
     if not auto_native and plan.engine == "auto":
-        yield from execute_operations(plan.source.open(), plan.operations, runtime=runtime)
+        yield from execute_operations(
+            plan.source.open(), plan.operations, runtime=runtime
+        )
         return
     if plan.engine == "auto":
         from fpstreams.engine.execution.arrow import execute_with_arrow_prefix
 
         arrow_plan = plan_arrow_prefix(plan) if arrow_prefix is None else arrow_prefix
-        if arrow_plan is not None and (arrow_plan.operation_count or arrow_plan.first_only):
-            yield from execute_with_arrow_prefix(plan, prefix=arrow_plan, runtime=runtime)
+        if arrow_plan is not None and (
+            arrow_plan.operation_count or arrow_plan.first_only
+        ):
+            yield from execute_with_arrow_prefix(
+                plan, prefix=arrow_plan, runtime=runtime
+            )
             return
     selected = select_materializing_engine(plan) if decision is None else decision
     if selected.engine in {"native", "hybrid"}:
@@ -232,7 +240,9 @@ def try_native_statistics(
     The handled flag distinguishes an unavailable or failed automatic native path
     from a valid snapshot; forced-native conversion and overflow errors propagate.
     """
-    selected = select_terminal_engine(plan, "statistics") if decision is None else decision
+    selected = (
+        select_terminal_engine(plan, "statistics") if decision is None else decision
+    )
     if selected.engine != "native":
         return False, None
     if selected.program is None:
@@ -262,7 +272,10 @@ def try_native_mean(
         return False, None
     if selected.program is None:
         raise RuntimeError("native decision is missing a compiled program")
-    from fpstreams.engine.execution.native import execute_exact_container_mean, execute_mean
+    from fpstreams.engine.execution.native import (
+        execute_exact_container_mean,
+        execute_mean,
+    )
 
     try:
         exact_container = execute_exact_container_mean(selected.program)
@@ -297,11 +310,12 @@ def try_native_aggregate(
 ) -> tuple[bool, NativeAggregateSnapshot | None]:
     """Try one Rust traversal for a built-in numeric aggregate snapshot.
 
-    A mask lets current wheels skip unused fields; older wheels transparently
-    compute the complete snapshot. Automatic conversion or overflow failures are
-    reported as unhandled so callers can perform the aggregation in Python.
+    The mask limits the fields computed. Automatic conversion or overflow failures
+    let callers perform the aggregation in Python.
     """
-    selected = select_terminal_engine(plan, "aggregate") if decision is None else decision
+    selected = (
+        select_terminal_engine(plan, "aggregate") if decision is None else decision
+    )
     if selected.engine != "native":
         return False, None
     if selected.program is None:

@@ -8,7 +8,7 @@ from collections.abc import Callable, Iterator
 from typing import Any, Literal, cast
 
 from fpstreams.engine.execution.pairs import dictionary as _pair_dict
-from fpstreams.engine.physical.plan import BackendPayload, PhysicalPlan
+from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
 from fpstreams.engine.planning.backends.pairs.i64_expression import (
     lower_pair_i64_row_filter,
@@ -167,7 +167,8 @@ def try_consume_pair_row_filter_to_dict(
         or _BUILTIN_TYPE(pipeline.engine) is not _BUILTIN_STR
         or pipeline.engine != "auto"
         or _BUILTIN_TYPE(consumer) is not _pair_dict.PairDictConsumer
-        or _pair_dict.PairDictConsumer.__dict__.get("__call__") is not _CANONICAL_PAIR_DICT_CALL
+        or _pair_dict.PairDictConsumer.__dict__.get("__call__")
+        is not _CANONICAL_PAIR_DICT_CALL
         or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
         or consumer.policy not in ("first", "last")
         or open_operations is not canonical_open_operations
@@ -189,7 +190,7 @@ def try_consume_pair_row_filter_to_dict(
         return False, None
     payload = physical.backend_payload
     if (
-        not isinstance(payload, BackendPayload)
+        payload is None
         or payload.arrow_prefix is not None
         or payload.numpy_prefix is not None
         or payload.native_decision is None
@@ -208,7 +209,7 @@ def try_consume_pair_row_filter_to_dict(
         from fpstreams import _native
     except ImportError:
         return False, None
-    raw_endpoint = getattr(_native, "pair_i64_row_filter_to_dict_exact_prefix_v1", None)
+    raw_endpoint = getattr(_native, "pair_i64_row_filter_to_dict_exact_prefix", None)
     if not callable(raw_endpoint):
         return False, None
     endpoint = cast(Callable[..., tuple[Any | None, bool] | None], raw_endpoint)
@@ -221,11 +222,17 @@ def try_consume_pair_row_filter_to_dict(
         source_iterator_owned = True
         active_error: BaseException | None = None
         try:
-            physical_module = sys.modules.get("fpstreams.engine.execution.pipelines.physical")
-            live_open_operations = (
-                None if physical_module is None else physical_module.__dict__.get("open_operations")
+            physical_module = sys.modules.get(
+                "fpstreams.engine.execution.pipelines.physical"
             )
-            live_endpoint = getattr(_native, "pair_i64_row_filter_to_dict_exact_prefix_v1", None)
+            live_open_operations = (
+                None
+                if physical_module is None
+                else physical_module.__dict__.get("open_operations")
+            )
+            live_endpoint = getattr(
+                _native, "pair_i64_row_filter_to_dict_exact_prefix", None
+            )
             live_instructions = lower_pair_i64_row_filter(callback)
             if (
                 has_active_failpoints()
@@ -250,10 +257,12 @@ def try_consume_pair_row_filter_to_dict(
                 or descriptor.callback is not callback
                 or live_instructions != instructions
                 or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-                or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
+                or Source.__dict__.get("retained_sequence")
+                is not _CANONICAL_RETAINED_SEQUENCE
                 or live_open_operations is not canonical_open_operations
                 or live_endpoint is not endpoint
-                or _BUILTIN_TYPE(source_iterator) not in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+                or _BUILTIN_TYPE(source_iterator)
+                not in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
             ):
                 source_iterator_owned = False
                 return True, _consume_opened_canonical(

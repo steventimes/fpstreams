@@ -29,7 +29,9 @@ class ClosedPairAggregations:
         """Revalidate public collector lifecycle state after the source has opened."""
         return not has_active_failpoints() and all(
             _closed_kind(aggregation) == expected
-            for (_name, aggregation), expected in zip(self.items, self.kinds, strict=True)
+            for (_name, aggregation), expected in zip(
+                self.items, self.kinds, strict=True
+            )
         )
 
 

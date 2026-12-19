@@ -197,7 +197,7 @@ CSV queries convert all caller-visible columns before applying a projection;
 `select()` does not skip conversion errors in unused columns. Pass Arrow CSV
 `ConvertOptions(include_columns=[...])` to restrict the reader explicitly.
 Parquet scans can push supported projection and filtering into the reader.
-Use compatibility `from_csv` when its string-cell semantics are what the
+Use `from_csv` when its string-cell semantics are what the
 application needs.
 
 Joins and groups are sensitive to:

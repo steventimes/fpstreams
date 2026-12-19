@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any, Generic, Literal, SupportsIndex, TypeVar
 
-from fpstreams.core.collecting._collector_base import Aggregator, Collector, _identity, _never_done
+from fpstreams.core.collecting._collector_base import (
+    Aggregator,
+    Collector,
+    _identity,
+    _never_done,
+)
 from fpstreams.engine.planning.model.semantics import StateProfile
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 

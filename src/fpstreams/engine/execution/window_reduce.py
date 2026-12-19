@@ -103,10 +103,14 @@ class WindowReducer(Generic[T]):
             if not self.front:
                 while self.back:
                     item = self.back.pop()
-                    self.front.append(self.combine(item, self.front[-1]) if self.front else item)
+                    self.front.append(
+                        self.combine(item, self.front[-1]) if self.front else item
+                    )
                 self.back_total = None
             self.front.pop()
-        self.back_total = self.combine(cast(T, self.back_total), value) if self.back else value
+        self.back_total = (
+            self.combine(cast(T, self.back_total), value) if self.back else value
+        )
         self.back.append(value)
         self.remaining -= 1
         if self.remaining:

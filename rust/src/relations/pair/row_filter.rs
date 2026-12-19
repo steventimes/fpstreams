@@ -4,21 +4,21 @@
 use super::expr::prepare_pair_predicate_expression;
 use super::prefix::PairPrefix;
 #[cfg(not(Py_GIL_DISABLED))]
-use super::prefix::{exact_i64_pair_parts, exact_i64_value, insert_borrowed_pair};
+use super::prefix::{ exact_i64_pair_parts, exact_i64_value, insert_borrowed_pair };
 #[cfg(not(Py_GIL_DISABLED))]
 use crate::common::is_exact_sequence_iterator;
 use crate::integer::Instruction;
 use pyo3::prelude::*;
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::{ffi, types::PyDict};
+use pyo3::{ ffi, types::PyDict };
 
 /// Filter exact `(i64, i64)` rows and collect the compatible prefix into `output`.
 #[pyfunction]
-pub(crate) fn pair_i64_row_filter_to_dict_exact_prefix_v1(
+pub(crate) fn pair_i64_row_filter_to_dict_exact_prefix(
     output: &Bound<'_, PyAny>,
     source: &Bound<'_, PyAny>,
     instructions: Vec<Instruction>,
-    keep_first: bool,
+    keep_first: bool
 ) -> PyResult<Option<PairPrefix>> {
     #[cfg(Py_GIL_DISABLED)]
     {
@@ -49,7 +49,7 @@ pub(crate) fn pair_i64_row_filter_to_dict_exact_prefix_v1(
             }
             let row = unsafe { ffi::PyIter_Next(source.as_ptr()) };
             if row.is_null() {
-                if unsafe { !ffi::PyErr_Occurred().is_null() } {
+                if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
                     return Err(PyErr::fetch(py));
                 }
                 drop(previous);

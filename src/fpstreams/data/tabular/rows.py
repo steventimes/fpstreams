@@ -13,8 +13,16 @@ from typing import Any, BinaryIO, Generic, Literal, TextIO, TypeVar, cast
 from fpstreams.core.collecting.aggregation import prepare_aggregations
 from fpstreams.core.collecting.collector import Collector
 from fpstreams.core.expressions.row import RowExpr, lit
-from fpstreams.core.expressions.row_eval import LazyRowEvaluator, RowProgram, cached_row_program
-from fpstreams.core.expressions.selectors import Selector, _direct_field, compile_selector
+from fpstreams.core.expressions.row_eval import (
+    LazyRowEvaluator,
+    RowProgram,
+    cached_row_program,
+)
+from fpstreams.core.expressions.selectors import (
+    Selector,
+    _direct_field,
+    compile_selector,
+)
 from fpstreams.core.streams.flow import Flow, flow
 from fpstreams.data.tabular.adapters.arrow import (
     arrow_source,
@@ -49,7 +57,10 @@ from fpstreams.data.tabular.records import (
     _require_unique_names,
     _unpivot_owned_record,
 )
-from fpstreams.engine.planning.backends.arrow import RowStageDescriptor, _register_row_stage
+from fpstreams.engine.planning.backends.arrow import (
+    RowStageDescriptor,
+    _register_row_stage,
+)
 from fpstreams.engine.planning.backends.native import TerminalName
 from fpstreams.engine.planning.explain import PlanExplanation
 from fpstreams.engine.planning.model.logical import (
@@ -60,7 +71,10 @@ from fpstreams.engine.planning.model.logical import (
 )
 from fpstreams.engine.planning.model.source import Source, _function_code
 from fpstreams.engine.planning.model.sync import Engine
-from fpstreams.engine.runtime.ownership.iterators import close_iterators, prepend_boundary
+from fpstreams.engine.runtime.ownership.iterators import (
+    close_iterators,
+    prepend_boundary,
+)
 from fpstreams.engine.runtime.report import (
     ExecutionResult,
     _record_direct_strategy,
@@ -70,8 +84,6 @@ from fpstreams.engine.runtime.report import (
 from fpstreams.errors import (
     DuplicateKeyError,
     SelectionError,
-    _SelectionTracking,
-    _user_selection_error,
 )
 
 T = TypeVar("T")
@@ -123,7 +135,9 @@ _CANONICAL_SELECTOR_BUILTINS = cast(
 _CANONICAL_SELECTOR_GLOBALS = cast(
     dict[str, Any], _BUILTIN_GETATTR(compile_selector, "__globals__")
 )
-_CANONICAL_DIRECT_SELECT_CODE = compile_selector("__fpstreams_direct_select_probe__").__code__
+_CANONICAL_DIRECT_SELECT_CODE = compile_selector(
+    "__fpstreams_direct_select_probe__"
+).__code__
 _LIST_ITERATOR_TYPE: type[Iterator[Any]] = _BUILTIN_TYPE(_builtins.iter([]))
 _TUPLE_ITERATOR_TYPE: type[Iterator[Any]] = _BUILTIN_TYPE(_builtins.iter(()))
 _NATIVE_UNNEST_MIN_ROWS = 64
@@ -170,7 +184,9 @@ def _materialized_select_spec(
         return None
     closure = {
         name: cell.cell_contents
-        for name, cell in zip(function.__code__.co_freevars, function.__closure__, strict=True)
+        for name, cell in zip(
+            function.__code__.co_freevars, function.__closure__, strict=True
+        )
     }
     aliases = closure["aliases"]
     positional = closure["positional"]
@@ -189,7 +205,8 @@ def _materialized_select_spec(
             or type(selector) is not FunctionType
             or selector.__code__ is not _CANONICAL_DIRECT_SELECT_CODE
             or selector.__globals__ is not _CANONICAL_SELECTOR_GLOBALS
-            or _BUILTIN_GETATTR(selector, "__builtins__", None) is not _CANONICAL_SELECTOR_BUILTINS
+            or _BUILTIN_GETATTR(selector, "__builtins__", None)
+            is not _CANONICAL_SELECTOR_BUILTINS
         ):
             return None
         selector_closure = selector.__closure__
@@ -254,8 +271,10 @@ def _cached_with_columns_program(evaluator: object) -> RowProgram | None:
     """Return one provenance-matched program after its lazy compile has completed."""
     if (
         type(evaluator) is not LazyRowEvaluator
-        or LazyRowEvaluator.__getattribute__ is not _CANONICAL_LAZY_ROW_EVALUATOR_GETATTRIBUTE
-        or _CANONICAL_CACHED_ROW_PROGRAM.__code__ is not _CANONICAL_CACHED_ROW_PROGRAM_CODE
+        or LazyRowEvaluator.__getattribute__
+        is not _CANONICAL_LAZY_ROW_EVALUATOR_GETATTRIBUTE
+        or _CANONICAL_CACHED_ROW_PROGRAM.__code__
+        is not _CANONICAL_CACHED_ROW_PROGRAM_CODE
     ):
         return None
     return _CANONICAL_CACHED_ROW_PROGRAM(evaluator)
@@ -274,10 +293,12 @@ def _materialized_with_columns_spec(
         or function.__closure__ is None
         or function.__code__.co_freevars != ("selectors",)
         or function.__globals__ is not _CANONICAL_WITH_COLUMNS_GLOBALS
-        or _BUILTIN_GETATTR(function, "__builtins__", None) is not _CANONICAL_WITH_COLUMNS_BUILTINS
+        or _BUILTIN_GETATTR(function, "__builtins__", None)
+        is not _CANONICAL_WITH_COLUMNS_BUILTINS
         or RowExpr.__dict__.get("__call__") is not _CANONICAL_ROW_EXPR_CALL
         or _CANONICAL_ROW_EXPR_CALL.__code__ is not _CANONICAL_ROW_EXPR_CALL_CODE
-        or LazyRowEvaluator.__dict__.get("__call__") is not _CANONICAL_LAZY_ROW_EVALUATOR_CALL
+        or LazyRowEvaluator.__dict__.get("__call__")
+        is not _CANONICAL_LAZY_ROW_EVALUATOR_CALL
         or _CANONICAL_LAZY_ROW_EVALUATOR_CALL.__code__
         is not _CANONICAL_LAZY_ROW_EVALUATOR_CALL_CODE
         or globals().get("_cached_with_columns_program")
@@ -310,8 +331,10 @@ def _materialized_with_columns_spec(
     function_builtins = cast(dict[str, Any], _BUILTIN_GETATTR(function, "__builtins__"))
     if (
         function_globals.get("_as_record") is not _CANONICAL_AS_RECORD
-        or function_globals.get("type", function_builtins.get("type")) is not _BUILTIN_TYPE
-        or function_globals.get("dict", function_builtins.get("dict")) is not _BUILTIN_DICT
+        or function_globals.get("type", function_builtins.get("type"))
+        is not _BUILTIN_TYPE
+        or function_globals.get("dict", function_builtins.get("dict"))
+        is not _BUILTIN_DICT
     ):
         return None
     return tuple(direct)
@@ -354,7 +377,8 @@ def _materialized_rename_spec(function: object) -> tuple[tuple[str, str], ...] |
         or function.__closure__ is None
         or function.__code__.co_freevars != ("columns",)
         or function.__globals__ is not _CANONICAL_RENAME_GLOBALS
-        or _BUILTIN_GETATTR(function, "__builtins__", None) is not _CANONICAL_RENAME_BUILTINS
+        or _BUILTIN_GETATTR(function, "__builtins__", None)
+        is not _CANONICAL_RENAME_BUILTINS
     ):
         return None
     columns = function.__closure__[0].cell_contents
@@ -379,95 +403,25 @@ def _materialized_rename_spec(function: object) -> tuple[tuple[str, str], ...] |
 _CANONICAL_MATERIALIZED_RENAME_SPEC = _materialized_rename_spec
 
 
-def _specialize_drop_nulls(  # noqa: C901 - policy-specific hot loops preserve short-circuiting
-    fields: tuple[str, ...],
-    how: Literal["any", "all"],
-    fallback: Callable[[Any], bool],
-) -> Callable[[Any], bool]:
-    """Build the exact-dictionary predicate selected once for one null policy."""
-    if len(fields) == 1:
-        field = fields[0]
-
-        def keep_one(row: Any) -> bool:
-            if type(row) is dict:
-                try:
-                    return row.get(field) is not None
-                except (AttributeError, KeyError, TypeError):
-                    return False
-            return fallback(row)
-
-        return keep_one
-
-    field_count = len(fields)
-    if how == "any":
-
-        def keep_all_fields(row: Any) -> bool:
-            if type(row) is not dict:
-                return fallback(row)
-            index = 0
-            while index < field_count:
-                try:
-                    value = row.get(fields[index])
-                except (AttributeError, KeyError, TypeError):
-                    return False
-                if value is None:
-                    return False
-                index += 1
-            return True
-
-        return keep_all_fields
-
-    def keep_any_field(row: Any) -> bool:
-        if type(row) is not dict:
-            return fallback(row)
-        index = 0
-        while index < field_count:
-            try:
-                value = row.get(fields[index])
-            except (AttributeError, KeyError, TypeError):
-                value = None
-            if value is not None:
-                return True
-            index += 1
-        return False
-
-    return keep_any_field
-
-
 class _DropNullsPlan:
-    """Seal direct-field null filtering behind one lazily executable project plan."""
+    """Seal whole-record null filtering behind one lazily executable project plan."""
 
-    __slots__ = ("_fallback", "_predicate", "fields", "how")
+    __slots__ = ("_predicate", "how")
 
     def __init__(
         self,
-        fields: tuple[str, ...] | None,
         how: Literal["any", "all"],
         fallback: Callable[[Any], bool],
     ) -> None:
-        self.fields = fields
         self.how = how
-        self._fallback = fallback
-        self._predicate = (
-            fallback if fields is None else _specialize_drop_nulls(fields, how, fallback)
-        )
+        self._predicate = fallback
 
     def __call__(self, row: Any) -> bool:
         """Retain the ordinary callback contract outside the sealed loop."""
         return self._predicate(row)
 
     def filter_rows(self, source: Iterator[Any]) -> Iterator[Any]:
-        """Return the policy-specific lazy loop without a callback call per exact row."""
-        if self.fields is None:
-            return self._filter_record_values(source)
-        if len(self.fields) == 1:
-            return self._filter_one(source)
-        if self.how == "any":
-            return self._filter_all_fields(source)
-        return self._filter_any_field(source)
-
-    def _filter_record_values(self, source: Iterator[Any]) -> Iterator[Any]:
-        """Copy each compatible record once and apply its whole-record null policy."""
+        """Filter the values of each record in one lazy loop."""
         if self.how == "any":
             return self._filter_records_without_nulls(source)
         return self._filter_records_with_any_value(source)
@@ -475,7 +429,9 @@ class _DropNullsPlan:
     def _filter_records_without_nulls(self, source: Iterator[Any]) -> Iterator[Any]:
         """Keep records whose copied value snapshot contains no None value."""
         for row in source:
-            record = row.copy() if _BUILTIN_TYPE(row) is _BUILTIN_DICT else _as_record(row)
+            record = (
+                row.copy() if _BUILTIN_TYPE(row) is _BUILTIN_DICT else _as_record(row)
+            )
             value = None
             keep = True
             for value in record.values():
@@ -489,7 +445,9 @@ class _DropNullsPlan:
     def _filter_records_with_any_value(self, source: Iterator[Any]) -> Iterator[Any]:
         """Keep records whose copied value snapshot contains at least one non-None value."""
         for row in source:
-            record = row.copy() if _BUILTIN_TYPE(row) is _BUILTIN_DICT else _as_record(row)
+            record = (
+                row.copy() if _BUILTIN_TYPE(row) is _BUILTIN_DICT else _as_record(row)
+            )
             value = None
             keep = False
             for value in record.values():
@@ -500,332 +458,31 @@ class _DropNullsPlan:
             if keep:
                 yield row
 
-    def _filter_one(self, source: Iterator[Any]) -> Iterator[Any]:
-        fields = self.fields
-        assert fields is not None
-        field = fields[0]
-        fallback = self._fallback
-        for row in source:
-            if type(row) is dict:
-                try:
-                    keep = row.get(field) is not None
-                except (AttributeError, KeyError, TypeError):
-                    keep = False
-            else:
-                keep = fallback(row)
-            if keep:
-                yield row
-
-    def extend_one_materialized(self, output: list[Any], source: Iterable[Any]) -> None:
-        """Collect one direct-field policy without an intermediate generator frame."""
-        fields = self.fields
-        assert fields is not None and _BUILTIN_LEN(fields) == 1
-        field = fields[0]
-        fallback = self._fallback
-        append = output.append
-        source_iterator = _BUILTIN_ITER(source)
-        if _BUILTIN_TYPE(source_iterator) not in (
-            _LIST_ITERATOR_TYPE,
-            _TUPLE_ITERATOR_TYPE,
-        ):
-            output.extend(self._filter_one(source_iterator))
-            return
-
-        for row in source_iterator:
-            if type(row) is dict:
-                try:
-                    if row.get(field) is not None:
-                        append(row)
-                except (AttributeError, KeyError, TypeError):
-                    pass
-                continue
-            keep = fallback(row)
-            if keep:
-                append(row)
-            break
-        else:
-            return
-
-        for row in source_iterator:
-            if type(row) is dict:
-                try:
-                    keep = row.get(field) is not None
-                except (AttributeError, KeyError, TypeError):
-                    keep = False
-            else:
-                keep = fallback(row)
-            if keep:
-                append(row)
-
-    def _filter_all_fields(  # noqa: C901 - common widths avoid a per-row policy loop
-        self, source: Iterator[Any]
-    ) -> Iterator[Any]:
-        fields = self.fields
-        assert fields is not None
-        field_count = len(fields)
-        fallback = self._fallback
-        match field_count:
-            case 2:
-                first, second = fields
-                for row in source:
-                    if type(row) is not dict:
-                        if fallback(row):
-                            yield row
-                        continue
-                    try:
-                        value = row.get(first)
-                        if value is None:
-                            continue
-                        value = row.get(second)
-                        if value is None:
-                            continue
-                    except (AttributeError, KeyError, TypeError):
-                        continue
-                    yield row
-                return
-            case 3:
-                first, second, third = fields
-                for row in source:
-                    if type(row) is not dict:
-                        if fallback(row):
-                            yield row
-                        continue
-                    try:
-                        value = row.get(first)
-                        if value is None:
-                            continue
-                        value = row.get(second)
-                        if value is None:
-                            continue
-                        value = row.get(third)
-                        if value is None:
-                            continue
-                    except (AttributeError, KeyError, TypeError):
-                        continue
-                    yield row
-                return
-            case 4:
-                first, second, third, fourth = fields
-                for row in source:
-                    if type(row) is not dict:
-                        if fallback(row):
-                            yield row
-                        continue
-                    try:
-                        value = row.get(first)
-                        if value is None:
-                            continue
-                        value = row.get(second)
-                        if value is None:
-                            continue
-                        value = row.get(third)
-                        if value is None:
-                            continue
-                        value = row.get(fourth)
-                        if value is None:
-                            continue
-                    except (AttributeError, KeyError, TypeError):
-                        continue
-                    yield row
-                return
-        for row in source:
-            if type(row) is not dict:
-                if fallback(row):
-                    yield row
-                continue
-            index = 0
-            while index < field_count:
-                try:
-                    value = row.get(fields[index])
-                except (AttributeError, KeyError, TypeError):
-                    break
-                if value is None:
-                    break
-                index += 1
-            if index == field_count:
-                yield row
-
-    def _filter_any_field(  # noqa: C901 - common widths preserve lookup short-circuiting
-        self, source: Iterator[Any]
-    ) -> Iterator[Any]:
-        fields = self.fields
-        assert fields is not None
-        field_count = len(fields)
-        fallback = self._fallback
-        match field_count:
-            case 2:
-                first, second = fields
-                for row in source:
-                    if type(row) is not dict:
-                        if fallback(row):
-                            yield row
-                        continue
-                    try:
-                        value = row.get(first)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                        continue
-                    try:
-                        value = row.get(second)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                return
-            case 3:
-                first, second, third = fields
-                for row in source:
-                    if type(row) is not dict:
-                        if fallback(row):
-                            yield row
-                        continue
-                    try:
-                        value = row.get(first)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                        continue
-                    try:
-                        value = row.get(second)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                        continue
-                    try:
-                        value = row.get(third)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                return
-            case 4:
-                first, second, third, fourth = fields
-                for row in source:
-                    if type(row) is not dict:
-                        if fallback(row):
-                            yield row
-                        continue
-                    try:
-                        value = row.get(first)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                        continue
-                    try:
-                        value = row.get(second)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                        continue
-                    try:
-                        value = row.get(third)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                        continue
-                    try:
-                        value = row.get(fourth)
-                    except (AttributeError, KeyError, TypeError):
-                        value = None
-                    if value is not None:
-                        yield row
-                return
-        for row in source:
-            if type(row) is not dict:
-                if fallback(row):
-                    yield row
-                continue
-            index = 0
-            while index < field_count:
-                try:
-                    value = row.get(fields[index])
-                except (AttributeError, KeyError, TypeError):
-                    value = None
-                if value is not None:
-                    yield row
-                    break
-                index += 1
-
-
-def _canonical_drop_nulls_filter_globals(*, whole_record: bool) -> bool:
-    """Check dynamic constructors and helpers used by the canonical filter path."""
-    from fpstreams.engine.execution.pipelines import sync as sync_execution
-
-    builtin_globals = _builtins.__dict__
-    sync_globals = sync_execution.__dict__
-    if sync_globals.get("filter", builtin_globals.get("filter")) is not _BUILTIN_FILTER:
-        return False
-    return not whole_record or not (
-        _BUILTIN_GLOBALS().get("_as_record") is not _CANONICAL_AS_RECORD
-        or globals().get("any", builtin_globals.get("any")) is not _BUILTIN_ANY
-        or globals().get("all", builtin_globals.get("all")) is not _BUILTIN_ALL
-        or builtin_globals.get("dict") is not _BUILTIN_DICT
-        or builtin_globals.get("type") is not _BUILTIN_TYPE
-    )
-
 
 def _planned_drop_nulls_filter(
     predicate: Callable[[Any], Any], source: Iterator[Any]
 ) -> Iterator[Any] | None:
-    """Return the lazy sealed loop only for the exact project-owned predicate."""
-    if type(predicate) is not _DropNullsPlan or not _canonical_drop_nulls_filter_globals(
-        whole_record=predicate.fields is None
+    """Use the whole-record loop when its canonical dependencies are present."""
+    from fpstreams.engine.execution.pipelines import sync as sync_execution
+
+    builtin_globals = _builtins.__dict__
+    if (
+        type(predicate) is not _DropNullsPlan
+        or sync_execution.__dict__.get("filter", builtin_globals.get("filter"))
+        is not _BUILTIN_FILTER
+        or _BUILTIN_GLOBALS().get("_as_record") is not _CANONICAL_AS_RECORD
+        or globals().get("any", builtin_globals.get("any")) is not _BUILTIN_ANY
+        or globals().get("all", builtin_globals.get("all")) is not _BUILTIN_ALL
+        or builtin_globals.get("dict") is not _BUILTIN_DICT
+        or builtin_globals.get("type") is not _BUILTIN_TYPE
     ):
         return None
     return predicate.filter_rows(source)
 
 
-_CANONICAL_DROP_NULLS_FILTER_ROWS = _DropNullsPlan.filter_rows
-_CANONICAL_DROP_NULLS_FILTER_ONE = _DropNullsPlan._filter_one
-_CANONICAL_DROP_NULLS_EXTEND_ONE_MATERIALIZED = _DropNullsPlan.extend_one_materialized
-_CANONICAL_PLANNED_DROP_NULLS_FILTER = _planned_drop_nulls_filter
-
-
-def _materialized_drop_nulls_appender(
-    predicate: Callable[[Any], Any],
-) -> Callable[[list[Any], Iterable[Any]], None] | None:
-    """Expose only the canonical one-field plan to the retained list sink."""
-    module_globals = _BUILTIN_GLOBALS()
-    builtin_globals = _builtins.__dict__
-    if (
-        _BUILTIN_TYPE(predicate) is not _DropNullsPlan
-        or predicate.fields is None
-        or _BUILTIN_LEN(predicate.fields) != 1
-        or not _canonical_drop_nulls_filter_globals(whole_record=False)
-    ):
-        return None
-    namespace = _DropNullsPlan.__dict__
-    if (
-        namespace.get("filter_rows") is not _CANONICAL_DROP_NULLS_FILTER_ROWS
-        or namespace.get("_filter_one") is not _CANONICAL_DROP_NULLS_FILTER_ONE
-        or namespace.get("extend_one_materialized")
-        is not _CANONICAL_DROP_NULLS_EXTEND_ONE_MATERIALIZED
-        or module_globals.get("_planned_drop_nulls_filter")
-        is not _CANONICAL_PLANNED_DROP_NULLS_FILTER
-    ):
-        return None
-    for name, canonical in (
-        ("dict", _BUILTIN_DICT),
-        ("iter", _BUILTIN_ITER),
-        ("len", _BUILTIN_LEN),
-        ("type", _BUILTIN_TYPE),
-    ):
-        if module_globals.get(name, builtin_globals.get(name)) is not canonical:
-            return None
-    return predicate.extend_one_materialized
-
-
-_CANONICAL_MATERIALIZED_DROP_NULLS_APPENDER = _materialized_drop_nulls_appender
-
-
-def _build_unnest_transform(column: str, prefix: str) -> Callable[[Any], dict[str, Any]]:
+def _build_unnest_transform(
+    column: str, prefix: str
+) -> Callable[[Any], dict[str, Any]]:
     """Bind one canonical unnest callback without slowing ordinary lazy iteration."""
 
     def expand(row: Any) -> dict[str, Any]:
@@ -872,7 +529,10 @@ def _materialized_unnest_spec(function: object) -> tuple[str, str] | None:
     ):
         return None
     column, prefix = (cell.cell_contents for cell in function.__closure__)
-    if _BUILTIN_TYPE(column) is not _BUILTIN_STR or _BUILTIN_TYPE(prefix) is not _BUILTIN_STR:
+    if (
+        _BUILTIN_TYPE(column) is not _BUILTIN_STR
+        or _BUILTIN_TYPE(prefix) is not _BUILTIN_STR
+    ):
         return None
     globals_ = function.__globals__
     builtins_ = cast("dict[str, Any]", _BUILTIN_GETATTR(function, "__builtins__"))
@@ -939,7 +599,10 @@ def _try_native_unnest_materialize(
     source_type = _BUILTIN_TYPE(source)
     if (
         _BUILTIN_TYPE(output) is not _BUILTIN_LIST
-        or (source_type is not _LIST_ITERATOR_TYPE and source_type is not _TUPLE_ITERATOR_TYPE)
+        or (
+            source_type is not _LIST_ITERATOR_TYPE
+            and source_type is not _TUPLE_ITERATOR_TYPE
+        )
         or _BUILTIN_TYPE(column) is not _BUILTIN_STR
         or _BUILTIN_TYPE(prefix) is not _BUILTIN_STR
     ):
@@ -953,7 +616,7 @@ def _try_native_unnest_materialize(
         from fpstreams import _native
     except ImportError:
         return False, None
-    raw_endpoint = _BUILTIN_GETATTR(_native, "unnest_exact_dict_prefix_v1", None)
+    raw_endpoint = _BUILTIN_GETATTR(_native, "unnest_exact_dict_prefix", None)
     if not _BUILTIN_CALLABLE(raw_endpoint):
         return False, None
     endpoint = cast(
@@ -1002,7 +665,9 @@ def _materialized_unnest_appender(
         return None
     column, prefix = spec
 
-    def append_materialized(output: list[Any], source: Iterable[Any]) -> Iterator[Any] | None:
+    def append_materialized(
+        output: list[Any], source: Iterable[Any]
+    ) -> Iterator[Any] | None:
         return append_loop(
             output,
             source,
@@ -1047,7 +712,9 @@ class _ExplodeExpansion:
 
     def __call__(self, row: Any) -> Iterator[dict[str, Any]]:
         """Use the owned snapshot path for ordinary lazy iteration and short-circuiting."""
-        return _explode_compatible_record(row, self.select, self.output_name, self.outer)
+        return _explode_compatible_record(
+            row, self.select, self.output_name, self.outer
+        )
 
     def extend_materialized(  # noqa: C901 - keep snapshot reuse inside the measured sink
         self, output: list[Any], source: Iterable[Any]
@@ -1082,10 +749,12 @@ class _ExplodeExpansion:
                 continue
             values_type = type(values)
             if values_type is not list and values_type is not tuple:
-                if isinstance(values, (str, bytes, bytearray, Mapping)) or not isinstance(
-                    values, Iterable
-                ):
-                    raise TypeError("explode selector must return a non-string iterable or None")
+                if isinstance(
+                    values, (str, bytes, bytearray, Mapping)
+                ) or not isinstance(values, Iterable):
+                    raise TypeError(
+                        "explode selector must return a non-string iterable or None"
+                    )
                 emitted = False
                 for value in values:
                     emitted = True
@@ -1164,7 +833,9 @@ class _UnpivotExpansion:
         direct_fields = self.direct_fields
         native_helper = _BUILTIN_GLOBALS().get("_try_native_unpivot_materialize")
         if native_helper is _CANONICAL_TRY_NATIVE_UNPIVOT_MATERIALIZE:
-            handled, remaining = _CANONICAL_TRY_NATIVE_UNPIVOT_MATERIALIZE(output, source, self)
+            handled, remaining = _CANONICAL_TRY_NATIVE_UNPIVOT_MATERIALIZE(
+                output, source, self
+            )
             if handled:
                 if remaining is None:
                     return
@@ -1187,9 +858,13 @@ class _UnpivotExpansion:
                 selected_values = [base.pop(name) for name in columns]
             except KeyError:
                 missing = [name for name in columns if name not in record]
-                raise SelectionError(f"missing columns for unpivot: {missing!r}") from None
+                raise SelectionError(
+                    f"missing columns for unpivot: {missing!r}"
+                ) from None
             if names_to in base or values_to in base:
-                raise DuplicateKeyError("unpivot output names collide with existing columns")
+                raise DuplicateKeyError(
+                    "unpivot output names collide with existing columns"
+                )
 
             # A complete list materialization cannot expose intermediate rows. Reuse the
             # owned base for the first result, then copy that snapshot for the remainder.
@@ -1239,8 +914,10 @@ def _try_native_unpivot_materialize(
     namespace = _UnpivotExpansion.__dict__
     module_globals = _BUILTIN_GLOBALS()
     if (
-        namespace.get("extend_materialized") is not _CANONICAL_UNPIVOT_EXTEND_MATERIALIZED
-        or module_globals.get("_has_exact_string_keys") is not _CANONICAL_HAS_EXACT_STRING_KEYS
+        namespace.get("extend_materialized")
+        is not _CANONICAL_UNPIVOT_EXTEND_MATERIALIZED
+        or module_globals.get("_has_exact_string_keys")
+        is not _CANONICAL_HAS_EXACT_STRING_KEYS
         or module_globals.get("_prepend_row_expansion_boundary")
         is not _CANONICAL_PREPEND_ROW_EXPANSION_BOUNDARY
     ):
@@ -1259,7 +936,7 @@ def _try_native_unpivot_materialize(
         from fpstreams import _native
     except ImportError:
         return False, None
-    raw_endpoint = _BUILTIN_GETATTR(_native, "unpivot_exact_dict_prefix_v1", None)
+    raw_endpoint = _BUILTIN_GETATTR(_native, "unpivot_exact_dict_prefix", None)
     if not _BUILTIN_CALLABLE(raw_endpoint):
         return False, None
     endpoint = cast(
@@ -1277,7 +954,9 @@ def _try_native_unpivot_materialize(
     if completed:
         return True, None
     source_iterator: Iterator[Any] = source  # type: ignore[assignment]
-    remaining = _CANONICAL_PREPEND_ROW_EXPANSION_BOUNDARY(first_incompatible, source_iterator)
+    remaining = _CANONICAL_PREPEND_ROW_EXPANSION_BOUNDARY(
+        first_incompatible, source_iterator
+    )
     del first_incompatible
     return True, remaining
 
@@ -1318,7 +997,10 @@ def _try_csv_identity_list(source_flow: Flow[Any]) -> tuple[bool, list[Any] | No
 def _row_iteration_is_current() -> bool:
     """Keep changed iteration and source hooks on the ordinary row path."""
     for owner, name, function, code in _ROW_ITERATION_BOUNDARIES:
-        if owner.__dict__.get(name) is not function or _function_code(function) is not code:
+        if (
+            owner.__dict__.get(name) is not function
+            or _function_code(function) is not code
+        ):
             return False
     return True
 
@@ -1334,7 +1016,8 @@ def _pivot_selectors_are_current(
             _BUILTIN_TYPE(selector) is not _CANONICAL_FUNCTION_TYPE
             or selector.__code__ is not _CANONICAL_DIRECT_SELECT_CODE
             or selector.__globals__ is not _CANONICAL_SELECTOR_GLOBALS
-            or _BUILTIN_GETATTR(selector, "__builtins__", None) is not _CANONICAL_SELECTOR_BUILTINS
+            or _BUILTIN_GETATTR(selector, "__builtins__", None)
+            is not _CANONICAL_SELECTOR_BUILTINS
         ):
             return False
         closure = selector.__closure__
@@ -1357,7 +1040,9 @@ def _pivot_selectors_are_current(
         ("SelectionError", _CANONICAL_SELECTION_ERROR),
     ):
         if (
-            _CANONICAL_SELECTOR_GLOBALS.get(name, _CANONICAL_SELECTOR_BUILTINS.get(name))
+            _CANONICAL_SELECTOR_GLOBALS.get(
+                name, _CANONICAL_SELECTOR_BUILTINS.get(name)
+            )
             is not canonical
         ):
             return False
@@ -1409,7 +1094,7 @@ def _try_native_pivot_materialize(
         from fpstreams import _native
     except ImportError:
         return None
-    endpoint = _BUILTIN_GETATTR(_native, "pivot_exact_dict_rows_v1", None)
+    endpoint = _BUILTIN_GETATTR(_native, "pivot_exact_dict_rows", None)
     if not _BUILTIN_CALLABLE(endpoint):
         return None
     return cast(
@@ -1570,7 +1255,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
 
     @staticmethod
     def from_jsonl(
-        path: (str | os.PathLike[str] | TextIO | BinaryIO | Callable[[], TextIO | BinaryIO]),
+        path: (
+            str | os.PathLike[str] | TextIO | BinaryIO | Callable[[], TextIO | BinaryIO]
+        ),
         *,
         encoding: str = "utf-8",
         max_record_bytes: int | None = 8 * 1024 * 1024,
@@ -1895,7 +1582,8 @@ class Rows(RowsIOMixin[T], Generic[T]):
         if not others:
             return self
         sources = tuple(
-            other.to_flow() if _BUILTIN_TYPE(other) is Rows else other for other in others
+            other.to_flow() if _BUILTIN_TYPE(other) is Rows else other
+            for other in others
         )
         return Rows(self._flow.concat(*sources))
 
@@ -1994,7 +1682,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
         """
         return self._flow.flat_map(function)
 
-    def where(self, predicate: Callable[[T], bool] | None = None, **equalities: Any) -> Rows[T]:
+    def where(
+        self, predicate: Callable[[T], bool] | None = None, **equalities: Any
+    ) -> Rows[T]:
         """Require the optional predicate and every named field equality.
 
         Named fields are compiled once, then selected lazily from each consumed row.
@@ -2012,7 +1702,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
             return self.filter(predicate)
 
         # Compile equality selectors once; evaluation still happens lazily per row.
-        selectors = [(compile_selector(name), expected) for name, expected in equalities.items()]
+        selectors = [
+            (compile_selector(name), expected) for name, expected in equalities.items()
+        ]
 
         def matches(row: T) -> bool:
             """Require both the optional predicate and every named equality to match."""
@@ -2042,13 +1734,17 @@ class Rows(RowsIOMixin[T], Generic[T]):
         Returns:
             Lazy dictionary Rows; computed columns do not observe earlier additions.
         """
-        selectors = [(name, compile_selector(selector)) for name, selector in columns.items()]
+        selectors = [
+            (name, compile_selector(selector)) for name, selector in columns.items()
+        ]
 
         return Rows(
             self._flow.map(
                 _register_row_stage(
                     _CANONICAL_BUILD_WITH_COLUMNS_ENRICHER(selectors),
-                    RowStageDescriptor("with_columns", selectors=tuple(columns.items())),
+                    RowStageDescriptor(
+                        "with_columns", selectors=tuple(columns.items())
+                    ),
                 )
             )
         )
@@ -2088,7 +1784,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
         return Rows(
             self._flow.map(
                 lambda row: {
-                    name: value for name, value in _as_record(row).items() if name not in names
+                    name: value
+                    for name, value in _as_record(row).items()
+                    if name not in names
                 }
             )
         )
@@ -2178,70 +1876,27 @@ class Rows(RowsIOMixin[T], Generic[T]):
         self,
         *selectors: Selector,
         how: Literal["any", "all"] = "any",
-        missing: Literal["legacy", "raise"] = "legacy",
     ) -> Rows[T]:
         """Drop rows according to None values in selected fields or the whole record.
 
         Args:
             *selectors: Fields to inspect; omitted means every field in each record.
             how: "any" drops on one null; "all" requires every inspected value to be null.
-            missing: "legacy" retains historical missing-field handling. "raise"
-                propagates lookup failures; use a callable returning None to define
-                actual absence for custom row protocols. None values remain null.
-
         Returns:
-            Lazy Rows using the selected null and lookup-failure policies.
+            Lazy Rows that propagate selector lookup failures.
         """
         if how not in {"any", "all"}:
             raise ValueError("drop_nulls how must be 'any' or 'all'")
-        if missing not in {"legacy", "raise"}:
-            raise ValueError("drop_nulls missing must be 'legacy' or 'raise'")
-        selected = tuple((selector, compile_selector(selector)) for selector in selectors)
-        direct_fields = (
-            cast(tuple[str, ...], selectors)
-            if missing == "legacy"
-            and selectors
-            and all(type(selector) is str and "." not in selector for selector in selectors)
-            else None
-        )
+        selected = tuple(compile_selector(selector) for selector in selectors)
 
-        def select_or_none(selector: Selector, select: Callable[[T], Any], row: T) -> Any:
-            """Treat a missing selected field as None for null filtering."""
-            if missing == "raise" or (
-                callable(selector)
-                and (
-                    not isinstance(selector, RowExpr)
-                    or (
-                        type(selector) is not RowExpr
-                        and type.__getattribute__(type(selector), "__call__")
-                        is not RowExpr.__call__
-                    )
-                )
-            ):
-                return select(row)
-            state = _SelectionTracking()
-            tracking = _user_selection_error.set(state)
-            try:
-                return select(row)
-            except SelectionError as error:
-                if getattr(error, "_attribute_type_error", False) or state.user is error:
-                    raise
-                if isinstance(selector, RowExpr) and (
-                    state.missing is None or state.missing[0] is not error or state.missing[1] != 1
-                ):
-                    raise
-                return None
-            finally:
-                _user_selection_error.reset(tracking)
-
-        def keep_compatible(row: T) -> bool:
-            """Retain selector and record protocols outside the exact-dictionary path."""
+        def keep(row: T) -> bool:
+            """Inspect fields in order and stop when the result is known."""
             if selected and any is _BUILTIN_ANY and all is _BUILTIN_ALL:
                 drop_when_null = how == "any"
-                for selector, select in selected:
+                for select in selected:
                     # "any" rejects the first null; "all" retains the first non-null.
                     try:
-                        is_null = select_or_none(selector, select, row) is None
+                        is_null = select(row) is None
                     except StopIteration as error:
                         # Preserve the former generator expression's PEP 479 boundary.
                         raise RuntimeError("generator raised StopIteration") from error
@@ -2249,18 +1904,14 @@ class Rows(RowsIOMixin[T], Generic[T]):
                         return not drop_when_null
                 return drop_when_null
             values = (
-                (select_or_none(selector, select, row) for selector, select in selected)
+                (select(row) for select in selected)
                 if selected
                 else _as_record(row).values()
             )
             nulls = (value is None for value in values)
             return not (any(nulls) if how == "any" else all(nulls))
 
-        if not selectors:
-            return self.filter(_DropNullsPlan(None, how, keep_compatible))
-        if direct_fields is None:
-            return self.filter(keep_compatible)
-        return self.filter(_DropNullsPlan(direct_fields, how, keep_compatible))
+        return self.filter(keep if selected else _DropNullsPlan(how, keep))
 
     dropna = drop_nulls
 
@@ -2290,10 +1941,14 @@ class Rows(RowsIOMixin[T], Generic[T]):
                 raise ValueError("explode output name cannot be empty")
             output_name = into
         select = compile_selector(selector)
-        direct_field = selector if type(selector) is str and "." not in selector else None
+        direct_field = (
+            selector if type(selector) is str and "." not in selector else None
+        )
 
         return Rows(
-            self._flow.flat_map(_RowExpansionPlan.explode(select, output_name, outer, direct_field))
+            self._flow.flat_map(
+                _RowExpansionPlan.explode(select, output_name, outer, direct_field)
+            )
         )
 
     def unnest(self, column: str, *, prefix: str = "") -> Rows[dict[str, Any]]:
@@ -2330,7 +1985,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
             raise ValueError("unpivot requires at least one column")
         _require_unique_names(columns, operation="unpivot")
         _require_unique_names((names_to, values_to), operation="unpivot")
-        return Rows(self._flow.flat_map(_RowExpansionPlan.unpivot(columns, names_to, values_to)))
+        return Rows(
+            self._flow.flat_map(_RowExpansionPlan.unpivot(columns, names_to, values_to))
+        )
 
     def pivot(  # noqa: C901 - keep selector setup beside its measured reshape loops
         self,
@@ -2361,7 +2018,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
         else:
             aggregate_is_callable = False
             if aggregate not in reducers:
-                raise ValueError(f"aggregate must be callable or one of {sorted(reducers)!r}")
+                raise ValueError(
+                    f"aggregate must be callable or one of {sorted(reducers)!r}"
+                )
 
         index_fields = index if isinstance(index, tuple) else (index,)
         if not index_fields:
@@ -2376,7 +2035,8 @@ class Rows(RowsIOMixin[T], Generic[T]):
         value_selector = compile_selector(values)
         direct_fields = (
             all(
-                type(selector) is canonical_str and "." not in selector for selector in index_fields
+                type(selector) is canonical_str and "." not in selector
+                for selector in index_fields
             )
             and type(columns) is canonical_str
             and "." not in columns
@@ -2398,7 +2058,8 @@ class Rows(RowsIOMixin[T], Generic[T]):
         canonical_zip = _BUILTIN_ZIP
         aggregate_function = (
             cast(Callable[[Any, Any], Any], aggregate)
-            if aggregate_is_callable and type(aggregate) in (FunctionType, BuiltinFunctionType)
+            if aggregate_is_callable
+            and type(aggregate) in (FunctionType, BuiltinFunctionType)
             else None
         )
 
@@ -2415,7 +2076,11 @@ class Rows(RowsIOMixin[T], Generic[T]):
                 for row in iterator:
                     key = tuple(select(row) for select in key_selectors)
                     column = str(column_selector(row))
-                    if exact_columns and key_name_set is not None and type(column) is canonical_str:
+                    if (
+                        exact_columns
+                        and key_name_set is not None
+                        and type(column) is canonical_str
+                    ):
                         if column in key_name_set:
                             raise ValueError(
                                 f"pivot column {column!r} collides with an index column"
@@ -2437,10 +2102,14 @@ class Rows(RowsIOMixin[T], Generic[T]):
                     value = value_selector(row)
                     if column not in cells:
                         cells[column] = value
-                    elif aggregate_function is not None and callable is canonical_callable:
+                    elif (
+                        aggregate_function is not None
+                        and callable is canonical_callable
+                    ):
                         cells[column] = aggregate_function(cells[column], value)
                     elif not (
-                        type(aggregate) is canonical_str and callable is canonical_callable
+                        type(aggregate) is canonical_str
+                        and callable is canonical_callable
                     ) and callable(aggregate):
                         cells[column] = aggregate(cells[column], value)
                     elif aggregate == "error":
@@ -2470,7 +2139,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
                     and record_zip is canonical_zip
                 ):
                     if template is None:
-                        template = canonical_dict.fromkeys((*key_names, *column_names), fill)
+                        template = canonical_dict.fromkeys(
+                            (*key_names, *column_names), fill
+                        )
                     record = template.copy()
                     if single_index:
                         record[key_names[0]] = key[0]
@@ -2484,7 +2155,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
                     for name in column_names:
                         record[name] = cells.get(name, fill)
                 else:
-                    record.update({name: cells.get(name, fill) for name in column_names})
+                    record.update(
+                        {name: cells.get(name, fill) for name in column_names}
+                    )
                 yield record
 
         def evaluate_direct() -> Iterator[dict[str, Any]]:
@@ -2519,7 +2192,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
                             return
             yield from evaluate_compatible()
 
-        return Rows(flow.defer(evaluate_direct if direct_fields else evaluate_compatible))
+        return Rows(
+            flow.defer(evaluate_direct if direct_fields else evaluate_compatible)
+        )
 
     def select(self, *selectors: str | int, **named: Selector) -> Rows[dict[str, Any]]:
         """Project positional and named selectors into new dictionaries.
@@ -2545,7 +2220,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
             )
             for name, selector in positional_specs
         ]
-        aliases = [(name, compile_selector(selector)) for name, selector in named.items()]
+        aliases = [
+            (name, compile_selector(selector)) for name, selector in named.items()
+        ]
         _require_unique_names(
             (name for name, _select in (*positional, *aliases)),
             operation="select",
@@ -2620,7 +2297,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
             tempdir=tempdir,
         )
 
-    def aggregate(self, **aggregations: Collector[Any, Any, Any]) -> Rows[dict[str, Any]]:
+    def aggregate(
+        self, **aggregations: Collector[Any, Any, Any]
+    ) -> Rows[dict[str, Any]]:
         """Run named Aggregators and return a one-row pipeline.
 
         The computation is deferred and produces a `Rows` pipeline containing one result record.
@@ -2654,7 +2333,11 @@ class Rows(RowsIOMixin[T], Generic[T]):
             raise ValueError("group_by requires at least one selector")
         positional = tuple(
             (
-                (selector.split(".")[-1] if isinstance(selector, str) else f"key_{position}"),
+                (
+                    selector.split(".")[-1]
+                    if isinstance(selector, str)
+                    else f"key_{position}"
+                ),
                 selector,
             )
             for position, selector in enumerate(selectors)
@@ -2668,7 +2351,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
         )
         return GroupedRows(self, keys)
 
-    def group_by_sorted(self, *selectors: Selector, **named: Selector) -> GroupedRows[T]:
+    def group_by_sorted(
+        self, *selectors: Selector, **named: Selector
+    ) -> GroupedRows[T]:
         """Group adjacent records whose selected keys are already ascending.
 
         Keys must be exact int, str, bytes, or nonempty flat tuples of these types.
@@ -2688,7 +2373,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
             not (callable(selector) or isinstance(selector, (str, int)))
             for _name, selector in grouped._keys
         ):
-            raise TypeError("group_by_sorted selectors must be fields, indexes or callables")
+            raise TypeError(
+                "group_by_sorted selectors must be fields, indexes or callables"
+            )
         grouped._keys = tuple(
             (name, compile_selector(selector)) for name, selector in grouped._keys
         )
@@ -2741,9 +2428,7 @@ class Rows(RowsIOMixin[T], Generic[T]):
         right_flow = (
             other._flow
             if isinstance(other, Rows)
-            else other
-            if isinstance(other, Flow)
-            else flow(other)
+            else other if isinstance(other, Flow) else flow(other)
         )
         return Rows(
             Flow._from_logical(
@@ -2751,7 +2436,14 @@ class Rows(RowsIOMixin[T], Generic[T]):
                     self._flow._logical_plan,
                     right_flow._logical_plan,
                     JoinSpec(
-                        normalized_left, normalized_right, how, suffix, validate, None, None, None
+                        normalized_left,
+                        normalized_right,
+                        how,
+                        suffix,
+                        validate,
+                        None,
+                        None,
+                        None,
                     ),
                     row_limits=budgets,
                 )
@@ -2813,7 +2505,9 @@ class Rows(RowsIOMixin[T], Generic[T]):
         # Preserve the current eager selector validation without retaining evaluators in the plan.
         _compile_join_selector(normalized_left)
         _compile_join_selector(normalized_right)
-        partition_count = None if partitions is None else validate_partitions(partitions)
+        partition_count = (
+            None if partitions is None else validate_partitions(partitions)
+        )
         if tempdir is not None and partition_count is None:
             raise ValueError("tempdir requires partitions")
         if limits is not None and partition_count is None:

@@ -23,8 +23,14 @@ from fpstreams.engine.physical.relational import (
     PipelinePhysicalNode,
     SourcePhysicalNode,
 )
-from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan, plan_arrow_table_prefix
-from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource, batch_to_rows
+from fpstreams.engine.planning.backends.arrow import (
+    ArrowPrefixPlan,
+    plan_arrow_table_prefix,
+)
+from fpstreams.engine.planning.backends.arrow.source import (
+    ArrowBatchSource,
+    batch_to_rows,
+)
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.runtime.ownership.iterators import close_iterators
 
@@ -68,7 +74,9 @@ def _arrow_group_table(pa: Any, descriptor: ArrowBatchSource) -> Any | None:
     finally:
         close_iterators((batches,), active_error=active_error)
     try:
-        return pa.Table.from_batches(materialized_batches, schema=descriptor.schema_hint)
+        return pa.Table.from_batches(
+            materialized_batches, schema=descriptor.schema_hint
+        )
     except (TypeError, ValueError):
         return None
 
@@ -133,7 +141,10 @@ def _try_arrow_global_count_impl(
         return None
     source = node.input.source
     native_data = source.native_data
-    if not isinstance(native_data, ArrowBatchSource) or native_data.count_opener is None:
+    if (
+        not isinstance(native_data, ArrowBatchSource)
+        or native_data.count_opener is None
+    ):
         return None
     from fpstreams.data.tabular.adapters.arrow import guarded_parquet_count_opener
 
@@ -167,7 +178,9 @@ def _consume_claimed_arrow_batches(
     first_batch: Any = _MISSING,
 ) -> None:
     """Continue a claimed batch stream as canonical rows without reopening its source."""
-    from fpstreams.data.tabular.adapters.arrow import batch_to_rows as canonical_batch_to_rows
+    from fpstreams.data.tabular.adapters.arrow import (
+        batch_to_rows as canonical_batch_to_rows,
+    )
 
     def rows() -> Iterator[dict[str, Any]]:
         if first_batch is not _MISSING:
@@ -213,7 +226,9 @@ def _reduce_arrow_batches(
         case "min" | "max" | "sum":
             from fpstreams.engine.execution.arrow import reduce_arrow_i64_batches
 
-            result = reduce_arrow_i64_batches(batches, field_index, spec.kind, pa, pc).value
+            result = reduce_arrow_i64_batches(
+                batches, field_index, spec.kind, pa, pc
+            ).value
     return result
 
 
@@ -225,7 +240,9 @@ def _try_arrow_reader_global_reduction(  # noqa: C901 - claimed-reader lifecycle
 ) -> dict[str, Any] | None:
     """Consume one claimed Arrow reader without constructing row dictionaries."""
     spec = node.arrow_i64_sum
-    if not isinstance(spec, ArrowGlobalSumSpec) or not isinstance(node.input, SourcePhysicalNode):
+    if not isinstance(spec, ArrowGlobalSumSpec) or not isinstance(
+        node.input, SourcePhysicalNode
+    ):
         return None
     schema = descriptor.schema_hint
     if schema is None:
@@ -369,11 +386,12 @@ def _reduce_arrow_global_multi_table(
     """Reduce closed lanes over one validated Arrow table, caching duplicate work."""
     if table.num_rows == 0:
         return {
-            lane.output_name: 0 if lane.kind in {"count", "sum"} else None for lane in spec.lanes
+            lane.output_name: 0 if lane.kind in {"count", "sum"} else None
+            for lane in spec.lanes
         }
-    from fpstreams.engine.execution.arrow import retained_table_rows_are_valid
+    from fpstreams.engine.execution import arrow as arrow_execution
 
-    if not retained_table_rows_are_valid(table):
+    if not arrow_execution.retained_table_rows_are_valid(table):
         return None
     names = tuple(table.schema.names)
     columns: dict[str, Any] = {}
@@ -389,15 +407,13 @@ def _reduce_arrow_global_multi_table(
             return None
         requirements.setdefault(value_field, set()).add(lane.kind)
 
-    from fpstreams.engine.execution.arrow import arrow_i64_sum
-
     reduced_values: dict[tuple[str, str], Any] = {}
     for value_field, kinds in requirements.items():
         values = columns[value_field]
         try:
             bounds = pc.min_max(values).as_py()
             if "sum" in kinds:
-                reduced_values[("sum", value_field)] = arrow_i64_sum(
+                reduced_values[("sum", value_field)] = arrow_execution.arrow_i64_sum(
                     values,
                     table.num_rows,
                     pa,
@@ -433,10 +449,9 @@ def _fold_arrow_global_multi_rows(
         for lane in lanes:
             kind, value_field = lane
             current = states.get(lane, _MISSING)
-            if kind == "count":
+            if value_field is None:
                 states[lane] = 1 if current is _MISSING else current + 1
                 continue
-            assert value_field is not None
             selected = columns[value_field][position]
             if kind == "sum":
                 states[lane] = (0 if current is _MISSING else current) + selected
@@ -538,7 +553,9 @@ def _try_arrow_reader_global_multi_aggregate(  # noqa: C901 - batch/lifecycle ha
         field_indexes[value_field] = field_index
         requirements.setdefault(value_field, set()).add(lane.kind)
 
-    unique_lanes = tuple(dict.fromkeys((lane.kind, lane.value_field) for lane in spec.lanes))
+    unique_lanes = tuple(
+        dict.fromkeys((lane.kind, lane.value_field) for lane in spec.lanes)
+    )
     program = node.aggregations.collectors
     state = program.initialize()
     revisions = collector_lifecycle_revisions(program)
@@ -571,7 +588,9 @@ def _try_arrow_reader_global_multi_aggregate(  # noqa: C901 - batch/lifecycle ha
             row_count = int(batch.num_rows)
             if not row_count:
                 continue
-            selected = {field: batch.column(index) for field, index in field_indexes.items()}
+            selected = {
+                field: batch.column(index) for field, index in field_indexes.items()
+            }
             if any(values.null_count for values in selected.values()):
                 _fold_arrow_global_multi_rows(
                     {field: values.to_pylist() for field, values in selected.items()},
@@ -711,7 +730,9 @@ def _try_arrow_global_multi_aggregate_impl(
             "retained Arrow columns supplied global aggregation without row boxing",
         )
         return result
-    fields = tuple(lane.value_field for lane in spec.lanes if lane.value_field is not None)
+    fields = tuple(
+        lane.value_field for lane in spec.lanes if lane.value_field is not None
+    )
     return _reduce_eager_global_table(table, node, fields, descriptor, state=state)
 
 
@@ -725,7 +746,10 @@ def _reduce_eager_global_table(
     full_rows: bool = False,
 ) -> dict[str, Any] | None:
     """Reuse one eager conversion for a canonical collector fallback."""
-    if descriptor.kind not in {"dataframe", "polars"} or descriptor.columnar_opener is None:
+    if (
+        descriptor.kind not in {"dataframe", "polars"}
+        or descriptor.columnar_opener is None
+    ):
         return None
     names = tuple(table.schema.names)
     from fpstreams.engine.execution.arrow import retained_table_rows_are_valid
@@ -746,7 +770,9 @@ def _reduce_eager_global_table(
     else:
         # Polars owns distinct to_dicts semantics for nonprimitive and invalid values.
         return None
-    from fpstreams.data.tabular.adapters.arrow import batch_to_rows as canonical_batch_to_rows
+    from fpstreams.data.tabular.adapters.arrow import (
+        batch_to_rows as canonical_batch_to_rows,
+    )
 
     def selected_rows() -> Iterator[dict[str, Any]]:
         for batch in collector_table.to_batches(max_chunksize=descriptor.batch_size):
@@ -819,7 +845,9 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
         return _try_arrow_global_multi_aggregate_impl(node, spec, outer_plan, hooks)
     if isinstance(node.input, PipelinePhysicalNode):
         pipeline_input = node.input
-        if spec.kind == "first" or not isinstance(pipeline_input.input, SourcePhysicalNode):
+        if spec.kind == "first" or not isinstance(
+            pipeline_input.input, SourcePhysicalNode
+        ):
             return None
         source = pipeline_input.input.source
         native_data = source.native_data
@@ -845,7 +873,9 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
         pa = hooks.import_module("pyarrow")
         pc = hooks.import_module("pyarrow.compute")
         raw_table = hooks.arrow_group_table(pa, native_data)
-        if raw_table is None or not _arrow_pipeline_reduction_is_total(raw_table, spec, prefix, pa):
+        if raw_table is None or not _arrow_pipeline_reduction_is_total(
+            raw_table, spec, prefix, pa
+        ):
             return None
         from fpstreams.engine.execution.arrow import (
             retained_table_rows_are_canonical,
@@ -872,7 +902,9 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
         reduced = hooks.reduce_arrow_table(table, spec, pa, pc)
         if reduced is not None:
             return reduced
-        return run_collector_program(iter(batch_to_rows(table)), node.aggregations.collectors)
+        return run_collector_program(
+            iter(batch_to_rows(table)), node.aggregations.collectors
+        )
     if not isinstance(node.input, SourcePhysicalNode):
         return None
     native_data = node.input.source.native_data

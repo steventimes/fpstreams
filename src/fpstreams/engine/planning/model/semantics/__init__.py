@@ -274,7 +274,9 @@ class PlanSemantics:
             "completion": self.completion.value,
         }
         if include_diagnostics:
-            result["diagnostics"] = [diagnostic.to_dict() for diagnostic in self.diagnostics]
+            result["diagnostics"] = [
+                diagnostic.to_dict() for diagnostic in self.diagnostics
+            ]
         return result
 
 
@@ -310,15 +312,21 @@ def facts_from_capabilities(
     factories that reopen resources and from one-shot iterators.
     """
     termination = (
-        TerminationEvidence.PROVEN_FINITE if exact_size is not None else TerminationEvidence.UNKNOWN
+        TerminationEvidence.PROVEN_FINITE
+        if exact_size is not None
+        else TerminationEvidence.UNKNOWN
     )
-    cardinality = Cardinality.exact(exact_size) if exact_size is not None else Cardinality.unknown()
+    cardinality = (
+        Cardinality.exact(exact_size)
+        if exact_size is not None
+        else Cardinality.unknown()
+    )
     replayability = (
         Replayability.REITERABLE
         if reiterable and not reopenable
-        else Replayability.REOPENABLE
-        if reopenable
-        else Replayability.ONE_SHOT
+        else Replayability.REOPENABLE if reopenable else Replayability.ONE_SHOT
     )
-    ordering_value = OrderingGuarantee.ORDERED if ordered else OrderingGuarantee.UNORDERED
+    ordering_value = (
+        OrderingGuarantee.ORDERED if ordered else OrderingGuarantee.UNORDERED
+    )
     return StreamFacts(termination, cardinality, replayability, ordering_value)

@@ -365,7 +365,6 @@ def test_sql_interfaces_reject_ambiguous_or_unbounded_configuration(tmp_path: Pa
 
 
 def test_feedback_sqlite_filtering_and_single_transaction_batches(tmp_path):
-    import sqlite3
 
     database = tmp_path / "analysis.sqlite"
     records = [

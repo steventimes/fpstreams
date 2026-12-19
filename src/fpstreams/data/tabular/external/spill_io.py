@@ -14,7 +14,7 @@ from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 
 _PARTITION_BUFFER_BYTES = 4 * 1024 * 1024
 _SPILL_HEADER_BYTES = len(b"FPSTRM\x00\x01")
-_GROUP_COUNT_PARTIAL_TAG = "fpstreams.group-count.partial.v1"
+_GROUP_COUNT_PARTIAL_TAG = "fpstreams.group-count.partial"
 
 GroupCountPartial = tuple[int, Any, str, int, int, int]
 
@@ -98,7 +98,9 @@ class SpillPartitionWriters:
         store: SpillStore,
     ) -> None:
         """Prepare partition paths and per-file counters without opening any files."""
-        self.paths = tuple(directory / f"{prefix}-{position}.bin" for position in range(count))
+        self.paths = tuple(
+            directory / f"{prefix}-{position}.bin" for position in range(count)
+        )
         self._operation = operation
         self._rows = [0] * count
         self._virtual_frame_bytes = [0] * count
@@ -122,7 +124,9 @@ class SpillPartitionWriters:
         try:
             frame = self._store._codec.encode_record(value)
         except TypeError as error:
-            raise TypeError(f"{self._operation} spill data must be picklable") from error
+            raise TypeError(
+                f"{self._operation} spill data must be picklable"
+            ) from error
         self.dump_encoded(
             position,
             frame,
@@ -137,7 +141,9 @@ class SpillPartitionWriters:
         try:
             return self._store._codec.encode_record(value)
         except TypeError as error:
-            raise TypeError(f"{self._operation} spill data must be picklable") from error
+            raise TypeError(
+                f"{self._operation} spill data must be picklable"
+            ) from error
 
     def encoded_size(self, value: Any) -> int:
         """Measure a real canonical frame without retaining its physical bytes."""
@@ -146,7 +152,9 @@ class SpillPartitionWriters:
         try:
             return self._store._codec.encoded_size(value)
         except TypeError as error:
-            raise TypeError(f"{self._operation} spill data must be picklable") from error
+            raise TypeError(
+                f"{self._operation} spill data must be picklable"
+            ) from error
 
     def dump_encoded(
         self,
@@ -161,7 +169,9 @@ class SpillPartitionWriters:
             raise RuntimeError("partition writers are closed")
         if type(virtual_rows) is not int or virtual_rows < 1:
             raise ValueError("virtual_rows must be a positive integer")
-        accounted_bytes = len(frame) if virtual_frame_bytes is None else virtual_frame_bytes
+        accounted_bytes = (
+            len(frame) if virtual_frame_bytes is None else virtual_frame_bytes
+        )
         if type(accounted_bytes) is not int or accounted_bytes < 1:
             raise ValueError("virtual_frame_bytes must be a positive integer")
         self._buffers[position].extend(frame)
@@ -209,7 +219,7 @@ class SpillPartitionWriters:
                 self._flush_buffers()
             except BaseException as error:
                 errors.append(error)
-        elif active_error is not None:
+        else:
             # The query will delete its temporary directory; writing buffered rows
             # after a primary failure only creates a chance to mask that failure.
             for buffered in self._buffers:
@@ -221,7 +231,9 @@ class SpillPartitionWriters:
     def files(self) -> tuple[PartitionFile, ...]:
         """Return row and byte metadata after all partition handles have closed."""
         if not self._closed or self._buffered_bytes:
-            raise RuntimeError("partition writers must be closed before reading file statistics")
+            raise RuntimeError(
+                "partition writers must be closed before reading file statistics"
+            )
         return tuple(
             PartitionFile(
                 path,
@@ -281,7 +293,9 @@ class SpillLazyWriter:
         try:
             self._handle.write(value)
         except TypeError as error:
-            raise TypeError(f"{self._operation} spill data must be picklable") from error
+            raise TypeError(
+                f"{self._operation} spill data must be picklable"
+            ) from error
 
     def close(self, active_error: BaseException | None = None) -> None:
         """Close the lazily opened output while preserving an active error."""
@@ -351,7 +365,9 @@ def _merge_ordered_records(
         # ``generator.close()`` injects GeneratorExit, but callers cannot inspect
         # notes attached to that internal signal.  Treat early close as having no
         # primary failure so the first reader-close error remains observable.
-        effective_active = None if isinstance(active_error, GeneratorExit) else active_error
+        effective_active = (
+            None if isinstance(active_error, GeneratorExit) else active_error
+        )
         _add_cleanup_failure(effective_active, errors)
 
 
@@ -388,7 +404,9 @@ def merge_ordered(
     while len(current) > final_fan_in:
         fan_in = available - 1
         if fan_in < 2:
-            raise RuntimeError("ordered spill merge requires max_open_files of at least 3")
+            raise RuntimeError(
+                "ordered spill merge requires max_open_files of at least 3"
+            )
         replacement: list[Path] = []
         for serial, batch in enumerate(_batched_paths(current, fan_in)):
             if len(batch) == 1:
@@ -454,7 +472,9 @@ def repartition(
         from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 
         errors: list[BaseException] = []
-        effective_active = None if isinstance(active_error, GeneratorExit) else active_error
+        effective_active = (
+            None if isinstance(active_error, GeneratorExit) else active_error
+        )
         try:
             writers.close(active_error)
         except BaseException as error:

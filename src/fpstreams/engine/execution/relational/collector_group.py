@@ -9,7 +9,11 @@ from typing import Any
 from fpstreams.core.collecting._collector_base import Collector, _never_done
 from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
 from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode
-from fpstreams.engine.runtime._distinct import dict_get, dict_set, reraise_key_type_error
+from fpstreams.engine.runtime._distinct import (
+    dict_get,
+    dict_set,
+    reraise_key_type_error,
+)
 
 
 @dataclass(frozen=True)
@@ -98,35 +102,49 @@ def _execute_single_collector_group(  # noqa: C901 - lifecycle mutation boundari
                 reraise_key_type_error(key, "group_by keys must be hashable")
             live_revision = collector._lifecycle_revision
             if live_revision != revision:
-                revision, initializer, step, done = _single_collector_lifecycle(collector)
+                revision, initializer, step, done = _single_collector_lifecycle(
+                    collector
+                )
             if entry is None:
                 state = initializer()
                 live_revision = collector._lifecycle_revision
                 if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(collector)
+                    revision, initializer, step, done = _single_collector_lifecycle(
+                        collector
+                    )
                 entry = [key, state, done(state) if done is not _never_done else False]
                 del state
                 live_revision = collector._lifecycle_revision
                 if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(collector)
+                    revision, initializer, step, done = _single_collector_lifecycle(
+                        collector
+                    )
                 dict_set(groups, key, entry)
                 live_revision = collector._lifecycle_revision
                 if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(collector)
+                    revision, initializer, step, done = _single_collector_lifecycle(
+                        collector
+                    )
                 if instrumented:
                     hit("group.state.create.after")
-                    revision, initializer, step, done = _single_collector_lifecycle(collector)
+                    revision, initializer, step, done = _single_collector_lifecycle(
+                        collector
+                    )
             if done is not _never_done:
                 if entry[2]:
                     continue
                 # Truth testing can replace the step needed for this same row.
                 live_revision = collector._lifecycle_revision
                 if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(collector)
+                    revision, initializer, step, done = _single_collector_lifecycle(
+                        collector
+                    )
             entry[1] = step(entry[1], row)
             live_revision = collector._lifecycle_revision
             if live_revision != revision:
-                revision, initializer, step, done = _single_collector_lifecycle(collector)
+                revision, initializer, step, done = _single_collector_lifecycle(
+                    collector
+                )
             if done is not _never_done:
                 entry[2] = done(entry[1])
     except BaseException as error:

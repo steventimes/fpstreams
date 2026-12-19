@@ -1,4 +1,4 @@
-"""Expose the fpstreams v2 flow, expression, collection, and value-type APIs."""
+"""Expose the fpstreams flow, expression, collection, and value-type APIs."""
 
 from fpstreams.core.collecting import (
     Aggregator,
@@ -15,12 +15,21 @@ from fpstreams.core.collecting import (
     agg,
     explain_reduction,
 )
-from fpstreams.core.expressions import Expr, FExpr, RowExpr, coalesce, col, fitem, item, lit, when
+from fpstreams.core.expressions import (
+    Expr,
+    FExpr,
+    RowExpr,
+    coalesce,
+    col,
+    fitem,
+    item,
+    lit,
+    when,
+)
 from fpstreams.core.functional import curry, pipe, retry
 from fpstreams.core.primitives import Err, Ok, Option, Result
 from fpstreams.core.streams import (
     AsyncFlow,
-    AsyncStream,
     Downstream,
     Flow,
     Gatherer,
@@ -33,7 +42,11 @@ from fpstreams.data.storage.checkpoint import FileCheckpoint
 from fpstreams.data.tabular import Rows, SpillLimits
 from fpstreams.data.tabular.factory import rows as rows
 from fpstreams.engine.runtime.ownership.executor import BoundedExecutor
-from fpstreams.engine.runtime.report import ExecutionEvent, ExecutionReport, ExecutionResult
+from fpstreams.engine.runtime.report import (
+    ExecutionEvent,
+    ExecutionReport,
+    ExecutionResult,
+)
 from fpstreams.errors import (
     BufferLimitError,
     DuplicateKeyError,
@@ -45,13 +58,10 @@ from fpstreams.errors import (
 )
 
 __version__ = "2.6.0"
-Stream = Flow
-ParallelStream = Flow
 
 __all__ = [
     "Aggregator",
     "AsyncFlow",
-    "AsyncStream",
     "BoundedExecutor",
     "BufferLimitError",
     "Collector",
@@ -76,7 +86,6 @@ __all__ = [
     "Ok",
     "Option",
     "Pairs",
-    "ParallelStream",
     "Reducer",
     "ReducerAggregator",
     "ReducerLawError",
@@ -87,7 +96,6 @@ __all__ = [
     "Rows",
     "SelectionError",
     "SpillLimits",
-    "Stream",
     "SummaryStatistics",
     "__version__",
     "aflow",

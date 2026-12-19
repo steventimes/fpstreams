@@ -21,7 +21,9 @@ class _ResourceRecord:
     aclose: Callable[[object], Awaitable[None]] | None
 
 
-def _add_cleanup_failure(active: BaseException | None, errors: list[BaseException]) -> None:
+def _add_cleanup_failure(
+    active: BaseException | None, errors: list[BaseException]
+) -> None:
     """Preserve the active error and attach cleanup failures in encounter order."""
     if not errors:
         return
@@ -88,7 +90,9 @@ class ResourceRegistry:
             if callable(candidate):
                 closer = cast(Callable[[object], None], lambda value: candidate())
         if closer is None:
-            raise TypeError("resource requires an explicit close callback or close() method")
+            raise TypeError(
+                "resource requires an explicit close callback or close() method"
+            )
         with self._lock:
             if self._closed:
                 raise RuntimeError("query resource registry is closed")
@@ -106,9 +110,13 @@ class ResourceRegistry:
         if closer is None:
             candidate = getattr(resource, "aclose", None)
             if callable(candidate):
-                closer = cast(Callable[[object], Awaitable[None]], lambda value: candidate())
+                closer = cast(
+                    Callable[[object], Awaitable[None]], lambda value: candidate()
+                )
         if closer is None:
-            raise TypeError("resource requires an explicit async close callback or aclose() method")
+            raise TypeError(
+                "resource requires an explicit async close callback or aclose() method"
+            )
         with self._lock:
             if self._closed:
                 raise RuntimeError("query resource registry is closed")
@@ -123,9 +131,13 @@ class ResourceRegistry:
         cleanup_boundary: bool = True,
     ) -> None:
         """Close a sync owner early; async owners require ``arelease``."""
-        selected = self._take_record(resource, synchronous=True, active_error=active_error)
+        selected = self._take_record(
+            resource, synchronous=True, active_error=active_error
+        )
         if selected is not None:
-            self._close_record(selected, active_error, cleanup_boundary=cleanup_boundary)
+            self._close_record(
+                selected, active_error, cleanup_boundary=cleanup_boundary
+            )
 
     async def arelease(
         self,
@@ -157,7 +169,8 @@ class ResourceRegistry:
                 if record.resource is resource:
                     if synchronous and record.aclose is not None:
                         _add_cleanup_failure(
-                            active_error, [RuntimeError("async resource requires arelease()")]
+                            active_error,
+                            [RuntimeError("async resource requires arelease()")],
                         )
                         return None
                     # Explicitly released files are the hot path and normally sit

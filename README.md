@@ -1,8 +1,8 @@
-![fpstreams — Lazy Python pipelines. Explicit resource ownership.](https://raw.githubusercontent.com/steventimes/fpstreams/v2.6.0/.github/readme/banner.svg)
+![fpstreams — Lazy Python pipelines. Explicit resource ownership.](https://raw.githubusercontent.com/steventimes/fpstreams/master/.github/readme/banner.svg)
 
 # fpstreams
 
-[Install](#install) · [Quick start](#quick-start) · [Examples](#what-is-in-v2) · [Engines](#execution-engines) · [Documentation](https://steventimes.github.io/fpstreams/)
+[Install](#install) · [Quick start](#quick-start) · [Examples](#main-apis) · [Engines](#execution-engines) · [Documentation](https://steventimes.github.io/fpstreams/)
 
 | Work with | Start with | Execution |
 | --- | --- | --- |
@@ -96,10 +96,7 @@ Lazy execution does not mean every operation uses constant memory. Sorting,
 grouping, and joins need additional state; use the documented limits and spill
 options when the input may not fit in memory.
 
-> fpstreams 2 replaces the v1 implementation and retains the compatibility
-> aliases listed below.
-
-## What is in v2
+## Main APIs
 
 - `Flow[T]`: the primary synchronous entry point for lazy value and record
   pipelines, including retained tabular sources.
@@ -215,7 +212,7 @@ readers, pandas DataFrames, Polars frames, and standard
 custom object implements both protocols, and a pandas index is not emitted as a
 record column. Explicit Flow factories cover Arrow, equal-length named columns,
 NumPy arrays, dataframe, Polars, typed CSV, and Parquet inputs. The `rows`
-namespace continues to provide compatibility CSV, JSONL, SQLite, DB-API, and
+namespace provides CSV, JSONL, SQLite, DB-API, and
 record-oriented output methods. CSV and JSONL
 inputs accept paths, caller-owned open handles, or replayable opener functions.
 The following example needs `fpstreams[arrow]` and an `accounts.parquet` file
@@ -421,63 +418,38 @@ method completions, parameter hints, and hover documentation.
 Core iterable element types are preserved when optional data adapters are absent. For example,
 `flow([1, 2, 3])` is inferred as `Flow[int]`.
 
-### Type contracts and migration
+### Type contracts
 
 `Flow.reduce()` returns `Any` to type checkers, even with an annotated callback.
-The [reduce guide](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/flow.md#reduce-types) shows typed accumulator alternatives,
-including [asynchronous folds](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250).
+The [reduce guide](https://github.com/steventimes/fpstreams/blob/master/fpstreams/docs/reference/flow.md#reduce-types) shows typed accumulator alternatives,
+including [asynchronous folds](https://github.com/steventimes/fpstreams/blob/master/fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250).
 
 The result of collecting with `Collectors.averaging()` is typed as `object`. Use the
-[explicit averaging contracts](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
-when a caller needs a specific result type. See the [2.5.0 migration notes](https://github.com/steventimes/fpstreams/blob/v2.6.0/CHANGELOG.md#250)
-before updating existing type-checked code.
+[explicit averaging contracts](https://github.com/steventimes/fpstreams/blob/master/fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
+when a caller needs a specific result type.
 
-Release history and compatibility changes are in the [changelog](https://github.com/steventimes/fpstreams/blob/v2.6.0/CHANGELOG.md).
+Release history are in the [changelog](https://github.com/steventimes/fpstreams/blob/master/CHANGELOG.md).
 
 ## Coding-agent guidance
 
-The [Flow](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/flow.md#reduce-types),
-[async Flow](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250),
-and [Collector](https://github.com/steventimes/fpstreams/blob/v2.6.0/fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
-references describe entry points, typed reductions, and migration contracts.
+The [Flow](https://github.com/steventimes/fpstreams/blob/master/fpstreams/docs/reference/flow.md#reduce-types),
+[async Flow](https://github.com/steventimes/fpstreams/blob/master/fpstreams/docs/reference/async_flow.md#explicit-asynchronous-accumulator-contract-250),
+and [Collector](https://github.com/steventimes/fpstreams/blob/master/fpstreams/docs/reference/collecting.md#explicit-averaging-operations-250)
+references describe entry points, and typed reductions.
 An independently supplied fpstreams usage skill must match the installed library
 version and its API documentation. The skill is distributed separately from
 the PyPI wheel and sdist. Neither a package install nor its presence in a
 checkout registers it with an agent.
 
-## v1 compatibility
-
-`Stream` remains an alias of `Flow`, `AsyncStream` remains an alias of
-`AsyncFlow`, and `ParallelStream` remains an alias of `Flow` to ease imports.
-New synchronous code should start with `flow`; use `.rows()` or the `rows`
-factory namespace when an explicit relational view or record-specific adapter
-is required. Use `aflow` and `pairs` for their respective domains.
-
-v2 breaks parts of the v1 API. The standalone `core` and `ParallelStream`
-implementations are gone. `ParallelStream` remains an alias, and `Flow.parallel()`
-remains as a compatibility strategy for following maps. New code can call
-`map_parallel()` directly or use `map_async()` for asynchronous work.
-
 ## Development
 
 ~~~bash
-uv sync --extra arrow --extra data --extra polars \
-  --group build --group test --group lint --group type --group docs
-
-uv run maturin develop --release
-uv run pytest -W error --cov=src/fpstreams --cov-branch --cov-report=term-missing
-uv run coverage report
-uv run ruff check src tests scripts
-uv run ruff format --check src tests scripts
-uv run mypy src/fpstreams
-uv run --no-sync cargo test --manifest-path rust/Cargo.toml
-uv run python scripts/build_browser_wheel.py
-uv run mkdocs build --strict -f fpstreams/mkdocs.yml
+uv sync --locked --no-default-groups --group test --group lint --group type --extra sketch
+uv run --no-sync pytest -q
 ~~~
 
 The source tree is organized by domain under `src/fpstreams/`: `streams`,
 `planning`, `execution`, `collecting`, `tabular`, `expressions`, and `primitives`.
-Small top-level modules are compatibility facades, not duplicate implementations.
 
 Contributions are welcome. The
 [contributing guide](https://github.com/steventimes/fpstreams/blob/master/CONTRIBUTING.md)

@@ -65,7 +65,11 @@ class _RollingStatistics:
     def _sum(self, value: float) -> None:
         """Maintain a compensated sum for mean output independently of variance updates."""
         combined = self.total + value
-        if math.isfinite(self.total) and math.isfinite(value) and math.isfinite(combined):
+        if (
+            math.isfinite(self.total)
+            and math.isfinite(value)
+            and math.isfinite(combined)
+        ):
             self.compensation += (
                 (self.total - combined) + value
                 if abs(self.total) >= abs(value)
@@ -121,7 +125,9 @@ class _RollingStatistics:
         if repair or self.updates >= self.size or not math.isfinite(self.m2):
             self._rebuild()
         mean = (self.total + self.compensation) / self.count if self.count else None
-        variance = self.m2 / (self.count - self.ddof) if self.count > self.ddof else None
+        variance = (
+            self.m2 / (self.count - self.ddof) if self.count > self.ddof else None
+        )
         if variance is not None and variance < 0:
             variance = 0.0
         return self.count, mean, variance
@@ -134,7 +140,11 @@ class _RollingStep(Protocol):
 
 
 def rolling_statistics_step(
-    size: SupportsIndex, selector: Selector | None, ddof: SupportsIndex, *, use_native: bool = True
+    size: SupportsIndex,
+    selector: Selector | None,
+    ddof: SupportsIndex,
+    *,
+    use_native: bool = True,
 ) -> _RollingStep:
     """Freeze configuration for map_accum, creating window state on the first item."""
     width, degrees = operator.index(size), operator.index(ddof)
@@ -213,7 +223,11 @@ class OnlineStatistics:
         self.count += 1
 
         combined = self.total + value
-        if math.isfinite(self.total) and math.isfinite(value) and math.isfinite(combined):
+        if (
+            math.isfinite(self.total)
+            and math.isfinite(value)
+            and math.isfinite(combined)
+        ):
             self.compensation += (
                 (self.total - combined) + value
                 if abs(self.total) >= abs(value)

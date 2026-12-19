@@ -1,25 +1,33 @@
 //! Exact native kernels for structurally proven relational operations.
 
-use pyo3::exceptions::{PyAttributeError, PyKeyError, PyMemoryError, PyTypeError, PyValueError};
+use pyo3::exceptions::{ PyAttributeError, PyKeyError, PyMemoryError, PyTypeError, PyValueError };
 use pyo3::ffi;
 use pyo3::prelude::*;
 use pyo3::sync::critical_section::with_critical_section;
 use pyo3::types::{
-    PyDict, PyDictMethods, PyFrozenSet, PyFrozenSetMethods, PyList, PySet, PySetMethods, PyString,
-    PyTuple, PyTupleMethods, PyType, PyTypeMethods,
+    PyDict,
+    PyDictMethods,
+    PyFrozenSet,
+    PyFrozenSetMethods,
+    PyList,
+    PySet,
+    PySetMethods,
+    PyString,
+    PyTuple,
+    PyTupleMethods,
+    PyType,
+    PyTypeMethods,
 };
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::types::{PyFunction, PyInt};
+use pyo3::types::{ PyFunction, PyInt };
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::{PyTraverseError, PyVisit};
+use pyo3::{ PyTraverseError, PyVisit };
 #[cfg(test)]
 use std::cell::Cell;
-use std::collections::HashMap;
-use std::collections::TryReserveError;
-use std::collections::hash_map::RandomState;
-use std::hash::{BuildHasher, Hasher};
+use std::collections::{ HashMap, TryReserveError, hash_map::RandomState };
+use std::hash::{ BuildHasher, Hasher };
 #[cfg(not(Py_GIL_DISABLED))]
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{ AtomicPtr, Ordering };
 
 mod adapters;
 mod global_numeric;
@@ -31,28 +39,28 @@ mod join_i64;
 
 #[cfg(not(Py_GIL_DISABLED))]
 pub(crate) use adapters::exact_python_function_code;
-pub(crate) use adapters::standard_namedtuple_record_adapter_v1;
-pub(crate) use global_numeric::global_sum_i64_dict_rows_v1;
-pub(crate) use group_numeric::dict_item;
-pub(crate) use group_numeric::exact_i64;
-#[cfg(test)]
-pub(crate) use group_numeric::group_sum_pairs;
-pub(crate) use group_numeric::normalize_index;
+pub(crate) use adapters::standard_namedtuple_record_adapter;
+pub(crate) use global_numeric::global_sum_i64_dict_rows;
 pub(crate) use group_numeric::{
-    SeededI64BuildHasher, group_sum_i64_dict_rows, group_sum_i64_dict_rows_v1,
-    group_sum_i64_exact_pairs_v1, group_sum_i64_exact_pairs_v2, group_sum_i64_pairs,
-    group_sum_i64_rows_v1,
+    SeededI64BuildHasher,
+    dict_item,
+    exact_i64,
+    group_sum_i64_dict_rows,
+    group_sum_i64_exact_pairs,
+    group_sum_i64_rows,
+    normalize_index,
 };
-pub(crate) use group_pair_expr::group_sum_i64_pair_expr_rows_v1;
+pub(crate) use group_pair_expr::group_sum_i64_pair_expr_rows;
 pub(crate) use join_callable::{
-    join_hashable_many_direct_records_v1, join_hashable_many_records_v1,
-    join_hashable_many_records_v2, join_hashable_unique_direct_records_v1,
-    join_hashable_unique_records_v1, join_hashable_unique_records_v2,
+    join_hashable_many_direct_records,
+    join_hashable_many_exact_dict_records,
+    join_hashable_many_records,
+    join_hashable_unique_direct_records,
+    join_hashable_unique_exact_dict_records,
+    join_hashable_unique_records,
 };
 pub(crate) use join_exact::checked_join_output_size;
-pub(crate) use join_i64::{
-    join_i64_many_dict_rows_v1, join_i64_unique_dict_rows_v1, join_i64_unique_dict_rows_v2,
-};
+pub(crate) use join_i64::{ join_i64_many_dict_rows, join_i64_unique_dict_rows };
 
 // Dense slots are selected only when their allocation stays proportional to the
 // already-extracted pair buffer. The absolute cap prevents a large transient allocation
@@ -65,7 +73,7 @@ const MAX_INITIAL_RECORD_JOIN_VALUES: usize = 1 << 20;
 pub(crate) const OBJECT_KEY_CACHE_SLOTS: usize = 128;
 pub(crate) const GROUP_SUM_FINAL_ROWS_THRESHOLD: usize = 1 << 12;
 pub(crate) const RECORD_GROUP_SUM_MAX_FIELDS: usize = 24;
-pub(crate) const RECORD_JOIN_V1_MAX_FIELDS: usize = 64;
+pub(crate) const RECORD_JOIN_MAX_FIELDS: usize = 64;
 const CALLABLE_RIGHT_SCHEMA_CACHE_MIN_ROWS: usize = 20_000;
 const CALLABLE_RIGHT_SCHEMA_CACHE_MIN_FIELDS: usize = 8;
 const CALLABLE_RIGHT_SCHEMA_VALUE_CACHE_MIN_ROWS: usize = 40_000;
@@ -81,7 +89,7 @@ const RECORD_JOIN_BULK_MERGE_MIN_FIELDS: usize = 24;
 pub(crate) fn set_widened_i64_item(
     row: &Bound<'_, PyDict>,
     name: &Bound<'_, PyString>,
-    total: i128,
+    total: i128
 ) -> PyResult<()> {
     if let Ok(narrow) = i64::try_from(total) {
         return row.set_item(name, narrow);
@@ -113,22 +121,23 @@ pub(crate) struct RecordJoinProbeCounts {
 #[cfg(test)]
 thread_local! {
     static CALLABLE_RIGHT_SCHEMA_PROBE_COUNTS: Cell<Option<CallableRightSchemaProbeCounts>> =
-        const { Cell::new(None) };
+        const {
+            Cell::new(None)
+        };
 }
 
 #[cfg(test)]
 thread_local! {
-    static RECORD_JOIN_PROBE_COUNTS: Cell<Option<RecordJoinProbeCounts>> =
-        const { Cell::new(None) };
+    static RECORD_JOIN_PROBE_COUNTS: Cell<Option<RecordJoinProbeCounts>> = const {
+        Cell::new(None)
+    };
 }
 
 #[cfg(test)]
 pub(crate) fn begin_record_join_probe_count() {
     RECORD_JOIN_PROBE_COUNTS.with(|counts| {
         assert!(
-            counts
-                .replace(Some(RecordJoinProbeCounts::default()))
-                .is_none(),
+            counts.replace(Some(RecordJoinProbeCounts::default())).is_none(),
             "record join probe counting cannot be nested"
         );
     });
@@ -137,9 +146,7 @@ pub(crate) fn begin_record_join_probe_count() {
 #[cfg(test)]
 pub(crate) fn end_record_join_probe_count() -> RecordJoinProbeCounts {
     RECORD_JOIN_PROBE_COUNTS.with(|counts| {
-        counts
-            .take()
-            .expect("record join probe counting must be started before it is ended")
+        counts.take().expect("record join probe counting must be started before it is ended")
     })
 }
 
@@ -157,9 +164,7 @@ fn record_join_bulk_merge_hit() {
 pub(crate) fn begin_callable_right_schema_probe_count() {
     CALLABLE_RIGHT_SCHEMA_PROBE_COUNTS.with(|counts| {
         assert!(
-            counts
-                .replace(Some(CallableRightSchemaProbeCounts::default()))
-                .is_none(),
+            counts.replace(Some(CallableRightSchemaProbeCounts::default())).is_none(),
             "callable right-schema probe counting cannot be nested"
         );
     });
@@ -223,3 +228,14 @@ fn record_mapping_proxy_snapshot_hit() {
         }
     });
 }
+
+#[cfg(test)]
+pub(crate) use group_numeric::{
+    group_sum_i64_dict_payload,
+    group_sum_i64_exact_pair_payload,
+    group_sum_i64_tuple_rows,
+    group_sum_pairs,
+};
+
+#[cfg(test)]
+pub(crate) use join_i64::join_i64_unique_dict_rows_snapshot;

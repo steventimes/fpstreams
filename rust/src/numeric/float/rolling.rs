@@ -25,9 +25,7 @@ impl RollingStatistics {
     #[new]
     fn new(size: usize, ddof: usize) -> PyResult<Self> {
         if size == 0 {
-            return Err(PyValueError::new_err(
-                "rolling statistics size must be positive",
-            ));
+            return Err(PyValueError::new_err("rolling statistics size must be positive"));
         }
         Ok(Self {
             size,
@@ -58,10 +56,16 @@ impl RollingStatistics {
         if repair || self.updates >= self.size || !self.m2.is_finite() {
             self.rebuild();
         }
-        let mean = (self.count != 0).then(|| (self.total + self.compensation) / self.count as f64);
+        let mean = (self.count != 0).then(
+            || (self.total + self.compensation) / (self.count as f64)
+        );
         let variance = (self.count > self.ddof).then(|| {
-            let value = self.m2 / (self.count - self.ddof) as f64;
-            if value < 0.0 { 0.0 } else { value }
+            let value = self.m2 / ((self.count - self.ddof) as f64);
+            if value < 0.0 {
+                0.0
+            } else {
+                value
+            }
         });
         (self.count, mean, variance)
     }
@@ -81,9 +85,9 @@ impl RollingStatistics {
         let combined = self.total + value;
         if self.total.is_finite() && value.is_finite() && combined.is_finite() {
             self.compensation += if self.total.abs() >= value.abs() {
-                (self.total - combined) + value
+                self.total - combined + value
             } else {
-                (value - combined) + self.total
+                value - combined + self.total
             };
         } else {
             self.compensation = 0.0;
@@ -99,7 +103,7 @@ impl RollingStatistics {
         let shifted = value - self.origin;
         self.count += 1;
         let delta = shifted - self.mean;
-        self.mean += delta / self.count as f64;
+        self.mean += delta / (self.count as f64);
         self.m2 += delta * (shifted - self.mean);
     }
 
@@ -110,7 +114,7 @@ impl RollingStatistics {
         }
         self.sum(-value);
         let shifted = value - self.origin;
-        let new_mean = self.mean + (self.mean - shifted) / (self.count - 1) as f64;
+        let new_mean = self.mean + (self.mean - shifted) / ((self.count - 1) as f64);
         let new_m2 = self.m2 - (shifted - self.mean) * (shifted - new_mean);
         let repair = new_m2 < 0.0 || new_m2 < self.m2.abs() * 1e-12;
         self.count -= 1;

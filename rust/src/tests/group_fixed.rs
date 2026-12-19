@@ -44,7 +44,7 @@ fn two_key_count_sum_retains_component_identity_order_and_widened_totals() {
             for indices in [[0, 1, 2], [-3, -2, -1]] {
                 let indices = PyTuple::new(py, indices).unwrap();
                 let result =
-                    group_count_sum_i64_two_key_rows_v1(&source, indices.as_any(), names.as_any())
+                    group_count_sum_i64_two_key_rows(&source, indices.as_any(), names.as_any())
                         .unwrap()
                         .unwrap();
                 let result = result.bind(py);
@@ -119,7 +119,7 @@ fn two_key_count_sum_declines_unsupported_protocols_without_calling_them() {
         let names = PyTuple::new(py, ["first", "second", "count", "total"]).unwrap();
         for source in fixtures.getattr("inputs").unwrap().try_iter().unwrap() {
             assert!(
-                group_count_sum_i64_two_key_rows_v1(
+                group_count_sum_i64_two_key_rows(
                     &source.unwrap(),
                     indices.as_any(),
                     names.as_any()
@@ -130,7 +130,7 @@ fn two_key_count_sum_declines_unsupported_protocols_without_calling_them() {
         }
         let source = PyList::new(py, [(1_i64, 2_i64, 3_i64)]).unwrap();
         assert!(
-            group_count_sum_i64_two_key_rows_v1(
+            group_count_sum_i64_two_key_rows(
                 source.as_any(),
                 indices.as_any(),
                 &fixtures.getattr("names").unwrap()
@@ -149,13 +149,9 @@ fn two_key_count_sum_declines_unsupported_protocols_without_calling_them() {
         )
         .unwrap();
         assert!(
-            group_count_sum_i64_two_key_rows_v1(
-                source.as_any(),
-                bad_indices.as_any(),
-                names.as_any()
-            )
-            .unwrap()
-            .is_none()
+            group_count_sum_i64_two_key_rows(source.as_any(), bad_indices.as_any(), names.as_any())
+                .unwrap()
+                .is_none()
         );
     });
 }
@@ -206,7 +202,7 @@ fn fixed_tuple_group_returns_count_pairs_and_count_sum_triples_with_identity_and
                 .unwrap()
                 .into_any(),
         ] {
-            let (is_final_rows, payload) = group_fixed_i64_rows_v1(
+            let (is_final_rows, payload) = group_fixed_i64_rows(
                 source.as_any(),
                 0,
                 none.bind(py),
@@ -232,7 +228,7 @@ fn fixed_tuple_group_returns_count_pairs_and_count_sum_triples_with_identity_and
                 1
             );
 
-            let (is_final_rows, payload) = group_fixed_i64_rows_v1(
+            let (is_final_rows, payload) = group_fixed_i64_rows(
                 source.as_any(),
                 0,
                 value_index.as_any(),
@@ -309,7 +305,7 @@ fn fixed_dict_group_returns_count_and_sum_payloads_for_equal_field_names() {
         let sum_name = PyString::new(py, "total");
         let none = py.None();
 
-        let (is_final_rows, payload) = group_fixed_i64_dict_rows_v1(
+        let (is_final_rows, payload) = group_fixed_i64_dict_rows(
             source.as_any(),
             selected_key_field.as_any(),
             none.bind(py),
@@ -329,7 +325,7 @@ fn fixed_dict_group_returns_count_and_sum_payloads_for_equal_field_names() {
             2
         );
 
-        let (is_final_rows, payload) = group_fixed_i64_dict_rows_v1(
+        let (is_final_rows, payload) = group_fixed_i64_dict_rows(
             source.as_any(),
             selected_key_field.as_any(),
             selected_value_field.as_any(),
@@ -399,7 +395,7 @@ fn fixed_group_count_only_ignores_values_while_count_sum_validates_every_value()
         let value_index = pyo3::types::PyInt::new(py, 1_i64);
         let none = py.None();
 
-        let (_, payload) = group_fixed_i64_rows_v1(
+        let (_, payload) = group_fixed_i64_rows(
             tuple_source.as_any(),
             0,
             none.bind(py),
@@ -419,7 +415,7 @@ fn fixed_group_count_only_ignores_values_while_count_sum_validates_every_value()
             .unwrap();
         assert_eq!(pair.get_item(1).unwrap().extract::<usize>().unwrap(), 2);
         assert!(
-            group_fixed_i64_rows_v1(
+            group_fixed_i64_rows(
                 tuple_source.as_any(),
                 0,
                 value_index.as_any(),
@@ -440,7 +436,7 @@ fn fixed_group_count_only_ignores_values_while_count_sum_validates_every_value()
         let dict_source = PyList::new(py, [&valid_dict, &invalid_dict]).unwrap();
         let key_field = PyString::new(py, "group");
         let value_field = PyString::new(py, "value");
-        let (_, payload) = group_fixed_i64_dict_rows_v1(
+        let (_, payload) = group_fixed_i64_dict_rows(
             dict_source.as_any(),
             key_field.as_any(),
             none.bind(py),
@@ -460,7 +456,7 @@ fn fixed_group_count_only_ignores_values_while_count_sum_validates_every_value()
             .unwrap();
         assert_eq!(pair.get_item(1).unwrap().extract::<usize>().unwrap(), 2);
         assert!(
-            group_fixed_i64_dict_rows_v1(
+            group_fixed_i64_dict_rows(
                 dict_source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -496,7 +492,7 @@ fn fixed_group_rejects_mismatched_modes_and_nonexact_names_before_scanning() {
         let none = py.None();
 
         assert!(
-            group_fixed_i64_rows_v1(
+            group_fixed_i64_rows(
                 tuple_source.as_any(),
                 0,
                 value_index.as_any(),
@@ -508,7 +504,7 @@ fn fixed_group_rejects_mismatched_modes_and_nonexact_names_before_scanning() {
             .is_none()
         );
         assert!(
-            group_fixed_i64_rows_v1(
+            group_fixed_i64_rows(
                 tuple_source.as_any(),
                 0,
                 none.bind(py),
@@ -520,7 +516,7 @@ fn fixed_group_rejects_mismatched_modes_and_nonexact_names_before_scanning() {
             .is_none()
         );
         assert!(
-            group_fixed_i64_rows_v1(
+            group_fixed_i64_rows(
                 tuple_source.as_any(),
                 0,
                 &fixture.getattr("index").unwrap(),
@@ -532,7 +528,7 @@ fn fixed_group_rejects_mismatched_modes_and_nonexact_names_before_scanning() {
             .is_none()
         );
         assert!(
-            group_fixed_i64_dict_rows_v1(
+            group_fixed_i64_dict_rows(
                 dict_source.as_any(),
                 key_field.as_any(),
                 value_field.as_any(),
@@ -544,7 +540,7 @@ fn fixed_group_rejects_mismatched_modes_and_nonexact_names_before_scanning() {
             .is_none()
         );
         assert!(
-            group_fixed_i64_dict_rows_v1(
+            group_fixed_i64_dict_rows(
                 dict_source.as_any(),
                 key_field.as_any(),
                 none.bind(py),
@@ -603,7 +599,7 @@ fn fixed_group_keeps_4095_groups_in_compact_payloads() {
             (2, (none.bind(py), none.bind(py))),
             (3, (value_index.as_any(), sum_name.as_any())),
         ] {
-            let (is_final_rows, payload) = group_fixed_i64_rows_v1(
+            let (is_final_rows, payload) = group_fixed_i64_rows(
                 tuple_source.as_any(),
                 0,
                 value_selector,
@@ -631,7 +627,7 @@ fn fixed_group_keeps_4095_groups_in_compact_payloads() {
             (2, (none.bind(py), none.bind(py))),
             (3, (value_field.as_any(), sum_name.as_any())),
         ] {
-            let (is_final_rows, payload) = group_fixed_i64_dict_rows_v1(
+            let (is_final_rows, payload) = group_fixed_i64_dict_rows(
                 dict_source.as_any(),
                 key_field.as_any(),
                 value_selector,
@@ -675,7 +671,7 @@ fn fixed_group_materializes_count_and_count_sum_rows_at_4096_groups() {
         let value_index = pyo3::types::PyInt::new(py, 1_i64);
         let none = py.None();
 
-        let (is_final_rows, payload) = group_fixed_i64_rows_v1(
+        let (is_final_rows, payload) = group_fixed_i64_rows(
             tuple_source.as_any(),
             0,
             none.bind(py),
@@ -704,7 +700,7 @@ fn fixed_group_materializes_count_and_count_sum_rows_at_4096_groups() {
             2
         );
 
-        let (is_final_rows, payload) = group_fixed_i64_rows_v1(
+        let (is_final_rows, payload) = group_fixed_i64_rows(
             tuple_source.as_any(),
             0,
             value_index.as_any(),
@@ -748,7 +744,7 @@ fn fixed_group_materializes_count_and_count_sum_rows_at_4096_groups() {
         let key_field = PyString::new(py, "group");
         let value_field = PyString::new(py, "value");
 
-        let (is_final_rows, payload) = group_fixed_i64_dict_rows_v1(
+        let (is_final_rows, payload) = group_fixed_i64_dict_rows(
             dict_source.as_any(),
             key_field.as_any(),
             none.bind(py),
@@ -767,7 +763,7 @@ fn fixed_group_materializes_count_and_count_sum_rows_at_4096_groups() {
             vec!["alias", "rows"]
         );
 
-        let (is_final_rows, payload) = group_fixed_i64_dict_rows_v1(
+        let (is_final_rows, payload) = group_fixed_i64_dict_rows(
             dict_source.as_any(),
             key_field.as_any(),
             value_field.as_any(),

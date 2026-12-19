@@ -42,7 +42,9 @@ def _partition_lock(path: Path) -> Iterator[None]:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as error:
             if error.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
-                raise BlockingIOError(errno.EWOULDBLOCK, "checkpoint partition is busy") from error
+                raise BlockingIOError(
+                    errno.EWOULDBLOCK, "checkpoint partition is busy"
+                ) from error
             raise
         locked = True
         yield
@@ -166,7 +168,9 @@ class FileCheckpoint:
                 output = staging / "output"
                 function(input_path, output)
                 if output.is_symlink() or not output.is_file():
-                    raise ValueError("checkpoint callback must create a regular output file")
+                    raise ValueError(
+                        "checkpoint callback must create a regular output file"
+                    )
                 if _digest(input_path) != expected["input_sha256"]:
                     raise ValueError("checkpoint input changed during processing")
                 metadata = {**expected, "output_sha256": _digest(output)}

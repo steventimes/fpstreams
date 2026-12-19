@@ -10,7 +10,7 @@ mod kernels;
 mod reductions;
 
 use buffers::{assert_same_f64, assert_same_optional_f64};
-use reductions::legacy_compensated_total;
+use reductions::reference_total;
 
 #[cfg(not(Py_GIL_DISABLED))]
 static BUFFER_GIL_TEST_LOCK: Mutex<()> = Mutex::new(());
@@ -20,7 +20,7 @@ fn exact_i64_numpy_pack_is_native_endian_and_declines_without_protocol_dispatch(
     Python::initialize();
     Python::attach(|py| {
         let values = PyList::new(py, [i64::MIN, -2, 0, i64::MAX]).unwrap();
-        let packed = crate::numpy_export::pack_i64_exact_sequence_v1(py, values.as_any())
+        let packed = crate::numpy_export::pack_i64_exact_sequence(py, values.as_any())
             .unwrap()
             .unwrap();
         let bytes = packed.bind(py).as_bytes();
@@ -43,7 +43,7 @@ fn exact_i64_numpy_pack_is_native_endian_and_declines_without_protocol_dispatch(
             PyList::new(py, [py.eval(c"1 << 100", None, None).unwrap()]).unwrap(),
         ] {
             assert!(
-                crate::numpy_export::pack_i64_exact_sequence_v1(py, incompatible.as_any())
+                crate::numpy_export::pack_i64_exact_sequence(py, incompatible.as_any())
                     .unwrap()
                     .is_none()
             );
@@ -152,7 +152,7 @@ fn direct_exact_i64_map_materializer_accepts_only_arithmetic_roots() {
 
         for source in [list.as_any(), tuple.as_any()] {
             for (instructions, expected) in &cases {
-                let output = crate::integer::materialize_i64_map_exact_list_v1(
+                let output = crate::integer::materialize_i64_map_exact_list(
                     py,
                     source,
                     instructions.clone(),
@@ -165,7 +165,7 @@ fn direct_exact_i64_map_materializer_accepts_only_arithmetic_roots() {
         }
 
         let empty = PyList::empty(py);
-        let output = crate::integer::materialize_i64_map_exact_list_v1(
+        let output = crate::integer::materialize_i64_map_exact_list(
             py,
             empty.as_any(),
             vec![(0, 0), (1, 1), (2, 0)],
@@ -197,27 +197,21 @@ fn direct_exact_i64_map_materializer_validates_postfix_before_materializing() {
         ];
 
         for instructions in invalid_programs {
-            let error = crate::integer::materialize_i64_map_exact_list_v1(
-                py,
-                source.as_any(),
-                instructions,
-            )
-            .unwrap_err();
+            let error =
+                crate::integer::materialize_i64_map_exact_list(py, source.as_any(), instructions)
+                    .unwrap_err();
             assert!(error.is_instance_of::<pyo3::exceptions::PyValueError>(py));
         }
 
         let nonsequence = PyDict::new(py);
-        let error = crate::integer::materialize_i64_map_exact_list_v1(
-            py,
-            nonsequence.as_any(),
-            vec![(2, 0)],
-        )
-        .unwrap_err();
+        let error =
+            crate::integer::materialize_i64_map_exact_list(py, nonsequence.as_any(), vec![(2, 0)])
+                .unwrap_err();
         assert!(error.is_instance_of::<pyo3::exceptions::PyValueError>(py));
 
         let empty = PyList::empty(py);
         let error =
-            crate::integer::materialize_i64_map_exact_list_v1(py, empty.as_any(), vec![(0, 0)])
+            crate::integer::materialize_i64_map_exact_list(py, empty.as_any(), vec![(0, 0)])
                 .unwrap_err();
         assert!(error.is_instance_of::<pyo3::exceptions::PyValueError>(py));
     });
@@ -246,7 +240,7 @@ fn direct_exact_i64_map_materializer_declines_without_touching_the_source() {
         ] {
             let source = fixture.getattr(name).unwrap();
             assert!(
-                crate::integer::materialize_i64_map_exact_list_v1(py, &source, add_one.clone())
+                crate::integer::materialize_i64_map_exact_list(py, &source, add_one.clone())
                     .unwrap()
                     .is_none()
             );
@@ -274,7 +268,7 @@ fn direct_exact_i64_map_materializer_declines_without_touching_the_source() {
 
         let overflow = PyList::new(py, [1_i64, i64::MAX]).unwrap();
         assert!(
-            crate::integer::materialize_i64_map_exact_list_v1(py, overflow.as_any(), add_one)
+            crate::integer::materialize_i64_map_exact_list(py, overflow.as_any(), add_one)
                 .unwrap()
                 .is_none()
         );
@@ -282,7 +276,7 @@ fn direct_exact_i64_map_materializer_declines_without_touching_the_source() {
 
         let negation_overflow = PyList::new(py, [1_i64, i64::MIN]).unwrap();
         assert!(
-            crate::integer::materialize_i64_map_exact_list_v1(
+            crate::integer::materialize_i64_map_exact_list(
                 py,
                 negation_overflow.as_any(),
                 vec![(0, 0), (7, 0)],
@@ -293,7 +287,7 @@ fn direct_exact_i64_map_materializer_declines_without_touching_the_source() {
 
         let division_overflow = PyList::new(py, [1_i64, i64::MIN]).unwrap();
         assert!(
-            crate::integer::materialize_i64_map_exact_list_v1(
+            crate::integer::materialize_i64_map_exact_list(
                 py,
                 division_overflow.as_any(),
                 vec![(0, 0), (1, -1), (5, 0)],
@@ -304,7 +298,7 @@ fn direct_exact_i64_map_materializer_declines_without_touching_the_source() {
 
         let division_by_zero = PyTuple::new(py, [4_i64, 0]).unwrap();
         assert!(
-            crate::integer::materialize_i64_map_exact_list_v1(
+            crate::integer::materialize_i64_map_exact_list(
                 py,
                 division_by_zero.as_any(),
                 vec![(1, 10), (0, 0), (5, 0)],
@@ -336,7 +330,7 @@ fn direct_exact_i64_filter_materializer_retains_selected_object_identity() {
                 (false, vec![1000_i64, 1002], vec![0_usize, 2]),
                 (true, vec![1001_i64, 1003], vec![1_usize, 3]),
             ] {
-                let output = crate::integer::materialize_i64_filter_exact_list_v1(
+                let output = crate::integer::materialize_i64_filter_exact_list(
                     py,
                     &source,
                     even.clone(),
@@ -372,7 +366,7 @@ fn direct_exact_i64_filter_materializer_accepts_numeric_and_constant_predicates(
             (vec![(1, 0)], true, vec![0_i64, 2, 0, -3]),
         ];
         for (instructions, negated, expected) in cases {
-            let output = crate::integer::materialize_i64_filter_exact_list_v1(
+            let output = crate::integer::materialize_i64_filter_exact_list(
                 py,
                 source.as_any(),
                 instructions,
@@ -390,7 +384,7 @@ fn direct_exact_i64_filter_materializer_accepts_numeric_and_constant_predicates(
             vec![(7, 0)],
             vec![(0, 0), (1, 1)],
         ] {
-            let error = crate::integer::materialize_i64_filter_exact_list_v1(
+            let error = crate::integer::materialize_i64_filter_exact_list(
                 py,
                 source.as_any(),
                 instructions,
@@ -425,7 +419,7 @@ fn direct_exact_i64_filter_materializer_declines_without_mutating_the_source() {
         ] {
             let source = fixture.getattr(name).unwrap();
             assert!(
-                crate::integer::materialize_i64_filter_exact_list_v1(
+                crate::integer::materialize_i64_filter_exact_list(
                     py,
                     &source,
                     predicate.clone(),
@@ -458,7 +452,7 @@ fn direct_exact_i64_filter_materializer_declines_without_mutating_the_source() {
 
         let overflow = PyList::new(py, [1_i64, i64::MAX]).unwrap();
         assert!(
-            crate::integer::materialize_i64_filter_exact_list_v1(
+            crate::integer::materialize_i64_filter_exact_list(
                 py,
                 overflow.as_any(),
                 vec![(0, 0), (1, 1), (2, 0)],
@@ -471,7 +465,7 @@ fn direct_exact_i64_filter_materializer_declines_without_mutating_the_source() {
 
         let division_by_zero = PyTuple::new(py, [4_i64, 0]).unwrap();
         assert!(
-            crate::integer::materialize_i64_filter_exact_list_v1(
+            crate::integer::materialize_i64_filter_exact_list(
                 py,
                 division_by_zero.as_any(),
                 vec![(1, 10), (0, 0), (5, 0)],

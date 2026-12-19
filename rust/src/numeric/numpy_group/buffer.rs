@@ -1,10 +1,10 @@
 //! Stable PEP 3118 buffer preparation for transactional NumPy grouping.
 
-use super::{GroupData, TypedGroupData};
-use crate::common::{AGGREGATE_MAXIMUM, AGGREGATE_MINIMUM, AGGREGATE_TOTAL};
+use super::{ GroupData, TypedGroupData };
+use crate::common::{ AGGREGATE_MAXIMUM, AGGREGATE_MINIMUM, AGGREGATE_TOTAL };
 #[cfg(not(Py_GIL_DISABLED))]
 use pyo3::buffer::ReadOnlyCell;
-use pyo3::buffer::{Element, ElementType, PyBuffer, PyUntypedBuffer};
+use pyo3::buffer::{ Element, ElementType, PyBuffer, PyUntypedBuffer };
 use pyo3::exceptions::PyMemoryError;
 use pyo3::prelude::*;
 use std::ffi::CStr;
@@ -48,18 +48,9 @@ enum StridedNumericBuffer {
 impl StridedNumericBuffer {
     fn len(&self) -> usize {
         match self {
-            Self::Bool(values) => values
-                .buffer
-                .as_ref()
-                .map_or(0, |buffer| buffer.item_count()),
-            Self::I64(values) => values
-                .buffer
-                .as_ref()
-                .map_or(0, |buffer| buffer.item_count()),
-            Self::U64(values) => values
-                .buffer
-                .as_ref()
-                .map_or(0, |buffer| buffer.item_count()),
+            Self::Bool(values) => values.buffer.as_ref().map_or(0, |buffer| buffer.item_count()),
+            Self::I64(values) => values.buffer.as_ref().map_or(0, |buffer| buffer.item_count()),
+            Self::U64(values) => values.buffer.as_ref().map_or(0, |buffer| buffer.item_count()),
         }
     }
 
@@ -85,12 +76,7 @@ impl<'a, T: Element> StridedCells<'a, T> {
     fn new(values: &'a StridedBuffer<T>) -> Self {
         let (pointer, remaining) = values.buffer.as_ref().map_or_else(
             || (std::ptr::null(), 0),
-            |buffer| {
-                (
-                    buffer.buf_ptr().cast::<ReadOnlyCell<T>>(),
-                    buffer.item_count(),
-                )
-            },
+            |buffer| { (buffer.buf_ptr().cast::<ReadOnlyCell<T>>(), buffer.item_count()) }
         );
         Self {
             pointer,
@@ -116,8 +102,7 @@ impl<T: Element> Iterator for StridedCells<'_, T> {
         let value = unsafe { (&*self.pointer).get() };
         self.remaining -= 1;
         if self.remaining != 0 {
-            self.pointer = self
-                .pointer
+            self.pointer = self.pointer
                 .cast::<u8>()
                 .wrapping_offset(self.stride)
                 .cast::<ReadOnlyCell<T>>();
@@ -168,8 +153,12 @@ fn acquire_numeric_buffer(values: &Bound<'_, PyAny>) -> PyResult<Option<NumericB
     let py = values.py();
     let buffer = match PyUntypedBuffer::get(values) {
         Ok(buffer) => buffer,
-        Err(error) if error.is_instance_of::<PyMemoryError>(py) => return Err(error),
-        Err(_) => return Ok(None),
+        Err(error) if error.is_instance_of::<PyMemoryError>(py) => {
+            return Err(error);
+        }
+        Err(_) => {
+            return Ok(None);
+        }
     };
     if buffer.dimensions() != 1 || !buffer.is_c_contiguous() || !is_native_endian(buffer.format()) {
         return Ok(None);
@@ -178,34 +167,44 @@ fn acquire_numeric_buffer(values: &Bound<'_, PyAny>) -> PyResult<Option<NumericB
         ElementType::Bool if buffer.item_size() == 1 => 0,
         ElementType::SignedInteger { bytes: 8 } if buffer.item_size() == 8 => 1,
         ElementType::UnsignedInteger { bytes: 8 } if buffer.item_size() == 8 => 2,
-        _ => return Ok(None),
+        _ => {
+            return Ok(None);
+        }
     };
     if buffer.item_count() == 0 {
-        return Ok(Some(match kind {
-            0 => NumericBuffer::Bool(None),
-            1 => NumericBuffer::I64(None),
-            _ => NumericBuffer::U64(None),
-        }));
+        return Ok(
+            Some(match kind {
+                0 => NumericBuffer::Bool(None),
+                1 => NumericBuffer::I64(None),
+                _ => NumericBuffer::U64(None),
+            })
+        );
     }
     match kind {
         0 => {
             let buffer = match buffer.into_typed::<BufferBool>() {
                 Ok(buffer) => buffer,
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    return Ok(None);
+                }
             };
             Ok(Some(NumericBuffer::Bool(Some(buffer))))
         }
         1 => {
             let buffer = match buffer.into_typed::<i64>() {
                 Ok(buffer) => buffer,
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    return Ok(None);
+                }
             };
             Ok(Some(NumericBuffer::I64(Some(buffer))))
         }
         _ => {
             let buffer = match buffer.into_typed::<u64>() {
                 Ok(buffer) => buffer,
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    return Ok(None);
+                }
             };
             Ok(Some(NumericBuffer::U64(Some(buffer))))
         }
@@ -214,17 +213,22 @@ fn acquire_numeric_buffer(values: &Bound<'_, PyAny>) -> PyResult<Option<NumericB
 
 #[cfg(not(Py_GIL_DISABLED))]
 fn acquire_strided_numeric_buffer(
-    values: &Bound<'_, PyAny>,
+    values: &Bound<'_, PyAny>
 ) -> PyResult<Option<StridedNumericBuffer>> {
     let py = values.py();
     let buffer = match PyUntypedBuffer::get(values) {
         Ok(buffer) => buffer,
-        Err(error) if error.is_instance_of::<PyMemoryError>(py) => return Err(error),
-        Err(_) => return Ok(None),
+        Err(error) if error.is_instance_of::<PyMemoryError>(py) => {
+            return Err(error);
+        }
+        Err(_) => {
+            return Ok(None);
+        }
     };
-    if buffer.dimensions() != 1
-        || buffer.suboffsets().is_some()
-        || !is_native_endian(buffer.format())
+    if
+        buffer.dimensions() != 1 ||
+        buffer.suboffsets().is_some() ||
+        !is_native_endian(buffer.format())
     {
         return Ok(None);
     }
@@ -233,7 +237,9 @@ fn acquire_strided_numeric_buffer(
         ElementType::Bool if buffer.item_size() == 1 => 0,
         ElementType::SignedInteger { bytes: 8 } if buffer.item_size() == 8 => 1,
         ElementType::UnsignedInteger { bytes: 8 } if buffer.item_size() == 8 => 2,
-        _ => return Ok(None),
+        _ => {
+            return Ok(None);
+        }
     };
     let alignment = match kind {
         0 => mem::align_of::<BufferBool>(),
@@ -244,60 +250,84 @@ fn acquire_strided_numeric_buffer(
         return Ok(None);
     }
     if buffer.item_count() == 0 {
-        return Ok(Some(match kind {
-            0 => StridedNumericBuffer::Bool(StridedBuffer {
-                buffer: None,
-                stride,
-            }),
-            1 => StridedNumericBuffer::I64(StridedBuffer {
-                buffer: None,
-                stride,
-            }),
-            _ => StridedNumericBuffer::U64(StridedBuffer {
-                buffer: None,
-                stride,
-            }),
-        }));
+        return Ok(
+            Some(match kind {
+                0 =>
+                    StridedNumericBuffer::Bool(StridedBuffer {
+                        buffer: None,
+                        stride,
+                    }),
+                1 =>
+                    StridedNumericBuffer::I64(StridedBuffer {
+                        buffer: None,
+                        stride,
+                    }),
+                _ =>
+                    StridedNumericBuffer::U64(StridedBuffer {
+                        buffer: None,
+                        stride,
+                    }),
+            })
+        );
     }
     match kind {
         0 => {
             let buffer = match buffer.into_typed::<BufferBool>() {
                 Ok(buffer) => buffer,
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    return Ok(None);
+                }
             };
-            Ok(Some(StridedNumericBuffer::Bool(StridedBuffer {
-                buffer: Some(buffer),
-                stride,
-            })))
+            Ok(
+                Some(
+                    StridedNumericBuffer::Bool(StridedBuffer {
+                        buffer: Some(buffer),
+                        stride,
+                    })
+                )
+            )
         }
         1 => {
             let buffer = match buffer.into_typed::<i64>() {
                 Ok(buffer) => buffer,
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    return Ok(None);
+                }
             };
-            Ok(Some(StridedNumericBuffer::I64(StridedBuffer {
-                buffer: Some(buffer),
-                stride,
-            })))
+            Ok(
+                Some(
+                    StridedNumericBuffer::I64(StridedBuffer {
+                        buffer: Some(buffer),
+                        stride,
+                    })
+                )
+            )
         }
         _ => {
             let buffer = match buffer.into_typed::<u64>() {
                 Ok(buffer) => buffer,
-                Err(_) => return Ok(None),
+                Err(_) => {
+                    return Ok(None);
+                }
             };
-            Ok(Some(StridedNumericBuffer::U64(StridedBuffer {
-                buffer: Some(buffer),
-                stride,
-            })))
+            Ok(
+                Some(
+                    StridedNumericBuffer::U64(StridedBuffer {
+                        buffer: Some(buffer),
+                        stride,
+                    })
+                )
+            )
         }
     }
 }
 
 fn buffer_values<'a, T: Element>(
     buffer: &'a Option<PyBuffer<T>>,
-    py: Python<'a>,
+    py: Python<'a>
 ) -> impl ExactSizeIterator<Item = T> + 'a {
-    crate::common::contiguous_buffer_values(buffer.as_ref(), py)
+    crate::common
+        ::contiguous_buffer_values(buffer.as_ref(), py)
         .expect("a validated one-dimensional C buffer has contiguous values")
 }
 
@@ -305,14 +335,14 @@ fn build_partial(
     py: Python<'_>,
     keys: NumericBuffer,
     values: Option<NumericBuffer>,
-    mask: u8,
+    mask: u8
 ) -> PyResult<Option<TypedGroupData>> {
     if let Some(values) = &values {
         if values.kind_name() != keys.kind_name() || values.len() != keys.len() {
             return Ok(None);
         }
     }
-    if mask & (AGGREGATE_TOTAL | AGGREGATE_MINIMUM | AGGREGATE_MAXIMUM) != 0 && values.is_none() {
+    if (mask & (AGGREGATE_TOTAL | AGGREGATE_MINIMUM | AGGREGATE_MAXIMUM)) != 0 && values.is_none() {
         return Ok(None);
     }
     match (keys, values) {
@@ -322,34 +352,30 @@ fn build_partial(
             GroupData::from_iterators(
                 keys.map(|value| value.0 != 0),
                 Some(values.map(|value| value.0 != 0)),
-                mask,
+                mask
             )
-            .map(TypedGroupData::Bool)
-            .map(Some)
+                .map(TypedGroupData::Bool)
+                .map(Some)
         }
         (NumericBuffer::I64(keys), Some(NumericBuffer::I64(values))) => {
             let keys = buffer_values(&keys, py);
             let values = buffer_values(&values, py);
-            GroupData::from_iterators(keys, Some(values), mask)
-                .map(TypedGroupData::I64)
-                .map(Some)
+            GroupData::from_iterators(keys, Some(values), mask).map(TypedGroupData::I64).map(Some)
         }
         (NumericBuffer::U64(keys), Some(NumericBuffer::U64(values))) => {
             let keys = buffer_values(&keys, py);
             let values = buffer_values(&values, py);
-            GroupData::from_iterators(keys, Some(values), mask)
-                .map(TypedGroupData::U64)
-                .map(Some)
+            GroupData::from_iterators(keys, Some(values), mask).map(TypedGroupData::U64).map(Some)
         }
         (NumericBuffer::Bool(keys), None) => {
             let keys = buffer_values(&keys, py);
             GroupData::from_iterators(
                 keys.map(|value| value.0 != 0),
                 None::<std::iter::Empty<bool>>,
-                mask,
+                mask
             )
-            .map(TypedGroupData::Bool)
-            .map(Some)
+                .map(TypedGroupData::Bool)
+                .map(Some)
         }
         (NumericBuffer::I64(keys), None) => {
             let keys = buffer_values(&keys, py);
@@ -371,14 +397,14 @@ fn build_partial(
 fn build_strided_partial(
     keys: StridedNumericBuffer,
     values: Option<StridedNumericBuffer>,
-    mask: u8,
+    mask: u8
 ) -> PyResult<Option<TypedGroupData>> {
     if let Some(values) = &values {
         if values.kind_name() != keys.kind_name() || values.len() != keys.len() {
             return Ok(None);
         }
     }
-    if mask & (AGGREGATE_TOTAL | AGGREGATE_MINIMUM | AGGREGATE_MAXIMUM) != 0 && values.is_none() {
+    if (mask & (AGGREGATE_TOTAL | AGGREGATE_MINIMUM | AGGREGATE_MAXIMUM)) != 0 && values.is_none() {
         return Ok(None);
     }
     match (keys, values) {
@@ -386,50 +412,45 @@ fn build_strided_partial(
             GroupData::from_iterators(
                 StridedCells::new(&keys).map(|value| value.0 != 0),
                 Some(StridedCells::new(&values).map(|value| value.0 != 0)),
-                mask,
+                mask
             )
-            .map(TypedGroupData::Bool)
-            .map(Some)
+                .map(TypedGroupData::Bool)
+                .map(Some)
         }
         (StridedNumericBuffer::I64(keys), Some(StridedNumericBuffer::I64(values))) => {
             GroupData::from_iterators(
                 StridedCells::new(&keys),
                 Some(StridedCells::new(&values)),
-                mask,
+                mask
             )
-            .map(TypedGroupData::I64)
-            .map(Some)
+                .map(TypedGroupData::I64)
+                .map(Some)
         }
         (StridedNumericBuffer::U64(keys), Some(StridedNumericBuffer::U64(values))) => {
             GroupData::from_iterators(
                 StridedCells::new(&keys),
                 Some(StridedCells::new(&values)),
-                mask,
+                mask
             )
-            .map(TypedGroupData::U64)
-            .map(Some)
+                .map(TypedGroupData::U64)
+                .map(Some)
         }
-        (StridedNumericBuffer::Bool(keys), None) => GroupData::from_iterators(
-            StridedCells::new(&keys).map(|value| value.0 != 0),
-            None::<std::iter::Empty<bool>>,
-            mask,
-        )
-        .map(TypedGroupData::Bool)
-        .map(Some),
-        (StridedNumericBuffer::I64(keys), None) => GroupData::from_iterators(
-            StridedCells::new(&keys),
-            None::<std::iter::Empty<i64>>,
-            mask,
-        )
-        .map(TypedGroupData::I64)
-        .map(Some),
-        (StridedNumericBuffer::U64(keys), None) => GroupData::from_iterators(
-            StridedCells::new(&keys),
-            None::<std::iter::Empty<u64>>,
-            mask,
-        )
-        .map(TypedGroupData::U64)
-        .map(Some),
+        (StridedNumericBuffer::Bool(keys), None) =>
+            GroupData::from_iterators(
+                StridedCells::new(&keys).map(|value| value.0 != 0),
+                None::<std::iter::Empty<bool>>,
+                mask
+            )
+                .map(TypedGroupData::Bool)
+                .map(Some),
+        (StridedNumericBuffer::I64(keys), None) =>
+            GroupData::from_iterators(StridedCells::new(&keys), None::<std::iter::Empty<i64>>, mask)
+                .map(TypedGroupData::I64)
+                .map(Some),
+        (StridedNumericBuffer::U64(keys), None) =>
+            GroupData::from_iterators(StridedCells::new(&keys), None::<std::iter::Empty<u64>>, mask)
+                .map(TypedGroupData::U64)
+                .map(Some),
         _ => Ok(None),
     }
 }
@@ -437,7 +458,7 @@ fn build_strided_partial(
 pub(super) fn prepare_contiguous_partial(
     keys: &Bound<'_, PyAny>,
     values: Option<&Bound<'_, PyAny>>,
-    mask: u8,
+    mask: u8
 ) -> PyResult<Option<TypedGroupData>> {
     let py = keys.py();
     let Some(keys) = acquire_numeric_buffer(keys)? else {
@@ -459,7 +480,7 @@ pub(super) fn prepare_contiguous_partial(
 pub(super) fn prepare_strided_partial(
     keys: &Bound<'_, PyAny>,
     values: Option<&Bound<'_, PyAny>>,
-    mask: u8,
+    mask: u8
 ) -> PyResult<Option<TypedGroupData>> {
     let Some(keys) = acquire_strided_numeric_buffer(keys)? else {
         return Ok(None);

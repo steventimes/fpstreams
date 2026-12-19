@@ -213,7 +213,6 @@ async def test_source_metadata_does_not_compare_metaclasses(
     metaclass_result: bool | str,
 ) -> None:
     """Only exact builtin containers may answer count without traversing their source."""
-    from fpstreams import aflow
 
     events: list[str] = []
 
@@ -484,7 +483,7 @@ async def test_capture_async_calls_the_scenario_once_and_records_values() -> Non
     }
 
 
-def test_sync_explain_v2_schema_is_frozen() -> None:
+def test_sync_explain_schema_is_frozen() -> None:
     payload = flow.defer(lambda: iter([2, 1])).sorted().explain("list").to_dict()
 
     assert set(payload) == {
@@ -521,7 +520,7 @@ def test_sync_explain_v2_schema_is_frozen() -> None:
     }
 
 
-def test_async_explain_v2_schema_is_frozen() -> None:
+def test_async_explain_schema_is_frozen() -> None:
     payload = aflow([1, 2]).map(lambda value: value + 1).explain("list").to_dict()
 
     assert set(payload) == {
@@ -1380,7 +1379,7 @@ def test_tabular_join_and_group_golden_contracts() -> None:
 # --- Public API snapshots ---
 
 
-SNAPSHOT = Path(__file__).parents[1] / "public_api_v2.json"
+SNAPSHOT = Path(__file__).parents[1] / "public_api.json"
 _API_SCALARS = (type(None), bool, int, float, str)
 
 
@@ -1526,7 +1525,7 @@ def build_snapshot() -> dict[str, Any]:
     }
 
 
-def test_root_public_api_matches_the_checked_in_v2_manifest() -> None:
+def test_root_public_api_matches_the_checked_in_manifest() -> None:
     expected = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
 
     assert build_snapshot() == expected

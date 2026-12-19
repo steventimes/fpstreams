@@ -76,7 +76,11 @@ def _callable_parts(value: Any) -> tuple[FunctionType, Any] | None:
         return value, None
     if _BUILTIN_TYPE(value) is MethodType:
         function = value.__func__
-        return (function, value.__self__) if _BUILTIN_TYPE(function) is FunctionType else None
+        return (
+            (function, value.__self__)
+            if _BUILTIN_TYPE(function) is FunctionType
+            else None
+        )
     return None
 
 
@@ -155,8 +159,12 @@ class Source(Generic[T]):
         self._initial_factory_function = None if parts is None else parts[0]
         self._initial_factory_self = None if parts is None else parts[1]
         self._initial_factory_code = None if parts is None else _function_code(parts[0])
-        self._initial_factory_closure = () if parts is None else _function_closure_values(parts[0])
-        self._initial_factory_callables = _captured_factory_callables(self._initial_factory_closure)
+        self._initial_factory_closure = (
+            () if parts is None else _function_closure_values(parts[0])
+        )
+        self._initial_factory_callables = _captured_factory_callables(
+            self._initial_factory_closure
+        )
         self._live_size_data = live_size_data
         self._retained_sequence_data: list[Any] | tuple[Any, ...] | range | None = None
         self.capabilities = capabilities
@@ -179,7 +187,8 @@ class Source(Generic[T]):
         value_type = _BUILTIN_TYPE(value)
         # A custom metaclass can compare equal to a builtin without sharing its layout.
         safely_sized = (
-            _BUILTIN_TYPE(value_type) is _BUILTIN_TYPE and value_type in _SAFE_SIZED_TYPES
+            _BUILTIN_TYPE(value_type) is _BUILTIN_TYPE
+            and value_type in _SAFE_SIZED_TYPES
         )
         native_sequence = safely_sized and value_type in _NATIVE_SOURCE_TYPES
         try:
@@ -207,7 +216,9 @@ class Source(Generic[T]):
                     value,
                 )
             if not safely_sized:
-                source.facts = replace(source.facts, replayability=Replayability.UNKNOWN)
+                source.facts = replace(
+                    source.facts, replayability=Replayability.UNKNOWN
+                )
             return source
         iterator = iter(value)
         return cls(
@@ -256,7 +267,10 @@ class Source(Generic[T]):
                     return False
                 nested_index = 0
                 while nested_index < _BUILTIN_LEN(nested_closure):
-                    if nested_closure[nested_index] is not captured.closure[nested_index]:
+                    if (
+                        nested_closure[nested_index]
+                        is not captured.closure[nested_index]
+                    ):
                         return False
                     nested_index += 1
             index += 1
@@ -363,7 +377,9 @@ class Source(Generic[T]):
         """Claim and return retained native data after validating its expected container type."""
         native_data = self.native_data
         if not isinstance(native_data, expected_type):
-            raise TypeError(f"source does not provide {expected_type.__name__} native data")
+            raise TypeError(
+                f"source does not provide {expected_type.__name__} native data"
+            )
         self._claim()
         return native_data
 

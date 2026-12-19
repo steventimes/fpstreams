@@ -19,8 +19,17 @@ from fpstreams.engine.planning.backends.numpy import NumpyPrefixPlan, plan_numpy
 from fpstreams.engine.planning.model.async_ import AsyncLogicalPlan
 from fpstreams.engine.planning.model.logical import LogicalNode, Pipeline, Query
 from fpstreams.engine.planning.model.semantics import AsyncTerminalName
-from fpstreams.engine.planning.model.semantics.analysis import analyze_async_plan, analyze_sync_plan
-from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation, ParallelMapOp, TapOp
+from fpstreams.engine.planning.model.semantics.analysis import (
+    analyze_async_plan,
+    analyze_sync_plan,
+)
+from fpstreams.engine.planning.model.sync import (
+    FilterOp,
+    MapOp,
+    Operation,
+    ParallelMapOp,
+    TapOp,
+)
 
 _FUSABLE = (MapOp, FilterOp, TapOp)
 
@@ -90,7 +99,9 @@ def _selected_engine_stages(
         }
     ]
     if decision.engine == "hybrid":
-        stages.extend(_python_stages(plan.operations[decision.native_operation_count :]))
+        stages.extend(
+            _python_stages(plan.operations[decision.native_operation_count :])
+        )
     return stages
 
 
@@ -113,7 +124,9 @@ def _with_arrow_prefix(
     ]
     boundaries: list[dict[str, Any]] = []
     if arrow_prefix.operation_count < len(plan.operations):
-        arrow_stages.extend(_python_stages(plan.operations[arrow_prefix.operation_count :]))
+        arrow_stages.extend(
+            _python_stages(plan.operations[arrow_prefix.operation_count :])
+        )
         boundaries.append(
             {
                 "from": "arrow",
@@ -154,7 +167,9 @@ def _with_physical_engines(
         from fpstreams.engine.physical.plan import SortPhysicalNode
 
         if isinstance(node, SortPhysicalNode):
-            for index, stage in enumerate(physical_stages[search_from:], start=search_from):
+            for index, stage in enumerate(
+                physical_stages[search_from:], start=search_from
+            ):
                 if node.operation.name in stage["operations"]:
                     stage["engine"] = node.engine
                     search_from = index + 1
@@ -274,7 +289,11 @@ class PlanExplanation:
         if arrow_prefix is None and compiled_decision is None:
             arrow_prefix = plan_arrow_prefix(self.plan)
         numpy_prefix = self.numpy_prefix
-        if numpy_prefix is None and compiled_decision is None and self.terminal == "list":
+        if (
+            numpy_prefix is None
+            and compiled_decision is None
+            and self.terminal == "list"
+        ):
             numpy_prefix = plan_numpy_prefix(self.plan)
         stages, boundaries = _explanation_stages(
             self.plan,
@@ -296,12 +315,16 @@ class PlanExplanation:
             },
             "requested_engine": self.plan.engine,
             "selected_engine": decision.engine,
-            "streaming_engine": ("python" if self.plan.engine == "auto" else decision.engine),
+            "streaming_engine": (
+                "python" if self.plan.engine == "auto" else decision.engine
+            ),
             "materializing_engine": decision.engine,
             "selection_reason": decision.reason,
             "data_movement": data_movement,
             "complexity": complexity,
-            "operations": [{"name": operation.name} for operation in self.plan.operations],
+            "operations": [
+                {"name": operation.name} for operation in self.plan.operations
+            ],
             "stages": stages,
             "semantics": semantics.to_dict(include_diagnostics=False),
             "diagnostics": [item.to_dict() for item in semantics.diagnostics],
@@ -320,8 +343,9 @@ class PlanExplanation:
 
 def explain_physical(physical: Any) -> PlanExplanation:
     """Serialize an already compiled physical plan without rerunning backend selection."""
-    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
-    from fpstreams.engine.physical.plan import BackendPayload
+    from fpstreams.engine.execution.pipelines.physical import (
+        operations_from_physical_nodes,
+    )
 
     physical_nodes = physical.nodes
     if physical.root is not None:
@@ -337,7 +361,9 @@ def explain_physical(physical: Any) -> PlanExplanation:
     )
     if physical.root is not None:
         if physical.decision.selected_engine != "python":
-            raise ValueError("relational physical plans require a Python-owned executor")
+            raise ValueError(
+                "relational physical plans require a Python-owned executor"
+            )
         return PlanExplanation(
             pipeline,
             validate_terminal(physical.terminal.name),
@@ -348,8 +374,10 @@ def explain_physical(physical: Any) -> PlanExplanation:
             physical_nodes=physical_nodes,
         )
     payload = physical.backend_payload
-    if not isinstance(payload, BackendPayload) or payload.native_decision is None:
-        raise ValueError(f"terminal {physical.terminal.name!r} cannot be explained physically")
+    if payload is None or payload.native_decision is None:
+        raise ValueError(
+            f"terminal {physical.terminal.name!r} cannot be explained physically"
+        )
     return PlanExplanation(
         pipeline,
         validate_terminal(physical.terminal.name),

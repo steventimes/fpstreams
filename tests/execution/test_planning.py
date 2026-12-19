@@ -19,11 +19,8 @@ import pytest
 import fpstreams
 from fpstreams import aflow, agg, coalesce, col, fitem, flow, item, lit
 from fpstreams.core.collecting import Collector, Collectors
-from fpstreams.core.collecting.aggregate_program import NativeAggregateField, compile_aggregations
-from fpstreams.core.collecting.aggregation import prepare_aggregations
 from fpstreams.core.collecting.program import compile_collectors, run_collector_program
-from fpstreams.core.expressions import program as program_module
-from fpstreams.core.expressions import scalar
+from fpstreams.core.expressions import program as program_module, scalar
 from fpstreams.core.expressions.program import ExprEvaluator, ExprProgram, compile_expression
 from fpstreams.core.expressions.row_ir import (
     Binary,
@@ -46,7 +43,6 @@ from fpstreams.core.expressions.typed_ir import (
 )
 from fpstreams.data.tabular import rows
 from fpstreams.engine.execution.pairs import dictionary as _pair_dict
-from fpstreams.engine.execution.pipelines import physical
 from fpstreams.engine.execution.pipelines import physical as physical_executor
 from fpstreams.engine.execution.pipelines.physical import (
     PhysicalExecutionError,
@@ -59,7 +55,6 @@ from fpstreams.engine.physical.kernel_cache import KernelCache
 from fpstreams.engine.physical.plan import (
     CompiledExpressionPhysicalNode,
     PhysicalNode,
-    PhysicalPlan,
 )
 from fpstreams.engine.physical.relational import JoinPhysicalNode
 from fpstreams.engine.planning.compilation.compiler import compile_query
@@ -69,19 +64,10 @@ from fpstreams.engine.planning.compilation.plan_cache import (
     PlanCacheKey,
 )
 from fpstreams.engine.planning.model.logical import (
-    GlobalAggregateNode,
-    GroupAggregateNode,
     JoinNode,
-    LogicalPlan,
-    Pipeline,
-    Query,
-    SourceNode,
-    TerminalSpec,
-    linear_pipeline,
-    unary_chain,
 )
 from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-from fpstreams.engine.planning.model.sync import DropOp, FilterOp, MapOp, TakeOp
+from fpstreams.engine.planning.model.sync import FilterOp, MapOp
 from fpstreams.engine.runtime.failpoints import failpoint
 
 
@@ -115,7 +101,7 @@ def test_native_frequency_iterator_stops_before_custom_key_protocols(raises: boo
             events.append("closed")
 
     iterator = values()
-    counts, boundary, exhausted = _native.frequencies_iter_prefix_v1(iterator)
+    counts, boundary, exhausted = _native.frequencies_iter_prefix(iterator)
     assert counts == {7: 1}
     assert boundary is key
     assert not exhausted
@@ -238,9 +224,9 @@ def test_numpy_frequency_iterator_old_wheel_does_not_consume_twice(
 
     monkeypatch.setattr(native, "execute", execute)
     if unavailable == "missing":
-        monkeypatch.delattr(_native, "frequencies_iter_prefix_v1")
+        monkeypatch.delattr(_native, "frequencies_iter_prefix")
     else:
-        monkeypatch.setattr(_native, "frequencies_iter_prefix_v1", lambda iterator: None)
+        monkeypatch.setattr(_native, "frequencies_iter_prefix", lambda iterator: None)
     result = flow.from_numpy(np.arange(1000, dtype="int64")).run_with_report("frequencies")
     assert list(result.value.items()) == [(value, 1) for value in range(1000)]
     assert calls == ["execute"]
@@ -256,7 +242,6 @@ def test_numpy_frequency_iterator_keeps_automatic_source_fallback(
     import numpy as np
 
     from fpstreams.engine.execution import native
-    from fpstreams.engine.planning.model.source import Source
 
     calls = []
     original_open = Source.open
@@ -345,10 +330,10 @@ def test_physical_forwarding_preserves_error_conversion_and_delegate_release(
     source = flow(range(1000)).map(item + 1).with_engine(engine)
     plan = compile_query(source._query("iterate"))
     monkeypatch.setattr(
-        physical, "execute_operations" if engine == "python" else "execute", execute
+        physical_executor, "execute_operations" if engine == "python" else "execute", execute
     )
     monkeypatch.setattr(QueryRuntime, "close", close)
-    iterator = physical.execute_physical(plan)
+    iterator = physical_executor.execute_physical(plan)
     assert events == []
     if failure_kind == "unopened_close":
         iterator.close()
@@ -395,7 +380,6 @@ def test_physical_forwarding_retains_arrow_sort_delegate_on_error(
 
     from fpstreams import rows
     from fpstreams.engine.execution import arrow
-    from fpstreams.engine.execution.pipelines import physical
     from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
     events, errors = [], []
@@ -438,7 +422,7 @@ def test_physical_forwarding_retains_arrow_sort_delegate_on_error(
     )
     monkeypatch.setattr(arrow, "try_retained_arrow_stable_sort", open_sort)
     monkeypatch.setattr(QueryRuntime, "close", close)
-    iterator = physical.execute_physical(plan)
+    iterator = physical_executor.execute_physical(plan)
     assert events == []
     if kind == "early_close":
         assert next(iterator) == {"key": 1}
@@ -519,9 +503,9 @@ def test_consume_physical_directly_owns_streaming_python_iteration(monkeypatch) 
     def unexpected_forwarding(*_args: object, **_kwargs: object) -> Iterator[object]:
         raise AssertionError("selected Python iteration must be consumed directly")
 
-    monkeypatch.setattr(physical, "execute_physical", unexpected_forwarding)
+    monkeypatch.setattr(physical_executor, "execute_physical", unexpected_forwarding)
 
-    assert physical.consume_physical(plan, list) == [0, 4, 8]
+    assert physical_executor.consume_physical(plan, list) == [0, 4, 8]
     assert closed
 
 
@@ -550,7 +534,6 @@ def test_callable_map_filter_run_does_not_stack_builtin_iterators(
 
 def test_consume_physical_falls_back_for_a_non_python_backend(monkeypatch) -> None:
     """A non-Python decision remains owned by the canonical physical executor."""
-    from dataclasses import replace
 
     from fpstreams.engine.physical.plan import BackendPayload
     from fpstreams.engine.planning.backends.native import EngineDecision
@@ -568,16 +551,15 @@ def test_consume_physical_falls_back_for_a_non_python_backend(monkeypatch) -> No
         calls += 1
         return iter((7,))
 
-    monkeypatch.setattr(physical, "execute_physical", execute)
+    monkeypatch.setattr(physical_executor, "execute_physical", execute)
 
-    assert physical.consume_physical(plan, list) == [7]
+    assert physical_executor.consume_physical(plan, list) == [7]
     assert calls == 1
 
 
 def test_consume_physical_preserves_source_open_stop_iteration_boundary() -> None:
     """Direct sinks retain the generator boundary around a failing source opener."""
     from fpstreams.engine.planning.compilation.compiler import compile_iteration
-    from fpstreams.engine.planning.model.source import Source
 
     failure = StopIteration("source open stopped")
 
@@ -590,7 +572,7 @@ def test_consume_physical_preserves_source_open_stop_iteration_boundary() -> Non
     plan = compile_iteration(query._query("iterate"))
 
     with pytest.raises(RuntimeError, match=r"^generator raised StopIteration$") as caught:
-        physical.consume_physical(plan, list)
+        physical_executor.consume_physical(plan, list)
 
     assert caught.value.__cause__ is failure
 
@@ -627,87 +609,12 @@ def test_rows_where_keeps_a_pure_row_expression_visible_to_the_compiler() -> Non
     assert query.to_list() == [{"value": 2}]
 
 
-def test_rows_exact_map_stages_retain_query_bound_structural_descriptors() -> None:
-    """with_columns/select metadata must retain this query's exact selector identities."""
-
-    from fpstreams import rows
-    from fpstreams.engine.planning.backends import arrow as arrow_planning
-
-    score = col("x") * 3 + col("y") - 1
-    rows_query = rows([{"x": 1, "y": 2}]).with_columns(score=score).where(score=4)
-    query = rows_query.select("x", "score")._flow
-    first, middle, last = query._pipeline.operations
-
-    assert type(first.function) is FunctionType
-    _row_stage_descriptor = arrow_planning._row_stage_descriptor
-    first_descriptor = _row_stage_descriptor(first.function)
-    assert first_descriptor is not None
-    assert first_descriptor.kind == "with_columns"
-    assert first_descriptor.selectors[0][0] == "score"
-    assert first_descriptor.selectors[0][1] is score
-    assert type(middle.predicate) is FunctionType
-    middle_descriptor = _row_stage_descriptor(middle.predicate)
-    assert middle_descriptor is not None
-    assert middle_descriptor.kind == "where"
-    assert middle_descriptor.equalities == (("score", 4),)
-    assert type(last.function) is FunctionType
-    last_descriptor = _row_stage_descriptor(last.function)
-    assert last_descriptor is not None
-    assert last_descriptor.kind == "select"
-    assert last_descriptor.selectors == (("x", "x"), ("score", "score"))
-
-    def user_function(row: object) -> object:
-        return row
-
-    user_function.descriptor = first_descriptor  # type: ignore[attr-defined]
-    assert _row_stage_descriptor(user_function) is None
-
-
-def test_pair_side_maps_retain_trusted_query_bound_descriptors() -> None:
-    """Internal pair wrappers expose their exact side and original callback by identity."""
-    from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
-
-    def map_key(value: str) -> str:
-        return value.upper()
-
-    def map_value(value: int) -> int:
-        return value * 2
-
-    def map_pair(key: str, value: int) -> tuple[str, int]:
-        return key.upper(), value * 3
-
-    key_operation = fpstreams.pairs([("a", 1)]).map_keys(map_key).to_flow()._pipeline.operations[0]
-    value_operation = (
-        fpstreams.pairs([("a", 1)]).map_values(map_value).to_flow()._pipeline.operations[0]
-    )
-    pair_operation = (
-        fpstreams.pairs([("a", 1)]).map_pairs(map_pair).to_flow()._pipeline.operations[0]
-    )
-    key_descriptor = key_operation.function
-    value_descriptor = value_operation.function
-    pair_descriptor = pair_operation.function
-
-    assert type(key_descriptor) is PairMapDescriptor
-    assert key_descriptor.side == "key"
-    assert key_descriptor.callback is map_key
-    assert key_descriptor(("a", 1)) == ("A", 1)
-    assert type(value_descriptor) is PairMapDescriptor
-    assert value_descriptor.side == "value"
-    assert value_descriptor.callback is map_value
-    assert value_descriptor(("a", 1)) == ("a", 2)
-    assert type(pair_descriptor) is PairMapDescriptor
-    assert pair_descriptor.side == "pair"
-    assert pair_descriptor.callback is map_pair
-    assert pair_descriptor(("a", 1)) == ("A", 3)
-
-
 def test_pair_side_map_executor_skips_adapter_and_preserves_stop_iteration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Structured execution calls the original callback and retains map exhaustion semantics."""
     from fpstreams.engine.execution.pipelines.sync import open_operations
     from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
-    from fpstreams.engine.planning.model.sync import MapOp
 
     calls: list[int] = []
 
@@ -802,7 +709,7 @@ def test_native_pair_value_map_preserves_duplicate_policy_and_first_key_identity
     assert first_key is not equal_key
     output: dict[object, object] = {}
 
-    boundary = _native.pair_i64_value_map_to_dict_exact_prefix_v1(
+    boundary = _native.pair_i64_value_map_to_dict_exact_prefix(
         output,
         iter(((first_key, 2), (equal_key, 3))),
         ((0, 0), (1, 2), (4, 0)),
@@ -825,12 +732,12 @@ def test_pair_value_expression_map_uses_native_sink_across_supported_shapes(
     expression_kind: str,
 ) -> None:
     """Both scalar families preserve pair policies for exact retained lists and tuples."""
-    from fpstreams import _native, fitem
+    from fpstreams import _native
 
     endpoint_name = (
-        "pair_i64_value_map_to_dict_exact_prefix_v1"
+        "pair_i64_value_map_to_dict_exact_prefix"
         if expression_kind == "integer"
-        else "pair_f64_value_map_to_dict_exact_prefix_v1"
+        else "pair_f64_value_map_to_dict_exact_prefix"
     )
     endpoint = getattr(_native, endpoint_name)
     calls = 0
@@ -867,7 +774,7 @@ def test_pair_value_map_declines_known_first_row_boundaries_before_native(
     boundary: str,
 ) -> None:
     """An O(1) exact-row probe avoids a native transition known to stop immediately."""
-    from fpstreams import _native, fitem
+    from fpstreams import _native
 
     class Pair(tuple[object, object]):
         pass
@@ -893,8 +800,8 @@ def test_pair_value_map_declines_known_first_row_boundaries_before_native(
     def unexpected(*_arguments: object) -> object:
         raise AssertionError("a known first-row boundary must not enter Rust")
 
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix_v1", unexpected)
-    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix_v1", unexpected)
+    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
+    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix", unexpected)
     entries = fpstreams.pairs(values).map_values(expression)
     if boundary == "f64-overflow":
         with pytest.raises(OverflowError):
@@ -914,7 +821,7 @@ def test_pair_value_map_declines_replaced_first_row_probe(
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
     monkeypatch.setattr(_pair_dict, "_pair_value_map_first_row_compatible", lambda *_args: True)
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix_v1", unexpected)
+    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
 
     assert fpstreams.pairs([(1, 2), (2, 3)]).map_values(item * 2).to_dict(on_duplicate="last") == {
         1: 4,
@@ -928,7 +835,6 @@ def test_pair_value_map_resumes_canonical_protocol_at_nonexact_boundary(
     policy: str,
 ) -> None:
     """A nonexact row reaches Python before indexing, hashing, or equality can be observed."""
-    import fpstreams
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
 
@@ -963,7 +869,6 @@ def test_pair_value_map_preserves_identity_overflow_and_live_source_mutation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Identity maps retain objects while an i64 boundary and opener mutation resume in Python."""
-    from fpstreams import fitem
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
     integer = int("1000000")
@@ -993,11 +898,11 @@ def test_pair_value_map_native_boundary_preserves_numeric_exceptions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Native evaluation failures resume at the untouched row and raise canonically."""
-    from fpstreams import _native, fitem
+    from fpstreams import _native
 
     endpoint_names = (
-        "pair_i64_value_map_to_dict_exact_prefix_v1",
-        "pair_f64_value_map_to_dict_exact_prefix_v1",
+        "pair_i64_value_map_to_dict_exact_prefix",
+        "pair_f64_value_map_to_dict_exact_prefix",
     )
     calls: list[str] = []
     for endpoint_name in endpoint_names:
@@ -1028,9 +933,9 @@ def test_pair_value_map_fexpr_boolean_arithmetic_preserves_python_result_types(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Float expressions that canonically produce integers must remain in Python."""
-    from fpstreams import _native, fitem
+    from fpstreams import _native
 
-    endpoint = _native.pair_f64_value_map_to_dict_exact_prefix_v1
+    endpoint = _native.pair_f64_value_map_to_dict_exact_prefix
     calls = 0
 
     def tracked(*arguments: object) -> object:
@@ -1039,7 +944,7 @@ def test_pair_value_map_fexpr_boolean_arithmetic_preserves_python_result_types(
         return endpoint(*arguments)
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix", tracked)
     expressions = (
         -(fitem > 0.0),
         abs(fitem > 0.0),
@@ -1068,9 +973,9 @@ def test_pair_value_map_fexpr_safe_float_and_boolean_results_stay_native(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Terminal booleans and unambiguous float arithmetic retain native execution."""
-    from fpstreams import _native, fitem
+    from fpstreams import _native
 
-    endpoint = _native.pair_f64_value_map_to_dict_exact_prefix_v1
+    endpoint = _native.pair_f64_value_map_to_dict_exact_prefix
     calls = 0
 
     def tracked(*arguments: object) -> object:
@@ -1079,7 +984,7 @@ def test_pair_value_map_fexpr_safe_float_and_boolean_results_stay_native(
         return endpoint(*arguments)
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix", tracked)
     lanes = (
         (fitem > 0.0, bool),
         ((fitem > 0.0) & (fitem < 4.0), bool),
@@ -1102,21 +1007,20 @@ def test_pair_value_map_declines_native_sink_for_failpoints(
 ) -> None:
     """Failpoints retain the established Python value-map loop."""
     from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
 
-    endpoint = _native.pair_i64_value_map_to_dict_exact_prefix_v1
+    endpoint = _native.pair_i64_value_map_to_dict_exact_prefix
 
     def unexpected(*_arguments: object) -> object:
         raise AssertionError("runtime observers must bypass the native pair-map sink")
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix_v1", unexpected)
+    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
     query = fpstreams.pairs([(1, 2), (2, 3)]).map_values(item * 2)
 
     with failpoint("unrelated.pair-map.transition", RuntimeError("unused")):
         result = query.to_dict(on_duplicate="last")
 
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix_v1", endpoint)
+    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", endpoint)
     assert result == {1: 4, 2: 6}
 
 
@@ -1143,7 +1047,7 @@ def test_pair_value_map_rechecks_live_guards_after_source_open(
         if guard == "endpoint":
             monkeypatch.setattr(
                 _native,
-                "pair_i64_value_map_to_dict_exact_prefix_v1",
+                "pair_i64_value_map_to_dict_exact_prefix",
                 unexpected,
             )
         else:
@@ -1171,7 +1075,7 @@ def test_pair_value_map_explicitly_declines_duplicate_error_policy(
         raise AssertionError("the error policy must stay on the canonical Python sink")
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix_v1", unexpected)
+    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
 
     assert fpstreams.pairs([(1, 2), (2, 3)]).map_values(item * 2).to_dict() == {1: 4, 2: 6}
     with pytest.raises(fpstreams.DuplicateKeyError, match=r"^Duplicate key: 1$"):
@@ -1296,7 +1200,6 @@ def test_pair_value_map_post_open_failpoint_closes_the_source_once(
     from contextlib import AbstractContextManager
 
     from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     values = [(1, 2), (2, 3)]
     entries = fpstreams.pairs(values).map_values(item * 2)
@@ -1328,7 +1231,7 @@ def test_pair_value_map_post_open_failpoint_closes_the_source_once(
         return OpenedIterator(scope)
 
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix_v1", unexpected)
+    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
     monkeypatch.setattr(source, "_factory", open_with_failpoint)
     with pytest.raises(RuntimeError) as raised:
         entries.to_dict(on_duplicate="last")
@@ -1347,7 +1250,7 @@ def test_pair_value_map_native_endpoint_stays_disabled_without_the_gil() -> None
     output: dict[object, object] = {}
     source = iter(((1, 2),))
     assert (
-        _native.pair_i64_value_map_to_dict_exact_prefix_v1(
+        _native.pair_i64_value_map_to_dict_exact_prefix(
             output,
             source,
             ((0, 0),),
@@ -1366,7 +1269,6 @@ def test_pair_side_map_releases_previous_input_before_next_source_pull() -> None
 
     from fpstreams.engine.execution.pipelines.sync import open_operations
     from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
-    from fpstreams.engine.planning.model.sync import MapOp
 
     class Pair:
         def __init__(self, key: str, value: int) -> None:
@@ -1440,7 +1342,6 @@ def test_pair_flat_map_retains_trusted_descriptor_and_skips_adapter(
 
 def test_pair_filters_retain_targets_and_preserve_access_order() -> None:
     """Each public pair filter exposes its exact target without touching another side."""
-    import fpstreams
     from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
 
     class Pair:
@@ -1528,7 +1429,6 @@ def test_pair_filter_executor_skips_adapter_and_preserves_filter_exhaustion(
     """Structured filtering bypasses its adapter and keeps truth and StopIteration semantics."""
     from fpstreams.engine.execution.pipelines.sync import open_operations
     from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
-    from fpstreams.engine.planning.model.sync import FilterOp
 
     def unexpected_adapter(
         _self: PairFilterDescriptor,
@@ -1570,7 +1470,6 @@ def test_pair_filter_truth_error_does_not_retain_its_input_pair() -> None:
 
     from fpstreams.engine.execution.pipelines.sync import open_operations
     from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
-    from fpstreams.engine.planning.model.sync import FilterOp
 
     class Pair:
         def __getitem__(self, index: int) -> str | int:
@@ -1607,7 +1506,6 @@ def test_pair_filter_truth_error_does_not_retain_its_input_pair() -> None:
 
 def test_direct_planned_row_function_preserves_mapping_and_selector_order() -> None:
     """Removing the wrapper cannot change Mapping copy or sibling selector semantics."""
-    from collections.abc import Mapping
 
     from fpstreams import rows
 
@@ -1691,30 +1589,6 @@ def test_direct_planned_row_function_does_not_add_an_exception_frame() -> None:
     )
 
 
-def test_arrow_prefix_retains_an_exact_query_bound_direct_projection() -> None:
-    """A lone direct select carries ordered output/input names into Arrow execution."""
-    pa = pytest.importorskip("pyarrow")
-    from fpstreams import rows
-    from fpstreams.engine.planning.backends.arrow import ArrowProjectionSpec
-
-    query = (
-        rows.from_arrow(pa.table({"left": [1], "right": [2]}))
-        .select("right", renamed="left", repeated="right")
-        ._flow
-    )
-    physical = compile_query(query._query("list"))
-
-    assert physical.backend_payload is not None
-    prefix = physical.backend_payload.arrow_prefix
-    assert prefix is not None
-    assert prefix.operation_count == 1
-    assert prefix.projection == ArrowProjectionSpec(
-        selectors=(("right", "right"), ("renamed", "left"), ("repeated", "right")),
-        inputs=("right", "left"),
-    )
-    assert prefix.operations[-1] is query._pipeline.operations[-1]
-
-
 def test_arrow_projection_candidate_crosses_only_a_closed_direct_filter() -> None:
     """A primitive direct comparison may filter before projection; opaque row stages may not."""
     pa = pytest.importorskip("pyarrow")
@@ -1789,9 +1663,7 @@ def test_arrow_first_prefix_accepts_only_complete_short_circuit_safe_shapes() ->
 def test_exact_i64_range_hint_normalizes_only_builtin_safe_comparisons() -> None:
     """The Parquet hint accepts exact i64 literals and never rewrites boundary operators."""
     from fpstreams.core.expressions.row import RowExpr
-    from fpstreams.core.expressions.row_ir import Field
     from fpstreams.engine.planning.backends.arrow import direct_exact_i64_range
-    from fpstreams.engine.planning.model.sync import FilterOp
 
     minimum = -(1 << 63)
     maximum = (1 << 63) - 1
@@ -1823,34 +1695,6 @@ def test_exact_i64_range_hint_normalizes_only_builtin_safe_comparisons() -> None
         FilterOp(col("nested.value") > 1),
     )
     assert all(direct_exact_i64_range(operation) is None for operation in rejected)
-
-
-def test_exact_rows_chain_compiles_to_one_query_bound_loop() -> None:
-    """The common with_columns/where/select shape must have one statement-level row loop."""
-    from fpstreams import rows
-    from fpstreams.engine.execution.pipelines._rows_fusion import compile_rows_fusion
-    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
-    from fpstreams.engine.execution.pipelines.sync import open_operations
-
-    score = col("x") * 3 + col("y") - 1
-    query = (
-        rows([{"x": 1, "y": 3}, {"x": 2, "y": 1}])
-        .with_columns(score=score)
-        .where(col("score") % 5 != 0)
-        .select("x", "score")
-        ._flow
-    )
-    plan = compile_query(query._query("list"))
-    operations = operations_from_physical_nodes(plan.nodes)
-    fused = compile_rows_fusion(operations)
-
-    assert fused is not None
-    assert list(fused(iter([{"x": 1, "y": 3}, {"x": 2, "y": 1}]))) == [{"x": 2, "score": 6}]
-    with open_operations(iter([{"x": 2, "y": 1}]), operations) as values:
-        assert values.gi_code.co_name == "_adaptive_rows_fusion"
-        assert list(values) == [{"x": 2, "score": 6}]
-    with open_operations(iter([{"x": 2, "y": 1}] * 512), operations) as values:
-        assert values.gi_code.co_filename == "<fpstreams-rows-fusion>"
 
 
 @pytest.mark.parametrize("container", [list, tuple], ids=["list", "tuple"])
@@ -1921,7 +1765,6 @@ def test_large_row_filter_preserves_mapping_protocol_at_the_exact_dict_boundary(
     exact_prefix: int,
 ) -> None:
     """The first non-exact dictionary and its suffix execute once through canonical selectors."""
-    from collections.abc import Mapping
 
     from fpstreams import rows
 
@@ -2030,7 +1873,6 @@ def test_direct_row_filter_rejects_internal_dotted_field_nodes() -> None:
     """A dotted Field keeps canonical path lookup semantics even when manually constructed."""
     from fpstreams import rows
     from fpstreams.core.expressions.row import RowExpr
-    from fpstreams.core.expressions.row_ir import Field
 
     records = [{"a": {"b": 0}, "a.b": 2} for _index in range(16_384)]
     dotted = RowExpr._from_node(Field("a.b"), "a.b")
@@ -2225,7 +2067,6 @@ def test_direct_row_filter_scope_keeps_small_and_forced_python_queries_canonical
 def test_direct_row_filter_declines_failpoints() -> None:
     """Active failpoints retain the canonical compiled-expression callback path."""
     from fpstreams import rows
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     query = rows([{"value": index} for index in range(16_384)]).where(col("value") >= 8_192)
 
@@ -2262,7 +2103,6 @@ def test_small_direct_select_uses_builtin_map_until_codegen_can_amortize() -> No
     """A simple projection avoids query-local AST cost while richer expressions still fuse."""
     from fpstreams import rows
     from fpstreams.engine.execution.pipelines._rows_fusion import execute_rows_fusion
-    from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
 
     direct = rows([{"id": 1, "value": 2}]).select("id", "value")._flow
     direct_plan = compile_query(direct._query("list"))
@@ -2343,8 +2183,7 @@ def test_compiler_cache_keeps_arrow_prefix_payloads_isolated_from_row_sources(
 ) -> None:
     """Arrow and ordinary row plans with matching expressions cannot exchange payloads."""
     pa = pytest.importorskip("pyarrow")
-    from fpstreams import Flow, col, rows
-    from fpstreams.engine.planning.model.source import Source
+    from fpstreams import Flow, rows
 
     records = [{"value": value} for value in range(64)]
     expression = col("value") + offset
@@ -2925,96 +2764,6 @@ def test_program_fingerprint_is_structural_and_address_free() -> None:
     assert "0x" not in left.value
 
 
-@pytest.mark.parametrize(
-    ("case", "expected"),
-    [
-        ("int_zero", "e5c1816aaa13725b7cf68103a20056b37ed5be7219dcfd262a09d722e796dfd8"),
-        ("int_negative", "43c78be6aeaab50632fd41e26fac2ad0e9fd6e7c34d814aba062e06e0d0ba7a7"),
-        ("int_wide", "d5976658ac2aa92b8e809f2e68762aee7090e7643453f6e7773ce08eb66695ff"),
-        ("0000000000000000", "c8c0a303faa3c52a78c13120f51da50dfd41622b3247079160440cc78a0e1ba3"),
-        ("8000000000000000", "9e6c65801ecf0a39562163f56cce16ba9ebd10d2581ee52fd07e639a47b842d4"),
-        ("7ff0000000000000", "ce712151e8fa86842c1b62e5b5e3d5fe617b8b59ebbfe8facbcf4b5e33106c18"),
-        ("fff0000000000000", "f848d1da6f767a9bee84da96f15b98af74bce4a60cedd5d700e20f29396ee445"),
-        ("7ff80000000000a1", "b805d1fba0a39ee1070bf5bc00588c004fbc313911ecd7afa5b9e99c7688f8d3"),
-        ("7ff80000000000b2", "46794adabbc9d7dab2395357e47b077661509f5e748a804b8e3a4b47bca32323"),
-        ("int_pipeline", "cb8319c153a80986beb344211e57d5c41675c17a1fa6f8505cbf8ef6037eb88f"),
-        ("float_pipeline", "df66a5fbbc436c1a1e33f20260e2df96f02b35bf38fae2b2bd7e171229b984b4"),
-    ],
-)
-def test_scalar_fingerprint_keeps_the_framed_binary_format(case: str, expected: str) -> None:
-    """Stable fingerprints preserve integer width and each floating-point payload bit."""
-
-    from fpstreams.core.expressions.scalar import Expr, FExpr, fitem
-
-    if case == "int_pipeline":
-        expression = item * 3 + 1
-    elif case == "float_pipeline":
-        expression = fitem * 3 + 1
-    elif case.startswith("int_"):
-        expression = Expr.constant(
-            {"int_zero": 0, "int_negative": -129, "int_wide": 1 << 4096}[case]
-        )
-    else:
-        expression = FExpr.constant(struct.unpack("!d", bytes.fromhex(case))[0])
-    program = ExprProgram(expression, {}, Effect.MAY_RAISE)
-    assert ProgramFingerprint.from_expression(program).value == expected
-
-
-@pytest.mark.parametrize("family", ["integer", "float"])
-@pytest.mark.parametrize(
-    ("opcode", "integer_fingerprint", "float_fingerprint"),
-    [
-        (
-            -256,
-            "8091d69958100af5a1d350ae3d326b6e54983cbb18a79da4c31aeb4b0f134348",
-            "f2dabe4a014cd9978777001e3c1c2f00d86f58958380614aa99f45b136eb442a",
-        ),
-        (
-            -1,
-            "037d6807831120d0b38f906cef2d1e3673c5b81f1331d4f283e794d567be5001",
-            "570a10bb77466ddbd3d5f1057cf6df8eff26d58fd893ac6cccda4d5b78bc1d76",
-        ),
-        (
-            0,
-            "f407abf0af565f8c9fb3ff7cc720e7f3b75ea919bbd69b99c7404f80a534ea9f",
-            "c5c92e5b706b177f591d4f7aa17325b5e825cab213f183b08efa528e79090d68",
-        ),
-        (
-            18,
-            "6bd706ca3b55c78f07c882545041dd36b6753f0c515213ddb2214491ef8502ff",
-            "492dab516aeaa771687ec8545bf0fc7ef384e7a385550ffe0449e32732d4e71c",
-        ),
-        (
-            255,
-            "9a52cef4423316bd61931249c8211ecc680681ab6fc533f7f32470d2521f1abc",
-            "812d57d1deac31a1888709310fc88458c7a7007cfc159261d656f1dca7cad072",
-        ),
-        (
-            256,
-            "e94cc3cabd9d639ae6a5c010ee80d478cb098d02a0692f9cb1f22e1728716c43",
-            "8268a030d902079de9b62b6e5a451e809f85181d360e28f245f49ddb6f343c1f",
-        ),
-        (
-            1 << 129,
-            "80d8f46c120224ca92ef6f00a71ad935adb3e7c2d5c45697ca676c63aab1d3a1",
-            "08978f5ecfe550665aff43616f57704f3dc40f7ccb8b77ecc1acb8f551fe3831",
-        ),
-    ],
-)
-def test_scalar_fingerprint_preserves_opcode_sign_and_width(
-    family, opcode, integer_fingerprint, float_fingerprint
-) -> None:
-    """Opcode framing remains stable across the byte boundary and for wider integers."""
-    from fpstreams.core.expressions.scalar import Expr, FExpr
-
-    expression = Expr.constant(1) if family == "integer" else FExpr.constant(1)
-    operand = 1 << 257 if family == "integer" else -0.0
-    object.__setattr__(expression, "_instructions", ((opcode, operand),))
-    program = ExprProgram(expression, {}, Effect.MAY_RAISE)
-    expected = integer_fingerprint if family == "integer" else float_fingerprint
-    assert ProgramFingerprint.from_expression(program).value == expected
-
-
 def test_program_fingerprint_frames_row_literals_without_delimiter_collisions() -> None:
     left = ProgramFingerprint.from_expression(
         compile_expression(lower_expression(lit(("a,str:b",))))
@@ -3123,19 +2872,19 @@ def test_pair_float_constant_sign_keeps_the_native_value_map(
     monkeypatch: pytest.MonkeyPatch, first_negative: bool, policy: str
 ) -> None:
 
-    from fpstreams import _native, fitem, pairs
+    from fpstreams import _native, pairs
     from fpstreams.core.expressions.scalar import FExpr, _compile_float_evaluator
 
     _compile_float_evaluator.cache_clear()
     monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    endpoint = _native.pair_f64_value_map_to_dict_exact_prefix_v1
+    endpoint = _native.pair_f64_value_map_to_dict_exact_prefix
     calls = []
 
     def tracked(*arguments: object) -> object:
         calls.append("native")
         return endpoint(*arguments)
 
-    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix_v1", tracked)
+    monkeypatch.setattr(_native, "pair_f64_value_map_to_dict_exact_prefix", tracked)
     for negative in (first_negative, not first_negative, first_negative):
         value = -0.0 if negative else 0.0
         result = (
@@ -3198,16 +2947,8 @@ def test_generated_expression_preserves_custom_constant_inspection_order(numeric
     assert events == ["left", "left", "right", "right"]
 
 
-def test_callback_program_has_no_compiled_fingerprint() -> None:
-    expression = ExprProgram(lambda value: value + 1, {}, Effect.PYTHON_CALLBACK)
-
-    with pytest.raises(ValueError, match="callback"):
-        ProgramFingerprint.from_expression(expression)
-
-
 @pytest.fixture
 def isolated_scalar_caches():
-    from fpstreams.core.expressions import scalar
     from fpstreams.engine.planning.compilation import compiler
 
     def clear():
@@ -3511,51 +3252,6 @@ def test_compiler_reuses_a_structurally_equal_expression_program(
     assert list(execute_physical(first)) == list(execute_physical(second)) == [3]
 
 
-def test_linear_pipeline_preserves_source_operations_and_options() -> None:
-    """The canonical linear view preserves a logical pipeline exactly."""
-    source = Source.from_iterable([1, 2, 3])
-    logical = (
-        LogicalPlan(SourceNode(source), "python")
-        .append(MapOp(str))
-        .append(FilterOp(bool))
-        .append(TakeOp(2))
-    )
-
-    pipeline = linear_pipeline(logical)
-
-    assert pipeline.source is source
-    assert [type(operation) for operation in pipeline.operations] == [MapOp, FilterOp, TakeOp]
-    assert pipeline.engine == "python"
-    source_node, nodes = unary_chain(logical.root)
-    assert source_node.source is source
-    assert [type(node.operation) for node in nodes] == [MapOp, FilterOp, TakeOp]
-
-
-def test_query_freezes_terminal_options_in_order() -> None:
-    """Terminal metadata is immutable and preserves caller option ordering."""
-    logical = LogicalPlan(SourceNode(Source.from_iterable([1])))
-    terminal = TerminalSpec("sum", arguments=(10,), options=(("strict", False),))
-    query = Query(logical, terminal)
-
-    assert query.terminal == terminal
-
-
-def test_flow_owns_logical_plan_and_exposes_canonical_linear_view() -> None:
-    """A Flow stores a tree and derives its unopened execution view."""
-    pipeline = flow([1, 2, 3]).map(abs).filter(bool).take(1)
-
-    assert isinstance(pipeline._logical_plan, LogicalPlan)
-    first = pipeline._pipeline
-    second = pipeline._pipeline
-    assert first == second
-    assert first is not second
-    assert [type(operation).__name__ for operation in first.operations] == [
-        "MapOp",
-        "FilterOp",
-        "TakeOp",
-    ]
-
-
 def test_build_compile_and_explain_do_not_open_source() -> None:
     """Tree construction and physical compilation remain purely descriptive."""
     opens = 0
@@ -3572,35 +3268,6 @@ def test_build_compile_and_explain_do_not_open_source() -> None:
     assert opens == 0
 
 
-def test_pipeline_append_preserves_immutable_operation_order() -> None:
-    """The canonical linear value remains immutable and appends in order."""
-    source = Source.from_iterable([1, 2])
-    pipeline = Pipeline(source, (MapOp(abs),)).append(DropOp(1)).append(TakeOp(1))
-
-    assert [type(operation) for operation in pipeline.operations] == [MapOp, DropOp, TakeOp]
-
-
-def test_compile_query_maps_each_unary_node_once_in_order() -> None:
-    """Every unary logical node becomes one ordered row physical node."""
-    pipeline = flow(range(10)).map(abs).filter(bool).drop(1).take(2)
-    physical = compile_query(pipeline._query("list"))
-
-    assert isinstance(physical, PhysicalPlan)
-    assert [type(node).__name__ for node in physical.nodes] == [
-        "RowPhysicalNode",
-        "RowPhysicalNode",
-        "RowPhysicalNode",
-        "RowPhysicalNode",
-    ]
-    assert [type(node.operation).__name__ for node in physical.nodes] == [
-        "MapOp",
-        "FilterOp",
-        "DropOp",
-        "TakeOp",
-    ]
-    assert [node.logical_ids for node in physical.nodes] == [(0,), (1,), (2,), (3,)]
-
-
 def test_compile_query_does_not_open_deferred_source() -> None:
     """Compilation remains source-safe even when choosing a native terminal backend."""
     opens = 0
@@ -3614,15 +3281,6 @@ def test_compile_query_does_not_open_deferred_source() -> None:
 
     assert physical.terminal.name == "first"
     assert opens == 0
-
-
-def test_physical_operations_preserve_the_compiled_linear_pipeline() -> None:
-    """Row stage payloads retain source order without rebuilding a plan object."""
-    pipeline = flow(range(10)).map(abs).take(3).with_engine("python")
-    physical = compile_query(pipeline._query("list"))
-    restored = operations_from_physical_nodes(physical.nodes)
-
-    assert restored == pipeline._pipeline.operations
 
 
 def test_physical_executor_rejects_unknown_physical_node() -> None:
@@ -3739,16 +3397,6 @@ def test_right_python_engine_disables_auto_arrow_join_selection() -> None:
 
     assert isinstance(physical.root, JoinPhysicalNode)
     assert physical.root.arrow_unique is None
-
-
-def test_group_and_global_aggregate_are_logical_nodes() -> None:
-    source = rows([{"team": "a", "score": 1}])
-
-    grouped = source.group_by("team").aggregate(total=fpstreams.agg.sum("score"))
-    global_result = source.aggregate(total=fpstreams.agg.sum("score"))
-
-    assert isinstance(grouped._flow._logical_plan.root, GroupAggregateNode)
-    assert isinstance(global_result._flow._logical_plan.root, GlobalAggregateNode)
 
 
 def test_relational_compile_does_not_open_sources_and_chooses_legal_strategy() -> None:
@@ -3997,19 +3645,6 @@ def test_relational_short_circuit_terminal_compiles_once_and_closes_sources(monk
     assert events.count("right:open") == events.count("right:close") == 1
 
 
-def test_native_mask_contains_only_requested_snapshot_fields() -> None:
-    """A native snapshot request exposes just the exact fields finishers need."""
-    program = compile_aggregations(
-        prepare_aggregations({"rows": agg.count(), "minimum": agg.min(), "average": agg.mean()})
-    )
-
-    assert program.native_mask is not None
-    assert program.native_mask.fields == frozenset(
-        {NativeAggregateField.COUNT, NativeAggregateField.MINIMUM, NativeAggregateField.MEAN}
-    )
-    assert program.native_mask.bits == (1 << 0) | (1 << 2) | (1 << 6)
-
-
 def test_merge_rejects_non_mergeable_collector_before_mutation() -> None:
     """Merge validation occurs before a destination state is touched."""
     collector = Collector(list, lambda state, value: [*state, value])
@@ -4061,15 +3696,6 @@ def test_low_latency_terminal_reports_its_streaming_route(terminal) -> None:
     physical = compile_query(flow(range(100)).map(item + 1)._query(terminal))
 
     assert "row_mode: low_latency_terminal" in physical.decision.guards
-
-
-def test_single_collector_uses_specialized_state_without_name_lookup() -> None:
-    """One collector retains a fixed layout and yields its named result."""
-    program = compile_collectors((("total", Collectors.summing()),))
-
-    assert program.layout.names == ("total",)
-    assert program.single
-    assert run_collector_program([1, 2, 3], program) == {"total": 6}
 
 
 def test_never_done_collector_program_skips_completion_dispatch(

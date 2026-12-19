@@ -128,7 +128,6 @@ def test_compiled_numpy_mean_revalidates_statistics_globals(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A compiled mean must deopt when OnlineStatistics would resolve new globals."""
-    import builtins
 
     np = pytest.importorskip("numpy")
     from fpstreams.core.collecting.aggregation import native_group_aggregation
@@ -250,7 +249,7 @@ def test_numpy_global_endpoint_probe_does_not_observe_live_callable(
     ).aggregate(total=fpstreams.agg.sum("value"), mean=fpstreams.agg.mean("value"))
     plan = compile_query(query._flow._query("list"))
     canonical_callable = builtins.callable
-    endpoints = (_native.update_sum_f64_buffer_v1, _native.update_mean_f64_buffer_v1)
+    endpoints = (_native.update_sum_f64_buffer, _native.update_mean_f64_buffer)
 
     def observed_callable(value: object) -> bool:
         if any(value is endpoint for endpoint in endpoints):
@@ -264,7 +263,7 @@ def test_numpy_global_endpoint_probe_does_not_observe_live_callable(
     def unexpected_endpoint(*_args: object) -> object:
         raise AssertionError("a replacement endpoint must not run")
 
-    monkeypatch.setattr(_native, "update_mean_f64_buffer_v1", unexpected_endpoint)
+    monkeypatch.setattr(_native, "update_mean_f64_buffer", unexpected_endpoint)
     assert list(execute_physical(plan)) == [{"total": 496.0, "mean": 15.5}]
 
 
@@ -829,7 +828,7 @@ def test_numpy_record_assembly_rejects_replaced_native_endpoint(
         calls += 1
         return []
 
-    monkeypatch.setattr(_native, "records_from_exact_columns_v1", replaced)
+    monkeypatch.setattr(_native, "records_from_exact_columns", replaced)
     values = np.arange(30, dtype=np.int64).reshape(10, 3)
     source = fpstreams.rows.from_numpy(values, columns=("left", "middle", "right"))
 
@@ -1677,8 +1676,6 @@ def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
         with pytest.raises(RuntimeError, match=r"replaced hit:source.open.after"):
             tiny.min()
 
-    import builtins
-
     for terminal in ("min", "max"):
         message = f"replaced builtin {terminal}"
 
@@ -1799,7 +1796,7 @@ def test_flow_from_numpy_non_native_i64_layout_stays_on_the_python_path() -> Non
     from fpstreams import _native
 
     with pytest.raises(TypeError, match="native-endian"):
-        _native.aggregate_i64_buffer_masked_v1(opposite, [], 1 << 1)
+        _native.aggregate_i64_buffer_masked(opposite, [], 1 << 1)
 
 
 def test_flow_from_numpy_f64_preserves_python_full_scan_terminal_semantics() -> None:
@@ -2349,7 +2346,7 @@ def test_numpy_group_native_state_reduces_i64_chunks_without_numpy_factorization
     assert execution.report.strategy == "numpy_direct"
 
 
-def test_numpy_group_native_state_reads_strided_source_columns_without_v1_copy(
+def test_numpy_group_native_state_reads_strided_source_columns_without_contiguous_copy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The GIL build should aggregate direct column views without a packed intermediate."""
@@ -2379,19 +2376,19 @@ def test_numpy_group_native_state_reads_strided_source_columns_without_v1_copy(
             high=fpstreams.agg.max("value"),
         )
     )
-    real_partial = _native.numpy_group_strided_partial_v2
+    real_partial = _native.numpy_group_strided_partial
     observed_strides: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
 
     def tracked_partial(keys: object, values: object, mask: int) -> object:
         observed_strides.append((keys.strides, values.strides))  # type: ignore[attr-defined]
         return real_partial(keys, values, mask)
 
-    def forbidden_v1(*_args: object, **_kwargs: object) -> object:
+    def forbidden_copy(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("the GIL build should not repack stable NumPy columns")
 
     monkeypatch.setattr(relational, "_NUMPY_GROUP_CHUNK_ROWS", 3)
-    monkeypatch.setattr(_native, "numpy_group_partial_v1", forbidden_v1)
-    monkeypatch.setattr(_native, "numpy_group_strided_partial_v2", tracked_partial)
+    monkeypatch.setattr(_native, "numpy_group_partial", forbidden_copy)
+    monkeypatch.setattr(_native, "numpy_group_strided_partial", tracked_partial)
 
     assert query.to_list() == [
         {"key": 2, "rows": 3, "total": -1, "low": -8, "high": 4},
@@ -2421,8 +2418,8 @@ def test_numpy_group_native_partial_commits_only_after_live_revalidation(
             high=fpstreams.agg.max("value"),
         )
     )
-    real_partial = _native.numpy_group_strided_partial_v2
-    real_commit = _native.numpy_group_commit_v1
+    real_partial = _native.numpy_group_strided_partial
+    real_commit = _native.numpy_group_commit
     partial_sizes: list[int] = []
     commits = 0
 
@@ -2442,8 +2439,8 @@ def test_numpy_group_native_partial_commits_only_after_live_revalidation(
         raise AssertionError("a stable retry should remain in the native grouped state")
 
     monkeypatch.setattr(relational, "_NUMPY_GROUP_CHUNK_ROWS", 3)
-    monkeypatch.setattr(_native, "numpy_group_strided_partial_v2", shrinking_partial)
-    monkeypatch.setattr(_native, "numpy_group_commit_v1", tracked_commit)
+    monkeypatch.setattr(_native, "numpy_group_strided_partial", shrinking_partial)
+    monkeypatch.setattr(_native, "numpy_group_commit", tracked_commit)
     monkeypatch.setattr(
         numpy_group,
         "_factorize_numpy_group_keys",
@@ -2476,7 +2473,7 @@ def test_numpy_group_native_decline_discards_state_and_restarts_numpy_from_zero(
         .group_by("key")
         .aggregate(total=fpstreams.agg.sum("value"))
     )
-    real_partial = _native.numpy_group_strided_partial_v2
+    real_partial = _native.numpy_group_strided_partial
     original_factorization = numpy_group._factorize_numpy_group_keys
     partial_sizes: list[int] = []
     fallback_chunks: list[tuple[int, ...]] = []
@@ -2495,8 +2492,8 @@ def test_numpy_group_native_decline_discards_state_and_restarts_numpy_from_zero(
         raise AssertionError("a declined native state must never be finalized")
 
     monkeypatch.setattr(relational, "_NUMPY_GROUP_CHUNK_ROWS", 3)
-    monkeypatch.setattr(_native, "numpy_group_strided_partial_v2", declining_partial)
-    monkeypatch.setattr(_native, "numpy_group_finalize_v1", forbidden_finalize)
+    monkeypatch.setattr(_native, "numpy_group_strided_partial", declining_partial)
+    monkeypatch.setattr(_native, "numpy_group_finalize", forbidden_finalize)
     monkeypatch.setattr(
         numpy_group,
         "_factorize_numpy_group_keys",
@@ -3221,7 +3218,6 @@ def test_numpy_group_matches_python_during_signal_time_same_width_dtype_changes(
     changed_dtype: str,
 ) -> None:
     """An active timer keeps public auto grouping on Python's live dtype boundary."""
-    import warnings
 
     np = pytest.importorskip("numpy")
     from fpstreams.data.tabular.adapters import numpy as numpy_adapter
@@ -4001,7 +3997,6 @@ def test_numpy_row_scans_match_python_on_threaded_same_width_dtype_changes(
     sink: str,
 ) -> None:
     """A real worker transition is detected by every optimized retained-row scan."""
-    import warnings
     from threading import Event, Thread
 
     np = pytest.importorskip("numpy")

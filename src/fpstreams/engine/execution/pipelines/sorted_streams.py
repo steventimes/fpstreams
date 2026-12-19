@@ -12,7 +12,10 @@ from fpstreams.core.collecting.aggregation import (
     step_aggregations,
 )
 from fpstreams.engine.planning.model.source import Source
-from fpstreams.engine.runtime.ownership.iterators import close_iterators, closing_iterators
+from fpstreams.engine.runtime.ownership.iterators import (
+    close_iterators,
+    closing_iterators,
+)
 
 
 class _End:
@@ -81,9 +84,9 @@ class _SortedCursor(Iterator[Any]):
         self._index = 0
         self._closed = False
 
-    def open(self) -> Iterator[Any] | None:
+    def open(self) -> Iterator[Any]:
         """Open without pulling, allowing a pair to check iterator identity."""
-        if not self._closed and self._iterator is None:
+        if self._iterator is None:
             self._iterator = self._source.open()
         return self._iterator
 
@@ -94,7 +97,6 @@ class _SortedCursor(Iterator[Any]):
             return cast("tuple[Any, Any] | _End", self._cached)
         try:
             iterator = self.open()
-            assert iterator is not None
             try:
                 value = next(iterator)
             except StopIteration:
@@ -105,7 +107,9 @@ class _SortedCursor(Iterator[Any]):
             key = self._selector(value)
             self._shape.check(key, side=self._side, index=self._index)
             if self._previous is not _UNSET and key < self._previous:
-                raise ValueError(f"{self._side} input is not sorted at index {self._index}")
+                raise ValueError(
+                    f"{self._side} input is not sorted at index {self._index}"
+                )
             if self._unique and self._previous is not _UNSET and key == self._previous:
                 raise ValueError(f"sorted join requires unique {self._side} keys")
             self._previous = key
@@ -163,7 +167,9 @@ def aggregate_sorted_rows(
             try:
                 selected_key = keys[0][1](row)
             except _BUILTIN_STOP_ITERATION as error:
-                raise _BUILTIN_RUNTIME_ERROR("generator raised StopIteration") from error
+                raise _BUILTIN_RUNTIME_ERROR(
+                    "generator raised StopIteration"
+                ) from error
             if len is _BUILTIN_LEN:
                 return selected_key
             selected = (selected_key,)
@@ -189,7 +195,10 @@ def aggregate_sorted_rows(
                 step_aggregations(states, aggregations, head[1])
                 del head
             selected_keys = (group_key,) if len(keys) == 1 else group_key
-            result = {name: key for (name, _selector), key in zip(keys, selected_keys, strict=True)}
+            result = {
+                name: key
+                for (name, _selector), key in zip(keys, selected_keys, strict=True)
+            }
             result.update(finish_aggregations(states, aggregations))
             del states, group_key, selected_keys
             yield result
@@ -226,12 +235,12 @@ def merge_sorted_values(
             raise ValueError("sorted branches share the same one-shot source")
         while True:
             left_head, right_head = left_cursor.peek(), right_cursor.peek()
-            if isinstance(left_head, _End) and isinstance(right_head, _End):
-                return
-            if isinstance(right_head, _End) or (
-                not isinstance(left_head, _End) and left_head[0] <= right_head[0]
-            ):
-                assert not isinstance(left_head, _End)
+            if isinstance(left_head, _End):
+                if isinstance(right_head, _End):
+                    return
+                value = right_head[1]
+                right_cursor.pop()
+            elif isinstance(right_head, _End) or left_head[0] <= right_head[0]:
                 value = left_head[1]
                 left_cursor.pop()
             else:
@@ -243,8 +252,8 @@ def merge_sorted_values(
 
 
 def _read_right_group(
-    cursor: _SortedCursor, *, unique: bool, limit: int, retain: bool = True
-) -> tuple[Any, list[Any]]:
+    cursor: _SortedCursor, key: Any, *, unique: bool, limit: int, retain: bool = True
+) -> list[Any]:
     """Read one adjacent right group, including its boundary lookahead.
 
     With ``retain=False`` only the group's key and row count are kept: each
@@ -254,10 +263,6 @@ def _read_right_group(
     passed group never resides in memory as a whole. The returned list is
     empty in that case; callers use the key alone as match state.
     """
-    head = cursor.peek()
-    assert not isinstance(head, _End)
-    key = head[0]
-    del head
     from fpstreams.errors import BufferLimitError
 
     records: list[Any] = []
@@ -269,13 +274,15 @@ def _read_right_group(
         if unique and count:
             raise ValueError("sorted join requires unique right keys")
         if count >= limit:
-            raise BufferLimitError("sorted join right group exceeds max_right_group_rows")
+            raise BufferLimitError(
+                "sorted join right group exceeds max_right_group_rows"
+            )
         cursor.pop()
         count += 1
         if retain:
             records.append(head[1])
         del head
-    return key, records
+    return records
 
 
 def join_sorted_rows(
@@ -296,7 +303,12 @@ def join_sorted_rows(
     """Stream sorted record joins with bounded current-group and output state."""
     from fpstreams.data.tabular.records import _as_record
 
-    if how not in {"inner", "left", "semi", "anti"} or validate not in {"m:m", "m:1", "1:m", "1:1"}:
+    if how not in {"inner", "left", "semi", "anti"} or validate not in {
+        "m:m",
+        "m:1",
+        "1:m",
+        "1:1",
+    }:
         raise ValueError("invalid sorted join mode or cardinality")
     left_source = left if isinstance(left, Source) else Source.from_iterable(left)
     right_source = right if isinstance(right, Source) else Source.from_iterable(right)
@@ -349,18 +361,25 @@ def join_sorted_rows(
                 # count and validate their groups without retaining them.
                 _read_right_group(
                     right_cursor,
+                    right_head[0],
                     unique=validate in {"m:1", "1:1"},
                     limit=max_right_group_rows,
                     retain=False,
                 )
                 del right_head
                 right_head = right_cursor.peek()
-            if group_key is _UNSET and not isinstance(right_head, _End) and right_head[0] == key:
+            if (
+                group_key is _UNSET
+                and not isinstance(right_head, _End)
+                and right_head[0] == key
+            ):
                 # Semi/anti output needs only whether this key matched, which
                 # ``group_key`` records; inner/left reuse the retained group
                 # for every left row sharing the key.
-                group_key, right_group = _read_right_group(
+                group_key = right_head[0]
+                right_group = _read_right_group(
                     right_cursor,
+                    group_key,
                     unique=validate in {"m:1", "1:1"},
                     limit=max_right_group_rows,
                     retain=how in {"inner", "left"},
@@ -399,7 +418,9 @@ def _sorted_join_outputs(
         if not matched:
             yield row
     else:
-        targets = _join_targets(row, right_names, shared_names=shared_names, suffix=suffix)
+        targets = _join_targets(
+            row, right_names, shared_names=shared_names, suffix=suffix
+        )
         if matched:
             for right_row in right_group:
                 yield _merge_join_records(row, right_row, targets, shared_names)
@@ -432,7 +453,11 @@ class _JoinOutputBudget:
     ) -> Iterator[dict[str, Any]]:
         from fpstreams.errors import BufferLimitError
 
-        matches = len(right_group) if how in {"inner", "left"} else int(matched and how == "semi")
+        matches = (
+            len(right_group)
+            if how in {"inner", "left"}
+            else int(matched and how == "semi")
+        )
         if matches > self._max_matches:
             raise BufferLimitError("sorted join matches exceed max_matches_per_left")
         for result in _sorted_join_outputs(

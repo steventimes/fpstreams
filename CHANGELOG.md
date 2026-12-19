@@ -40,29 +40,15 @@ including changed defaults.
 
 ## 2.5.0
 
-Version 2.5.0 includes an intentional static typing incompatibility: `Collectors.averaging()` now
-returns `object` in type annotations rather than incorrectly promising `float`.
-Runtime arithmetic is unchanged. Use `Collectors.averaging_with()` for explicit
-accumulator and result types, or narrow the legacy result before use.
-
-Dynamic `reduce()` remains dynamically typed. For an explicit accumulator
-contract, use an annotated `Flow.fold()` result or `AsyncFlow.fold_async()`.
-The migration examples are in the collecting and async flow reference pages;
-2.5.0 does not claim to solve automatic `reduce()` inference.
-
 ### Added
 
 - `AsyncFlow.fold_async()` provides an explicit asynchronous state contract.
-  Use annotated `Flow.fold()` or `AsyncFlow.fold_async()` results when migrating
-  dynamic `reduce()` calls to a declared accumulator type.
 - `Collectors.averaging_with()` accepts typed accumulation, division, and empty
   result callbacks for numeric types and custom arithmetic.
-- `Rows.drop_nulls(missing="raise")` propagates lookup failures. Callable
-  selectors can define actual absence by returning `None`; the default
-  `missing="legacy"` preserves historical lookup handling.
+- `Rows.drop_nulls()` propagates lookup failures. Callable selectors can treat
+  absence as a null value by returning `None`.
 - `Collectors.averaging()` now declares its result as `object`, replacing the
-  inaccurate `float` annotation. Runtime arithmetic is unchanged; migrate typed
-  consumers to `averaging_with()` or narrow the result explicitly.
+  inaccurate `float` annotation. Use `averaging_with()` for an explicit result type.
 - `Flow.chunk()` and `AsyncFlow.chunk()` accept `strict=True` to reject an
   incomplete final batch during consumption. The `batch` aliases also support it.
 - `Collectors.frequencies()` counts hashable inputs in first-encounter order and
@@ -95,8 +81,7 @@ The migration examples are in the collecting and async flow reference pages;
 - Use C-backed batching for eligible strict retained-list chunks and exact
   generator, map, and filter cursors on Python 3.12+. Python 3.11 and custom
   cursors retain their iterator path.
-- Reduce intermediate generator calls in legacy Gatherers and selected-field
-  `Rows.drop_nulls()` while preserving lookup errors and short-circuiting.
+- Reduce intermediate generator calls in stateful Gatherers while preserving short-circuiting.
 - Use an optional Rust numeric window state for rolling statistics. Selection
   and numeric conversion remain in Python. Explicit Python execution and
   extensions without this capability retain the reference implementation.
@@ -239,7 +224,7 @@ The migration examples are in the collecting and async flow reference pages;
 - Plan reasons distinguish representation selection from terminal execution.
 - Separate Arrow numeric reductions and retained sorting from batch dispatch,
   preserving the existing execution entry points and live callback bindings.
-- Document the existing v2 `compact()` difference between Flow and AsyncFlow;
+- Document the `compact()` difference between Flow and AsyncFlow;
   use `filter_none()` to retain falsey values other than `None` in both domains.
 - Correct CSV scan documentation: query projection follows conversion of all
   caller-visible columns. Explicit Arrow conversion options can restrict the
@@ -680,6 +665,5 @@ The migration examples are in the collecting and async flow reference pages;
 
 ## 2.0.0
 
-fpstreams 2 replaced the v1 implementation with typed lazy plans, a primary
-`Flow` API, explicit `Rows`, `AsyncFlow`, and `Pairs` views, and optional Rust and
-Arrow execution.
+Introduced typed lazy plans, `Flow`, `Rows`, `AsyncFlow`, and `Pairs`, with
+optional Rust and Arrow execution.

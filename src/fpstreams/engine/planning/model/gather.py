@@ -1,8 +1,8 @@
-"""Define legacy and push-based stateful gatherers with downstream short-circuiting."""
+"""Define stateful gatherers with downstream short-circuiting."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast, overload
 
@@ -12,12 +12,7 @@ R = TypeVar("R")
 RR = TypeVar("RR")
 
 
-def _finish_empty(state: object) -> tuple[()]:
-    """Provide the legacy default finisher, which emits no trailing values."""
-    return ()
-
-
-def _finish_push_empty(state: object, downstream: Downstream[object]) -> None:
+def _finish_push_empty(state: object, downstream: Downstream[R]) -> None:
     """Provide the push-mode default finisher, which emits nothing."""
     return None
 
@@ -59,9 +54,7 @@ class Downstream(Generic[R]):
         return self._rejecting
 
 
-LegacyIntegrator = Callable[[S, T], Iterable[R]]
 PushIntegrator = Callable[[S, T, Downstream[R]], bool]
-LegacyFinisher = Callable[[S], Iterable[R]]
 PushFinisher = Callable[[S, Downstream[R]], None]
 Combiner = Callable[[S, S], S]
 
@@ -78,42 +71,24 @@ class _CompositeState:
 
 @dataclass(frozen=True, slots=True, init=False)
 class Gatherer(Generic[T, S, R]):
-    """Describe a stateful intermediate operation in legacy iterable or push-callback form."""
+    """Describe a stateful intermediate operation that emits through a downstream."""
 
     initializer: Callable[[], S]
-    integrator: LegacyIntegrator[S, T, R] | PushIntegrator[S, T, R]
-    finisher: LegacyFinisher[S, R] | PushFinisher[S, R]
+    integrator: PushIntegrator[S, T, R]
+    finisher: PushFinisher[S, R]
     combiner: Combiner[S] | None
     greedy: bool
-    _push_mode: bool
 
     def __init__(
         self,
         initializer: Callable[[], S],
-        integrator: LegacyIntegrator[S, T, R],
-        finisher: LegacyFinisher[S, R] = _finish_empty,
-    ) -> None:
-        """Construct the legacy iterable-emitting form with no combiner and greedy metadata."""
-        self._set_fields(
-            initializer=initializer,
-            integrator=integrator,
-            finisher=finisher,
-            combiner=None,
-            greedy=True,
-            push_mode=False,
-        )
-
-    def _set_fields(
-        self,
+        integrator: PushIntegrator[S, T, R],
+        finisher: PushFinisher[S, R] = _finish_push_empty,
         *,
-        initializer: Callable[[], S],
-        integrator: LegacyIntegrator[S, T, R] | PushIntegrator[S, T, R],
-        finisher: LegacyFinisher[S, R] | PushFinisher[S, R],
-        combiner: Combiner[S] | None,
-        greedy: bool,
-        push_mode: bool,
+        combiner: Combiner[S] | None = None,
+        greedy: bool = False,
     ) -> None:
-        """Validate callbacks and metadata, then populate the frozen gatherer fields internally."""
+        """Create a gatherer whose callbacks emit values through the downstream."""
         values = {
             "initializer": initializer,
             "integrator": integrator,
@@ -131,7 +106,6 @@ class Gatherer(Generic[T, S, R]):
         object.__setattr__(self, "finisher", finisher)
         object.__setattr__(self, "combiner", combiner)
         object.__setattr__(self, "greedy", greedy)
-        object.__setattr__(self, "_push_mode", push_mode)
 
     @overload
     @classmethod
@@ -178,7 +152,9 @@ class Gatherer(Generic[T, S, R]):
         """
         if integrator is None:
             initializer: Callable[[], Any] = _initialize_stateless
-            push_integrator = cast("PushIntegrator[Any, Any, Any]", initializer_or_integrator)
+            push_integrator = cast(
+                "PushIntegrator[Any, Any, Any]", initializer_or_integrator
+            )
         else:
             initializer = cast(Callable[[], Any], initializer_or_integrator)
             push_integrator = cast("PushIntegrator[Any, Any, Any]", integrator)
@@ -187,16 +163,13 @@ class Gatherer(Generic[T, S, R]):
             _finish_push_empty if finisher is None else finisher,
         )
         state_combiner = cast("Combiner[Any] | None", combiner)
-        gatherer: Gatherer[Any, Any, Any] = object.__new__(cls)
-        gatherer._set_fields(
-            initializer=initializer,
-            integrator=push_integrator,
-            finisher=push_finisher,
+        return cls(
+            initializer,
+            push_integrator,
+            push_finisher,
             combiner=state_combiner,
             greedy=greedy,
-            push_mode=True,
         )
-        return gatherer
 
     @overload
     @classmethod
@@ -249,36 +222,15 @@ class Gatherer(Generic[T, S, R]):
         )
 
     def _integrate(self, state: S, item: T, downstream: Downstream[R]) -> bool:
-        """Integrate one item and report whether both gatherer and downstream may continue.
-
-        Push integrators must return a real boolean. Legacy integrators yield values that are
-        forwarded only until downstream rejects them.
-        """
-        if self._push_mode:
-            integrate = cast("PushIntegrator[S, T, R]", self.integrator)
-            proceed = integrate(state, item, downstream)
-            if type(proceed) is not bool:
-                raise TypeError("gatherer integrator must return a bool")
-            return proceed and not downstream.is_rejecting()
-
-        integrate_legacy = cast("LegacyIntegrator[S, T, R]", self.integrator)
-        for value in integrate_legacy(state, item):
-            accepted = downstream.push(value)
-            if not accepted:
-                return False
-        return True
+        """Integrate one item and stop when the integrator or downstream rejects it."""
+        proceed = self.integrator(state, item, downstream)
+        if type(proceed) is not bool:
+            raise TypeError("gatherer integrator must return a bool")
+        return proceed and not downstream.is_rejecting()
 
     def _finish(self, state: S, downstream: Downstream[R]) -> None:
-        """Run the configured finisher and stop forwarding legacy output after rejection."""
-        if self._push_mode:
-            finish = cast("PushFinisher[S, R]", self.finisher)
-            finish(state, downstream)
-            return
-
-        finish_legacy = cast("LegacyFinisher[S, R]", self.finisher)
-        for value in finish_legacy(state):
-            if not downstream.push(value):
-                return
+        """Run the configured finisher against the downstream."""
+        self.finisher(state, downstream)
 
     def and_then(self, other: Gatherer[R, Any, RR]) -> Gatherer[T, Any, RR]:
         """Feed this gatherer directly into ``other`` through a short-circuiting bridge.
@@ -314,14 +266,22 @@ class Gatherer(Generic[T, S, R]):
         ) -> bool:
             """Integrate one left input while bridging its emissions into the right
             gatherer."""
-            if not state.left_proceed or not state.right_proceed or downstream.is_rejecting():
+            if (
+                not state.left_proceed
+                or not state.right_proceed
+                or downstream.is_rejecting()
+            ):
                 return False
 
             bridge = Downstream(
                 push_right_for(state, downstream), rejecting=not state.right_proceed
             )
             state.left_proceed = self._integrate(state.left, item, bridge)
-            return state.left_proceed and state.right_proceed and not downstream.is_rejecting()
+            return (
+                state.left_proceed
+                and state.right_proceed
+                and not downstream.is_rejecting()
+            )
 
         def finish(state: _CompositeState, downstream: Downstream[RR]) -> None:
             """Finish left through the bridge, then finish right into the final downstream."""
@@ -346,7 +306,11 @@ class Gatherer(Generic[T, S, R]):
                 left.right_proceed and right.right_proceed,
             )
 
-        combiner = combine if self.combiner is not None and other.combiner is not None else None
+        combiner = (
+            combine
+            if self.combiner is not None and other.combiner is not None
+            else None
+        )
         return Gatherer.of(
             initialize,
             integrate,

@@ -129,7 +129,9 @@ class _AsyncSource(Generic[T]):
         """Wrap a sync or async iterable and infer one-shot, exact-size, and ordering facts."""
         one_shot = isinstance(source, (AsyncIterator, Iterator))
         source_type = type(source)
-        native_sequence = source_type is list or source_type is tuple or source_type is range
+        native_sequence = (
+            source_type is list or source_type is tuple or source_type is range
+        )
         safely_sized = native_sequence or any(
             source_type is kind for kind in (str, bytes, dict, set, frozenset)
         )
@@ -220,7 +222,10 @@ class _AsyncSource(Generic[T]):
 
     def current_facts(self) -> StreamFacts:
         """Refresh trusted built-in sizes without consuming or opening the source."""
-        if self._retained_opener is not None and self._opener is not self._retained_opener:
+        if (
+            self._retained_opener is not None
+            and self._opener is not self._retained_opener
+        ):
             return replace(
                 self.facts,
                 termination=TerminationEvidence.UNKNOWN,

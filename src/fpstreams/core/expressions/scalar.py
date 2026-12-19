@@ -85,8 +85,12 @@ def _ast_binary(kind: str, left: ast.expr, right: ast.expr) -> ast.expr:
     if kind in {"and", "or"}:
         # Scalar expressions historically evaluate both operands and normalize both to
         # bool. Bitwise combination of those booleans retains that eager behavior.
-        boolean_left = ast.Call(func=ast.Name("_bool", ast.Load()), args=[left], keywords=[])
-        boolean_right = ast.Call(func=ast.Name("_bool", ast.Load()), args=[right], keywords=[])
+        boolean_left = ast.Call(
+            func=ast.Name("_bool", ast.Load()), args=[left], keywords=[]
+        )
+        boolean_right = ast.Call(
+            func=ast.Name("_bool", ast.Load()), args=[right], keywords=[]
+        )
         operator_node: ast.operator = ast.BitAnd() if kind == "and" else ast.BitOr()
         return ast.BinOp(left=boolean_left, op=operator_node, right=boolean_right)
     raise RuntimeError(f"unknown scalar expression operation: {kind}")
@@ -125,7 +129,9 @@ def _ast_evaluator(
                 values.append(ast.UnaryOp(op=ast.USub(), operand=value))
             elif opcode == _OPCODES["abs"]:
                 values.append(
-                    ast.Call(func=ast.Name("_abs", ast.Load()), args=[value], keywords=[])
+                    ast.Call(
+                        func=ast.Name("_abs", ast.Load()), args=[value], keywords=[]
+                    )
                 )
             else:
                 values.append(ast.UnaryOp(op=ast.Not(), operand=value))
@@ -341,7 +347,9 @@ class Expr:
             return Expr.constant(value)
         raise TypeError(f"unsupported expression operand: {type(value).__name__}")
 
-    def _binary(self, operation: str, other: object, *, kind: ExpressionKind = "int") -> Expr:
+    def _binary(
+        self, operation: str, other: object, *, kind: ExpressionKind = "int"
+    ) -> Expr:
         """Create a binary node with this expression on the left and a coerced right operand.
 
         kind records whether the new node produces an integer or Boolean result.
@@ -728,7 +736,9 @@ class FExpr:
 
     def __bool__(self) -> bool:
         """Reject truth-testing an unevaluated float expression with TypeError."""
-        raise TypeError("float expressions cannot be used as booleans before evaluation")
+        raise TypeError(
+            "float expressions cannot be used as booleans before evaluation"
+        )
 
     def __call__(self, item: float) -> float | bool:
         """Evaluate the expression with one numeric input bound to fitem.
@@ -750,7 +760,9 @@ class FExpr:
             negative_zeros = tuple(
                 index
                 for index, (_opcode, operand) in enumerate(instructions)
-                if type(operand) is float and operand == 0.0 and copysign(1.0, operand) < 0.0
+                if type(operand) is float
+                and operand == 0.0
+                and copysign(1.0, operand) < 0.0
             )
             instruction_ids = _noncanonical_instruction_ids(instructions, float)
             evaluator = (

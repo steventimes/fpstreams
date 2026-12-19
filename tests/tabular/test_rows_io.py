@@ -205,7 +205,7 @@ def test_rows_text_sinks_keep_record_error_primary_when_generator_close_fails(
     assert captured.value.__notes__ == ["cleanup failed with OSError: row source close failed"]
 
 
-def test_rows_text_factories_keep_the_v2_path_keyword(tmp_path: Path) -> None:
+def test_rows_text_factories_accept_the_path_keyword(tmp_path: Path) -> None:
     csv_path = tmp_path / "records.csv"
     csv_path.write_text("id\n1\n", encoding="utf-8")
     jsonl_path = tmp_path / "records.jsonl"
@@ -536,7 +536,6 @@ def test_scan_csv_projection_keeps_default_inference_for_long_headers_and_record
 
 def test_scan_csv_projection_probe_preserves_later_parse_error_precedence(tmp_path: Path) -> None:
     """A small schema probe cannot displace the default reader's later parse failure."""
-    import pyarrow as pa
 
     path = tmp_path / "duplicate-header-late-ragged.csv"
     rows = ["id,id", *(f"{index},{index}" for index in range(9000)), "only-one"]

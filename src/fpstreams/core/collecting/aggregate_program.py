@@ -52,7 +52,9 @@ class NativeAggregateMask:
     @property
     def statistics_only(self) -> bool:
         """Return whether the established statistics kernel supplies every field."""
-        return bool(self.fields & _STATISTIC_VALUES) and self.fields <= _STATISTICS_FIELDS
+        return (
+            bool(self.fields & _STATISTIC_VALUES) and self.fields <= _STATISTICS_FIELDS
+        )
 
     @property
     def total_only(self) -> bool:
@@ -143,14 +145,12 @@ def native_mean_only(items: Iterable[tuple[str, object]]) -> bool:
 def compile_aggregations(items: AggregationItems) -> AggregationProgram:
     """Compile aggregators and derive a mask only when every one is native-backed."""
     collectors = compile_collectors(items)
-    native_items = [aggregation.native for _name, aggregation in items]
-    if not all(
-        isinstance(value, NativeAggregation) and native_aggregation_is_live(aggregation)
-        for (_name, aggregation), value in zip(items, native_items, strict=True)
-    ):
-        return AggregationProgram(collectors, None, False)
     fields: set[NativeAggregateField] = set()
-    for native in native_items:
-        assert isinstance(native, NativeAggregation)
+    for _name, aggregation in items:
+        native = aggregation.native
+        if not isinstance(native, NativeAggregation) or not native_aggregation_is_live(
+            aggregation
+        ):
+            return AggregationProgram(collectors, None, False)
         fields.update(_FIELDS[native.kind])
     return AggregationProgram(collectors, NativeAggregateMask(frozenset(fields)), True)

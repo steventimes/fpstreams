@@ -11,6 +11,7 @@ import pytest
 
 import fpstreams
 from fpstreams import flow
+from fpstreams.data.tabular import join as join_module
 
 
 def test_rows_join_and_select_replace_nested_lookup_loops() -> None:
@@ -283,8 +284,6 @@ def test_join_mapping_classification_cache_keeps_abc_guard_boundaries(  # noqa: 
     """Only an ordinary non-virtual Mapping class may skip repeated ABC classification."""
     from abc import ABCMeta
 
-    from fpstreams.data.tabular import join as join_module
-
     class DirectMapping(Mapping[str, object]):
         def __init__(self, identifier: int) -> None:
             self.values = {"id": identifier, "payload": identifier}
@@ -504,8 +503,6 @@ def test_join_target_cache_keeps_a_replaced_field_snapshot_constructor(
     validate: str, engine: str, monkeypatch
 ) -> None:
     """A source can replace the tuple constructor after a wide layout has warmed the cache."""
-    import fpstreams.data.tabular.join as joins
-
     names = tuple(f"field_{index}" for index in range(7))
     calls = []
 
@@ -515,7 +512,7 @@ def test_join_target_cache_keeps_a_replaced_field_snapshot_constructor(
 
     def source():
         yield {"id": 1, **dict.fromkeys(names, "first")}
-        monkeypatch.setattr(joins, "tuple", snapshot, raising=False)
+        monkeypatch.setattr(join_module, "tuple", snapshot, raising=False)
         yield {"id": 1, **dict.fromkeys(names, "second")}
 
     result = (
@@ -1272,7 +1269,6 @@ def test_unique_right_join_keeps_key_failure_primary_when_source_close_fails(
 
 @pytest.mark.parametrize("how", ["inner", "left", "semi", "anti"])
 def test_sorted_join_many_to_one_contract(how) -> None:
-    from fpstreams import flow
     from fpstreams.data.tabular.join import _compile_join_selector, _shared_join_names
     from fpstreams.engine.execution.pipelines.sorted_streams import join_sorted_rows
 
@@ -1532,9 +1528,7 @@ def test_sorted_join_does_not_retain_unneeded_right_groups(how: str) -> None:
         left = [{"id": 1, "left": "a"}, {"id": 2, "left": "b"}]
     else:  # inner: the id=1 group is already passed when the left row arrives
         left = [{"id": 2, "left": "b"}]
-    iterator = iter(
-        flow(left).rows().join_sorted(right_rows(), on="id", how=how, validate="m:m")
-    )
+    iterator = iter(flow(left).rows().join_sorted(right_rows(), on="id", how=how, validate="m:m"))
     try:
         first = next(iterator)
         assert first["left"] == ("a" if how == "semi" else "b")
@@ -1608,8 +1602,8 @@ def test_sorted_join_group_reader_retention_is_explicit(retain: bool) -> None:
         snapshot=_as_record,
     )
     try:
-        key, records = _read_right_group(cursor, unique=False, limit=100, retain=retain)
-        assert key == 1
+        records = _read_right_group(cursor, 1, unique=False, limit=100, retain=retain)
+        assert cursor.peek() == (2, {"id": 2, "payload": None})
         assert len(records) == (50 if retain else 0)
         gc.collect()
         alive = sum(reference() is not None for reference in references)

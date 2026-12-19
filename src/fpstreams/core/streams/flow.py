@@ -32,7 +32,7 @@ from fpstreams.core.primitives.result import Err, Ok, Result
 from fpstreams.core.streams.flow_terminals import FlowTerminalsMixin
 from fpstreams.engine.planning.backends.native import TerminalName
 from fpstreams.engine.planning.explain import PlanExplanation, explain_query
-from fpstreams.engine.planning.model.gather import Gatherer
+from fpstreams.engine.planning.model.gather import Downstream, Gatherer
 from fpstreams.engine.planning.model.logical import (
     LogicalPlan,
     MergeSortedNode,
@@ -117,7 +117,11 @@ def _parallel_settings(
             raise TypeError("executor must be a concurrent.futures.Executor")
         if workers is not None:
             raise ValueError("workers cannot be supplied with executor")
-    buffer = 2 * (workers or (os.cpu_count() or 1)) if buffer is None else operator.index(buffer)
+    buffer = (
+        2 * (workers or (os.cpu_count() or 1))
+        if buffer is None
+        else operator.index(buffer)
+    )
     if buffer < 1:
         raise ValueError("buffer must be at least 1")
     return ParallelSettings(workers, backend, ordered, buffer, executor)
@@ -230,7 +234,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
     def _uncompiled_python_identity_pipeline(self, query: Query) -> Pipeline | None:
         """Expose an operation-free auto/Python source without selecting a backend."""
         logical = query.logical
-        if logical.engine not in {"auto", "python"} or not isinstance(logical.root, SourceNode):
+        if logical.engine not in {"auto", "python"} or not isinstance(
+            logical.root, SourceNode
+        ):
             return None
         return linear_pipeline(logical)
 
@@ -777,7 +783,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
 
     batch = chunk
 
-    def map_batches(self, function: Callable[[tuple[T, ...]], R], *, size: int) -> Flow[R]:
+    def map_batches(
+        self, function: Callable[[tuple[T, ...]], R], *, size: int
+    ) -> Flow[R]:
         """Apply function to consecutive tuples and emit one result per batch.
 
         Batches are created lazily and include a shorter final batch. Empty input does not
@@ -836,7 +844,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         if not callable(get_size):
             raise TypeError("get_size must be callable")
 
-        def integrate(state: _BatchState[T], item: T) -> tuple[tuple[T, ...], ...]:
+        def integrate(
+            state: _BatchState[T], item: T, downstream: Downstream[tuple[T, ...]]
+        ) -> bool:
             """Add an item to the current batch, emitting the previous batch at a limit."""
             raw_size = get_size(item)
             try:
@@ -858,13 +868,18 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
 
             state.items.append(item)
             state.size += item_size
-            return () if output is None else (output,)
+            return output is None or downstream.push(output)
 
-        def finish(state: _BatchState[T]) -> tuple[tuple[T, ...], ...]:
+        def finish(
+            state: _BatchState[T], downstream: Downstream[tuple[T, ...]]
+        ) -> None:
             """Emit the final non-empty size-constrained batch."""
-            return (tuple(state.items),) if state.items else ()
+            if state.items:
+                downstream.push(tuple(state.items))
 
-        return self.gather(Gatherer(lambda: _BatchState([]), integrate, finish))
+        return self.gather(
+            Gatherer(lambda: _BatchState([]), integrate, finish, greedy=True)
+        )
 
     constrained_batches = batch_by_size
 
@@ -892,7 +907,11 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         return self._append(WindowOp(size, step))
 
     def window_reduce(
-        self, size: SupportsIndex, combine: Callable[[T, T], T], *, step: SupportsIndex = 1
+        self,
+        size: SupportsIndex,
+        combine: Callable[[T, T], T],
+        *,
+        step: SupportsIndex = 1,
     ) -> Flow[T]:
         """Reduce sliding windows while reusing ordered partial aggregates.
 
@@ -1012,7 +1031,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         """
         return self._append(IntersperseOp(separator))
 
-    def merge_sorted(self, other: Iterable[T] | Flow[T], *, key: Selector | None = None) -> Flow[T]:
+    def merge_sorted(
+        self, other: Iterable[T] | Flow[T], *, key: Selector | None = None
+    ) -> Flow[T]:
         """Stably merge two ascending inputs, returning the original objects.
 
         Keys must have one fixed exact builtin int, str, bytes, or flat tuple shape.
@@ -1050,9 +1071,13 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         Returns:
             A flow that drains this source and then each additional iterable in order.
         """
-        return self._append(ConcatOp(tuple(Source.from_iterable(other) for other in others)))
+        return self._append(
+            ConcatOp(tuple(Source.from_iterable(other) for other in others))
+        )
 
-    def cross(self, other: Iterable[U], *, max_right: int | None = None) -> Flow[tuple[T, U]]:
+    def cross(
+        self, other: Iterable[U], *, max_right: int | None = None
+    ) -> Flow[tuple[T, U]]:
         """Buffer another iterable once and emit a left-major Cartesian product.
 
         If the right source is empty, stop after the first left item and close
@@ -1077,7 +1102,11 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
     cartesian = cross
 
     def rolling_statistics(
-        self, size: SupportsIndex, *, selector: Selector | None = None, ddof: SupportsIndex = 0
+        self,
+        size: SupportsIndex,
+        *,
+        selector: Selector | None = None,
+        ddof: SupportsIndex = 0,
     ) -> Flow[tuple[int, float | None, float | None]]:
         """Emit count, mean, and variance for the most recent input items.
 
@@ -1101,11 +1130,13 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         advance = rolling_statistics_step(size, selector, ddof)
 
         def gatherer(use_native: bool) -> Gatherer[Any, Any, Any]:
-            def integrate(state: _FoldState[Any], item: T) -> tuple[Any]:
+            def integrate(
+                state: _FoldState[Any], item: T, downstream: Downstream[Any]
+            ) -> bool:
                 state.value, output = advance(state.value, item, use_native=use_native)
-                return (output,)
+                return downstream.push(output)
 
-            return Gatherer(lambda: _FoldState(None), integrate)
+            return Gatherer(lambda: _FoldState(None), integrate, greedy=True)
 
         return self._append(GatherOp(gatherer(True), python_gatherer=gatherer(False)))
 
@@ -1143,12 +1174,14 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         if not callable(function):
             raise TypeError("function must be callable")
 
-        def integrate(state: _FoldState[C], item: T) -> tuple[R]:
+        def integrate(state: _FoldState[C], item: T, downstream: Downstream[R]) -> bool:
             """Keep the replacement state and emit only the mapped output."""
             state.value, output = function(state.value, item)
-            return (output,)
+            return downstream.push(output)
 
-        return self.gather(Gatherer(lambda: _FoldState(initial), integrate))
+        return self.gather(
+            Gatherer(lambda: _FoldState(initial), integrate, greedy=True)
+        )
 
     def scan_right(
         self,
@@ -1216,16 +1249,20 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         if not callable(function):
             raise TypeError("function must be callable")
 
-        def integrate(state: _FoldState[R], item: T) -> tuple[()]:
+        def integrate(
+            state: _FoldState[R], item: T, _downstream: Downstream[R]
+        ) -> bool:
             """Replace the accumulator with `function(state.value, item)` without emitting."""
             state.value = function(state.value, item)
-            return ()
+            return True
 
-        def finish(state: _FoldState[R]) -> tuple[R]:
+        def finish(state: _FoldState[R], downstream: Downstream[R]) -> None:
             """Emit the final accumulator after all source items have been integrated."""
-            return (state.value,)
+            downstream.push(state.value)
 
-        return self.gather(Gatherer(lambda: _FoldState(initializer()), integrate, finish))
+        return self.gather(
+            Gatherer(lambda: _FoldState(initializer()), integrate, finish, greedy=True)
+        )
 
     def prepend(self, *values: T) -> Flow[T]:
         """Emit values before the items from this flow.
@@ -1376,7 +1413,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         # adapter only at this API boundary so neither module can observe the other
         # while it is still being initialized.
         pairs_type = cast(Any, import_module(".pairs", __package__)).Pairs
-        return cast(fpstreams.Pairs[Any, Any], pairs_type(cast(Flow[tuple[Any, Any]], self)))
+        return cast(
+            fpstreams.Pairs[Any, Any], pairs_type(cast(Flow[tuple[Any, Any]], self))
+        )
 
     def rows(self) -> fpstreams.Rows[T]:
         """View this flow as a lazy record pipeline without inspecting its items.
@@ -1388,7 +1427,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
 
         return Rows(self)
 
-    def select(self, *selectors: str | int, **named: Selector) -> fpstreams.Rows[dict[str, Any]]:
+    def select(
+        self, *selectors: str | int, **named: Selector
+    ) -> fpstreams.Rows[dict[str, Any]]:
         """Project record fields through a lazy Rows view of this flow."""
         return self.rows().select(*selectors, **named)
 
@@ -1426,7 +1467,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         """Expand one selected iterable through a lazy Rows view."""
         return self.rows().explode(selector, into=into, outer=outer)
 
-    def unnest(self, column: str, *, prefix: str = "") -> fpstreams.Rows[dict[str, Any]]:
+    def unnest(
+        self, column: str, *, prefix: str = ""
+    ) -> fpstreams.Rows[dict[str, Any]]:
         """Promote fields from one nested record through a lazy Rows view."""
         return self.rows().unnest(column, prefix=prefix)
 
@@ -1591,7 +1634,9 @@ _CANONICAL_FLOW_QUERY_CODE = Flow._query.__code__
 _CANONICAL_FLOW_TERMINAL_CONTEXT = Flow._terminal_context
 _CANONICAL_FLOW_TERMINAL_CONTEXT_CODE = Flow._terminal_context.__code__
 _CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT = Flow._compiled_terminal_context
-_CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT_CODE = Flow._compiled_terminal_context.__code__
+_CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT_CODE = (
+    Flow._compiled_terminal_context.__code__
+)
 _CANONICAL_FLOW_NATIVE_DECISION = Flow._native_decision
 _CANONICAL_FLOW_NATIVE_DECISION_CODE = Flow._native_decision.__code__
 
@@ -1601,11 +1646,15 @@ class _FlowFactory:
 
     __slots__ = ()
 
-    def _from_loaded_tabular_type(self, source: Any, module_root: str) -> Flow[Any] | None:
+    def _from_loaded_tabular_type(
+        self, source: Any, module_root: str
+    ) -> Flow[Any] | None:
         """Use a vendor adapter only after confirming the genuine loaded runtime type."""
         if module_root == "polars":
             polars = cast(Any, sys.modules.get("polars"))
-            if polars is not None and isinstance(source, (polars.DataFrame, polars.LazyFrame)):
+            if polars is not None and isinstance(
+                source, (polars.DataFrame, polars.LazyFrame)
+            ):
                 return self.from_polars(source)
         elif module_root == "pyarrow":
             pyarrow = cast(Any, sys.modules.get("pyarrow"))
@@ -1684,7 +1733,9 @@ class _FlowFactory:
             return self.from_dataframe(source)
         return Flow(source)
 
-    def from_arrow(self, source: Any, *, batch_size: int = 65_536) -> Flow[dict[str, Any]]:
+    def from_arrow(
+        self, source: Any, *, batch_size: int = 65_536
+    ) -> Flow[dict[str, Any]]:
         """Adapt Arrow data through the established Rows source implementation."""
         from fpstreams.data.tabular.rows import Rows
 
@@ -1708,7 +1759,10 @@ class _FlowFactory:
         columns: Iterable[str] | None = None,
     ) -> Flow[Any]:
         """Adapt a one-dimensional NumPy array to scalars or a two-dimensional one to rows."""
-        from fpstreams.data.tabular.adapters.numpy import numpy_module, numpy_scalar_source
+        from fpstreams.data.tabular.adapters.numpy import (
+            numpy_module,
+            numpy_scalar_source,
+        )
         from fpstreams.data.tabular.rows import Rows
 
         values = numpy_module("from_numpy()").asarray(array)

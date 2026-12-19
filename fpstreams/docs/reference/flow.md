@@ -189,11 +189,9 @@ assert query.first() == "12"
 assert Flow[int]([]).fold(initial_text, lambda state, item: state).first() == ""
 ```
 
-This is a migration from `reduce`, whose return declaration remains `Any`.
 `fold` requires an initializer and calls the step for every input item, including
 the first. It emits the initializer's exact result on empty input and never
-awaits state values. To migrate an unseeded reduction, choose an explicit seed
-that suits the operation; a singleton now also runs the step. The initializer
+awaits state values. The initializer
 runs once per evaluation, so use a factory when each evaluation needs fresh
 mutable state. A callback or seed containing `Any` can bypass the declared
 contract. These annotations add no runtime state checks and do not turn
@@ -247,7 +245,7 @@ examples, nullable and nested-`Any` cases, identity checks, and a runtime witnes
 for the invalid callback. `tests/typing/reduce_invalid.py` contains marked expected
 static errors and must not be executed. From the checkout root, the unified
 `uv run python scripts/check_typing.py` command checks both example pairs with
-mypy and Pyright, one invocation per checker. See the repository's CONTRIBUTING
+mypy. See the repository's CONTRIBUTING
 "Run the checks" section for setup and target selection. No optional data backend
 is needed to run the reduce examples.
 

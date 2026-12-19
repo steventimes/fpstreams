@@ -65,7 +65,9 @@ class SpillWriter:
             if not existing:
                 self._store._codec.write_header(self._handle)
         except BaseException as error:
-            from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
+            from fpstreams.engine.runtime.ownership.resources import (
+                _add_cleanup_failure,
+            )
 
             errors: list[BaseException] = []
             if self._handle is not None:
@@ -152,7 +154,9 @@ class SpillWriter:
                 handle.close()
             except BaseException as error:
                 _add_cleanup_failure(active_error, [error])
-        return SpillRun(self._path, self._generation, self._partition, self._rows, self._bytes)
+        return SpillRun(
+            self._path, self._generation, self._partition, self._rows, self._bytes
+        )
 
 
 class SpillStore:
@@ -203,7 +207,9 @@ class SpillStore:
         self._next += 1
         return self._runtime.spills.register(path)
 
-    def write_run(self, generation: int, partition: int, values: Iterable[object]) -> SpillRun:
+    def write_run(
+        self, generation: int, partition: int, values: Iterable[object]
+    ) -> SpillRun:
         """Write one complete run and return it only after its writer is closed."""
         from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 
@@ -246,12 +252,16 @@ class SpillStore:
             self._runtime.spills.register(run.path)
         self._generations[generation.number] = generation
 
-    def replace_generation(self, previous: SpillGeneration, replacement: SpillGeneration) -> None:
+    def replace_generation(
+        self, previous: SpillGeneration, replacement: SpillGeneration
+    ) -> None:
         """Publish completed replacement runs before deleting the superseded owned generation."""
         from fpstreams.engine.runtime.failpoints import hit
 
         if self._generations.get(previous.number) != previous:
-            raise ValueError("previous generation is not the currently committed generation")
+            raise ValueError(
+                "previous generation is not the currently committed generation"
+            )
         if replacement.number == previous.number:
             raise ValueError("replacement generation must have a different number")
         self.commit_generation(replacement)

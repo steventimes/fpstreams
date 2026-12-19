@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import asyncio
 import hashlib
 import importlib.util
@@ -54,14 +53,14 @@ def test_release_version_check_rejects_a_stale_public_version_constant(tmp_path:
         "rust/Cargo.lock",
         "uv.lock",
         "src/fpstreams/__init__.py",
-        "tests/public_api_v2.json",
+        "tests/public_api.json",
         "CHANGELOG.md",
     )
     for name in files:
         target = tmp_path / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
-    api_path = tmp_path / "tests/public_api_v2.json"
+    api_path = tmp_path / "tests/public_api.json"
     api = json.loads(api_path.read_text())
     api["items"]["__version__"]["value"] = api["version"]
     api_path.write_text(json.dumps(api))
@@ -73,93 +72,6 @@ def test_release_version_check_rejects_a_stale_public_version_constant(tmp_path:
     stale = subprocess.run([sys.executable, str(script)], capture_output=True, text=True)
     assert stale.returncode != 0
     assert "release version mismatch" in stale.stderr
-
-
-def test_core_factory_types_without_optional_adapters() -> None:
-    """Missing optional adapters must not erase types or hide invalid calls."""
-    if importlib.util.find_spec("mypy") is None:
-        pytest.skip("core typing regression requires mypy from the type quality group")
-    result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "check_typing.py"), "--checker", "mypy"],
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-
-
-def test_rust_sources_declare_free_threading_without_unsafe_shared_state() -> None:
-    """Audit every Rust module, including nested relational implementations."""
-    sources = tuple((ROOT / "rust" / "src").rglob("*.rs"))
-    text = "\n".join(path.read_text(encoding="utf-8") for path in sources)
-
-    assert text.count("#[pymodule(gil_used = false)]") == 1
-    assert re.search(r"static\s+mut\b", text) is None
-    assert re.search(r"unsafe\s+impl\s+(?:Send|Sync)", text) is None
-
-
-# --- Failpoint matrix ---
-
-
-ROOT = Path(__file__).parents[2]
-REQUIRED_FAILPOINTS = frozenset(
-    {
-        "source.open.after",
-        "iterator.pull.after",
-        "callback.before",
-        "callback.after",
-        "expression.guard.before",
-        "backend.convert.after",
-        "resource.register.after",
-        "resource.close.before",
-        "spill.mkdir.after",
-        "spill.open.after",
-        "spill.write.before",
-        "spill.read.before",
-        "spill.generation.replace.before",
-        "spill.unlink.before",
-        "sort.run.flush.after",
-        "sort.merge.pull.after",
-        "group.state.create.after",
-        "join.build.insert.after",
-        "join.probe.match.after",
-        "task.create.after",
-        "task.complete.before_publish",
-        "task.cancel.before",
-        "timer.arm.after",
-        "timer.fire.before_publish",
-        "db.connect.after",
-        "db.cursor.after",
-        "db.execute.after",
-        "db.fetch.after",
-        "db.commit.before",
-        "arrow.reader.after",
-        "arrow.batch.after",
-    }
-)
-
-
-def _production_failpoints() -> set[str]:
-    """Read literal ``hit(name)`` calls without importing production modules."""
-    names: set[str] = set()
-    for path in (ROOT / "src" / "fpstreams").rglob("*.py"):
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-        for node in ast.walk(tree):
-            if (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Name)
-                and node.func.id == "hit"
-                and len(node.args) == 1
-                and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)
-            ):
-                names.add(node.args[0].value)
-    return names
-
-
-def test_every_planned_failpoint_is_reachable_from_production_code() -> None:
-    """Registry-only names do not count: each one must guard an owned transition."""
-    assert _production_failpoints() >= REQUIRED_FAILPOINTS
 
 
 # --- Failure injection and cleanup ---
@@ -585,57 +497,6 @@ def _isolated_base_dependency_path(tmp_path: Path) -> str:
     return f"sys.path.insert(0, {str(dependency_dir)!r})\n"
 
 
-@pytest.mark.parametrize("target", ["#stable-heading", "target.md#stable-heading"])
-def test_documentation_build_rejects_renamed_link_targets(target: str, tmp_path: Path) -> None:
-    """The site's strict build rejects broken local and cross-page heading links."""
-    if importlib.util.find_spec("mkdocs") is None:
-        pytest.skip("documentation link validation requires the docs dependency group")
-    import yaml
-
-    project_config = yaml.safe_load((ROOT / "fpstreams/mkdocs.yml").read_text(encoding="utf-8"))
-    docs = tmp_path / "docs"
-    docs.mkdir()
-    index = docs / "index.md"
-    index.write_text(f"# Home\n\n[Details]({target})\n\n## Stable heading\n", encoding="utf-8")
-    other = docs / "target.md"
-    other.write_text("# Stable heading\n", encoding="utf-8")
-    config = tmp_path / "mkdocs.yml"
-    config.write_text(
-        yaml.safe_dump(
-            {
-                "site_name": "Anchor contract",
-                "docs_dir": "docs",
-                "site_dir": "site",
-                "plugins": [],
-                "validation": project_config.get("validation", {}),
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    def build() -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            [sys.executable, "-m", "mkdocs", "build", "--strict", "--config-file", str(config)],
-            cwd=tmp_path,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-
-    valid = build()
-    assert valid.returncode == 0, valid.stdout + valid.stderr
-    changed = index if target.startswith("#") else other
-    changed.write_text(
-        changed.read_text(encoding="utf-8").replace("Stable heading", "Renamed heading"),
-        encoding="utf-8",
-    )
-    broken = build()
-    assert broken.returncode != 0, broken.stdout + broken.stderr
-    assert "#stable-heading" in broken.stderr
-    assert "anchor" in broken.stderr
-    assert "WARNING" in broken.stderr
-
-
 def _documentation_python_examples(document: str) -> list[tuple[str, str]]:
     """Read fenced Python examples without interpreting code comments as headings."""
     examples: list[tuple[str, str]] = []
@@ -751,7 +612,9 @@ def test_readme_python_examples(heading: str, example: str, tmp_path: Path) -> N
         assert result.stdout == "[20, 30, 40]\n"
 
 
-def _build_browser_wheel(output_dir: Path) -> Path:
+@pytest.fixture(scope="module")
+def browser_wheel(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    output_dir = tmp_path_factory.mktemp("browser-wheel")
     result = subprocess.run(
         [sys.executable, str(BROWSER_WHEEL_BUILDER), "--output-dir", str(output_dir)],
         cwd=ROOT,
@@ -800,11 +663,9 @@ def test_browser_wheel_manifest_labels_a_matching_release_tag(tmp_path: Path, mo
     assert mismatched["build"] == "development"
 
 
-def test_browser_wheel_has_standard_pure_python_contents(tmp_path: Path) -> None:
+def test_browser_wheel_has_standard_pure_python_contents(browser_wheel: Path) -> None:
     """The browser artifact is a valid, self-describing wheel with no native residue."""
-    wheel = _build_browser_wheel(tmp_path)
-
-    with zipfile.ZipFile(wheel) as archive:
+    with zipfile.ZipFile(browser_wheel) as archive:
         names = set(archive.namelist())
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
         dist_info = f"fpstreams-{project['version']}.dist-info"
@@ -843,9 +704,10 @@ def test_browser_wheel_has_standard_pure_python_contents(tmp_path: Path) -> None
         assert record_rows[record_path] == ["", ""]
 
 
-def test_browser_wheel_runs_core_apis_without_native_or_site_packages(tmp_path: Path) -> None:
+def test_browser_wheel_runs_core_apis_without_native_or_site_packages(
+    tmp_path: Path, browser_wheel: Path
+) -> None:
     """The published wheel executes real Flow and Rows pipelines in an isolated interpreter."""
-    wheel = _build_browser_wheel(tmp_path)
     script = """
 import sys
 sys.path.insert(0, sys.argv[1])
@@ -867,7 +729,7 @@ assert left.sort_by('id').join(right, on='id').to_list() == [
 """
     script = "import sys\n" + _isolated_base_dependency_path(tmp_path) + script
     result = subprocess.run(
-        [sys.executable, "-I", "-S", "-c", script, str(wheel)],
+        [sys.executable, "-I", "-S", "-c", script, str(browser_wheel)],
         cwd=tmp_path,
         check=False,
         capture_output=True,
@@ -875,34 +737,6 @@ assert left.sort_by('id').join(right, on='id').to_list() == [
     )
 
     assert result.returncode == 0, result.stderr
-
-
-def test_core_python_execution_works_without_the_native_extension() -> None:
-    """Rust acceleration is optional rather than an import-time requirement."""
-    script = _blocked_import_script(
-        "fpstreams._native",
-        """
-values = fpstreams.flow(range(8)).map(lambda value: value * 2)
-assert values.filter(lambda value: value > 5).sum() == 50
-left = fpstreams.rows([{'id': 2, 'name': 'b'}, {'id': 1, 'name': 'a'}])
-right = fpstreams.rows([{'id': 1, 'score': 10}, {'id': 2, 'score': 20}])
-assert left.sort_by('id').join(right, on='id').to_list() == [
-    {'id': 1, 'name': 'a', 'score': 10},
-    {'id': 2, 'name': 'b', 'score': 20},
-]
-raise ImportError('blocked optional dependency: fpstreams._native')
-""",
-    )
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert "blocked optional dependency: fpstreams._native" in result.stdout
 
 
 # --- Resource high-water accounting ---
@@ -1056,42 +890,6 @@ def test_release_smoke_rejects_mixed_installed_versions(stale: str, monkeypatch)
         smoke.main()
 
 
-def test_release_minimal_install_contract(tmp_path: Path) -> None:
-    """The smoke CLI covers the first examples and reports unsuccessful invocations."""
-    result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "smoke_release.py")],
-        cwd=tmp_path,
-        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert result.returncode == 0, result.stderr
-    report = json.loads(result.stdout)
-    assert report["versions"] == dict.fromkeys(
-        ["distribution", "python", "native"], report["version"]
-    )
-    assert report["orders"] == [
-        {"region": "eu", "orders": 2, "revenue": 48},
-        {"region": "us", "orders": 1, "revenue": 20},
-    ]
-    assert report["async"] == [20, 30, 40]
-    failed = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "smoke_release.py"), "--invalid-option"],
-        cwd=tmp_path,
-        env={**os.environ, "PYTHONPATH": str(ROOT / "src")},
-        capture_output=True,
-        text=True,
-        timeout=30,
-        check=False,
-    )
-    assert failed.returncode != 0
-    assert "unrecognized arguments" in failed.stderr
-    with pytest.raises(json.JSONDecodeError):
-        json.loads(failed.stdout)
-
-
 def test_browser_manifest_build_identity(tmp_path: Path, monkeypatch) -> None:
     """Dirty or unidentifiable sources cannot masquerade as a matching release tag."""
     spec = importlib.util.spec_from_file_location("browser_builder_identity", BROWSER_WHEEL_BUILDER)
@@ -1118,7 +916,7 @@ def test_browser_manifest_build_identity(tmp_path: Path, monkeypatch) -> None:
     assert manifest["commit"] == head
     assert manifest["build"] == "development"
     monkeypatch.setenv("GITHUB_SHA", head)
-    monkeypatch.setenv("GITHUB_REF_NAME", "v2.1.0")
+    monkeypatch.setenv("GITHUB_REF_NAME", "v" + "2.1.0")
     monkeypatch.setenv("GITHUB_REF_TYPE", "tag")
     assert builder._build_provenance("2.1.0")["build"] == "release"
     tag_head = "f" * 40

@@ -7,7 +7,11 @@ from importlib import import_module
 from typing import Any, cast
 
 from fpstreams.data.tabular._sizes import positive_size
-from fpstreams.data.tabular.adapters.arrow import _close, _deferred_arrow_source, _schema_names
+from fpstreams.data.tabular.adapters.arrow import (
+    _close,
+    _deferred_arrow_source,
+    _schema_names,
+)
 from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 from fpstreams.engine.planning.model.source import Source
 

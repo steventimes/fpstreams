@@ -1,10 +1,10 @@
 //! Mean-only state and exact-container reductions.
 
-use crate::common::{KernelError, kernel_error};
+use crate::common::{ KernelError, kernel_error };
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::common::{acquire_f64_buffer, acquire_i64_buffer};
+use crate::common::{ acquire_f64_buffer, acquire_i64_buffer };
 #[cfg(Py_GIL_DISABLED)]
-use crate::common::{extract_f64_buffer, extract_i64_buffer};
+use crate::common::{ extract_f64_buffer, extract_i64_buffer };
 #[cfg(not(Py_GIL_DISABLED))]
 use crate::relational::exact_python_function_code;
 #[cfg(not(Py_GIL_DISABLED))]
@@ -17,8 +17,8 @@ use pyo3::sync::PyOnceLock;
 #[cfg(Py_GIL_DISABLED)]
 use pyo3::sync::critical_section::with_critical_section;
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::types::{PyDict, PyFunction, PyInt, PyRange, PyString, PyType};
-use pyo3::types::{PyList, PyTuple};
+use pyo3::types::{ PyDict, PyFunction, PyInt, PyRange, PyString, PyType };
+use pyo3::types::{ PyList, PyTuple };
 
 #[cfg(not(Py_GIL_DISABLED))]
 const EXACT_ITERATOR_MEAN_CHUNK_ROWS: usize = 4096;
@@ -82,11 +82,7 @@ fn exact_builtin_iterator_types(py: Python<'_>) -> PyResult<&[Py<PyType>; 4]> {
     EXACT_BUILTIN_ITERATOR_TYPES.get_or_try_init(py, || {
         let list_iterator = PyList::empty(py).try_iter()?.get_type().clone().unbind();
         let tuple_iterator = PyTuple::empty(py).try_iter()?.get_type().clone().unbind();
-        let range_iterator = PyRange::new(py, 0, 1)?
-            .try_iter()?
-            .get_type()
-            .clone()
-            .unbind();
+        let range_iterator = PyRange::new(py, 0, 1)?.try_iter()?.get_type().clone().unbind();
         let large_start = PyInt::new(py, 1_i128 << 100);
         let large_stop = PyInt::new(py, (1_i128 << 100) + 1);
         let long_range_iterator = PyRange::type_object(py)
@@ -95,12 +91,7 @@ fn exact_builtin_iterator_types(py: Python<'_>) -> PyResult<&[Py<PyType>; 4]> {
             .get_type()
             .clone()
             .unbind();
-        Ok([
-            list_iterator,
-            tuple_iterator,
-            range_iterator,
-            long_range_iterator,
-        ])
+        Ok([list_iterator, tuple_iterator, range_iterator, long_range_iterator])
     })
 }
 
@@ -109,43 +100,53 @@ fn exact_mean_dependencies_are_live(
     py: Python<'_>,
     bindings: &Bound<'_, PyTuple>,
     mean_function: &Bound<'_, PyAny>,
-    mean_code: &Bound<'_, PyAny>,
+    mean_code: &Bound<'_, PyAny>
 ) -> PyResult<bool> {
     let mean_function = mean_function.cast_exact::<PyFunction>();
     if !bindings.get_type().is(PyTuple::type_object(py)) || mean_function.is_err() {
-        return Err(PyTypeError::new_err(
-            "native iterator mean requires canonical dependency metadata",
-        ));
+        return Err(
+            PyTypeError::new_err("native iterator mean requires canonical dependency metadata")
+        );
     }
     let mean_function = mean_function.expect("the exact function check succeeded above");
     for binding in bindings.iter() {
-        let binding = binding.cast_exact::<PyTuple>().map_err(|_| {
-            PyTypeError::new_err("native iterator mean dependency entries must be exact tuples")
-        })?;
+        let binding = binding
+            .cast_exact::<PyTuple>()
+            .map_err(|_| {
+                PyTypeError::new_err("native iterator mean dependency entries must be exact tuples")
+            })?;
         if binding.len() != 4 {
-            return Err(PyTypeError::new_err(
-                "native iterator mean dependency entries require four fields",
-            ));
+            return Err(
+                PyTypeError::new_err("native iterator mean dependency entries require four fields")
+            );
         }
         let primary_item = binding.get_item(0)?;
-        let primary = primary_item.cast_exact::<PyDict>().map_err(|_| {
-            PyTypeError::new_err("native iterator mean dependency namespaces must be exact dicts")
-        })?;
+        let primary = primary_item
+            .cast_exact::<PyDict>()
+            .map_err(|_| {
+                PyTypeError::new_err(
+                    "native iterator mean dependency namespaces must be exact dicts"
+                )
+            })?;
         let fallback = binding.get_item(1)?;
         let name_item = binding.get_item(2)?;
-        let name = name_item.cast_exact::<PyString>().map_err(|_| {
-            PyTypeError::new_err("native iterator mean dependency names must be exact strings")
-        })?;
+        let name = name_item
+            .cast_exact::<PyString>()
+            .map_err(|_| {
+                PyTypeError::new_err("native iterator mean dependency names must be exact strings")
+            })?;
         let expected = binding.get_item(3)?;
         let live = match primary.get_item(name)? {
             Some(value) => Some(value),
             None if fallback.is_none() => None,
             None => {
-                let fallback = fallback.cast_exact::<PyDict>().map_err(|_| {
-                    PyTypeError::new_err(
-                        "native iterator mean dependency fallbacks must be exact dicts",
-                    )
-                })?;
+                let fallback = fallback
+                    .cast_exact::<PyDict>()
+                    .map_err(|_| {
+                        PyTypeError::new_err(
+                            "native iterator mean dependency fallbacks must be exact dicts"
+                        )
+                    })?;
                 fallback.get_item(name)?
             }
         };
@@ -154,8 +155,11 @@ fn exact_mean_dependencies_are_live(
         }
     }
     let code_type = mean_code.get_type();
-    Ok(exact_python_function_code(mean_function, &code_type)?
-        .is_some_and(|code| code.bind(py).is(mean_code)))
+    Ok(
+        exact_python_function_code(mean_function, &code_type)?.is_some_and(|code|
+            code.bind(py).is(mean_code)
+        )
+    )
 }
 
 /// Consume at most one callback-free chunk from an exact built-in iterator.
@@ -166,7 +170,7 @@ fn exact_mean_dependencies_are_live(
 /// Free-threaded builds conservatively decline because another thread can replace those globals.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn mean_exact_iterator_chunk_v1(
+pub(crate) fn mean_exact_iterator_chunk(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     count: u64,
@@ -174,7 +178,7 @@ pub(crate) fn mean_exact_iterator_chunk_v1(
     compensation: f64,
     bindings: &Bound<'_, PyTuple>,
     mean_function: &Bound<'_, PyAny>,
-    mean_code: &Bound<'_, PyAny>,
+    mean_code: &Bound<'_, PyAny>
 ) -> PyResult<ExactIteratorMeanChunk> {
     #[cfg(Py_GIL_DISABLED)]
     {
@@ -185,13 +189,12 @@ pub(crate) fn mean_exact_iterator_chunk_v1(
     #[cfg(not(Py_GIL_DISABLED))]
     {
         let iterator_types = exact_builtin_iterator_types(py)?;
-        if !iterator_types
-            .iter()
-            .any(|iterator_type| values.get_type().is(iterator_type.bind(py)))
-        {
-            return Err(PyTypeError::new_err(
-                "native iterator mean requires an exact built-in list, tuple, or range iterator",
-            ));
+        if !iterator_types.iter().any(|iterator_type| values.get_type().is(iterator_type.bind(py))) {
+            return Err(
+                PyTypeError::new_err(
+                    "native iterator mean requires an exact built-in list, tuple, or range iterator"
+                )
+            );
         }
         if !exact_mean_dependencies_are_live(py, bindings, mean_function, mean_code)? {
             return Ok((3, count, total, compensation, None));
@@ -203,7 +206,7 @@ pub(crate) fn mean_exact_iterator_chunk_v1(
             // list, tuple, range, and long-range iterator implementations.
             let item = unsafe { ffi::PyIter_Next(values.as_ptr()) };
             if item.is_null() {
-                if unsafe { !ffi::PyErr_Occurred().is_null() } {
+                if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
                     return Err(PyErr::fetch(py));
                 }
                 let (count, total, compensation) = mean.state();
@@ -212,17 +215,18 @@ pub(crate) fn mean_exact_iterator_chunk_v1(
             // SAFETY: PyIter_Next returned one owned reference.
             let item = unsafe { Bound::from_owned_ptr(py, item) };
             let pointer = item.as_ptr();
-            let value = if unsafe { ffi::PyFloat_CheckExact(pointer) } != 0 {
+            let value = if (unsafe { ffi::PyFloat_CheckExact(pointer) }) != 0 {
                 unsafe { ffi::PyFloat_AsDouble(pointer) }
-            } else if unsafe { ffi::PyLong_CheckExact(pointer) } != 0
-                || unsafe { ffi::PyBool_Check(pointer) } != 0
+            } else if
+                (unsafe { ffi::PyLong_CheckExact(pointer) }) != 0 ||
+                (unsafe { ffi::PyBool_Check(pointer) }) != 0
             {
                 unsafe { ffi::PyLong_AsDouble(pointer) }
             } else {
                 let (count, total, compensation) = mean.state();
                 return Ok((2, count, total, compensation, Some(item.unbind())));
             };
-            if value == -1.0 && unsafe { !ffi::PyErr_Occurred().is_null() } {
+            if value == -1.0 && (unsafe { !ffi::PyErr_Occurred().is_null() }) {
                 return Err(PyErr::fetch(py));
             }
             mean.accept(value).map_err(kernel_error)?;
@@ -253,10 +257,9 @@ fn update_mean_state<I>(
     count: u64,
     total: f64,
     compensation: f64,
-    values: I,
+    values: I
 ) -> Result<(u64, f64, f64), KernelError>
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     let mut mean = CompensatedMean::from_state(count, total, compensation);
     for value in values {
@@ -272,8 +275,7 @@ where
 /// accumulator into the next buffer therefore preserves that exact chunk-independent state.
 #[inline]
 pub(crate) fn update_f64_sum_state<I>(mut total: f64, values: I) -> f64
-where
-    I: IntoIterator<Item = f64>,
+    where I: IntoIterator<Item = f64>
 {
     for value in values {
         total += value;
@@ -286,17 +288,17 @@ pub(crate) fn update_i64_mean_state<I>(
     count: u64,
     total: f64,
     compensation: f64,
-    values: I,
+    values: I
 ) -> Result<(u64, f64, f64), KernelError>
-where
-    I: IntoIterator<Item = i64>,
+    where I: IntoIterator<Item = i64>
 {
-    let positive_zero = 0.0_f64.to_bits();
-    let exact_total = total.is_finite()
-        && total.trunc() == total
-        && total.abs() <= MAX_EXACT_F64_INTEGER as f64
-        && (total != 0.0 || total.to_bits() == positive_zero)
-        && compensation.to_bits() == positive_zero;
+    let positive_zero = (0.0_f64).to_bits();
+    let exact_total =
+        total.is_finite() &&
+        total.trunc() == total &&
+        total.abs() <= (MAX_EXACT_F64_INTEGER as f64) &&
+        (total != 0.0 || total.to_bits() == positive_zero) &&
+        compensation.to_bits() == positive_zero;
     let mut values = values.into_iter();
     if !exact_total {
         let mut mean = CompensatedMean::from_state(count, total, compensation);
@@ -331,12 +333,12 @@ where
 /// GIL-enabled builds borrow the exported buffer for one attached scan. Free-threaded builds
 /// retain the existing owned-snapshot boundary because attachment does not exclude native writers.
 #[pyfunction]
-pub(crate) fn update_mean_i64_buffer_v1(
+pub(crate) fn update_mean_i64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     count: u64,
     total: f64,
-    compensation: f64,
+    compensation: f64
 ) -> PyResult<(u64, f64, f64)> {
     #[cfg(not(Py_GIL_DISABLED))]
     {
@@ -345,13 +347,13 @@ pub(crate) fn update_mean_i64_buffer_v1(
             if buffer.item_count() == 0 {
                 update_i64_mean_state(count, total, compensation, std::iter::empty())
             } else {
-                let slice = crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(
-                    || {
+                let slice = crate::common
+                    ::contiguous_buffer_values(Some(&buffer), py)
+                    .ok_or_else(|| {
                         PyTypeError::new_err(
-                            "native i64 buffers require one C-contiguous dimension",
+                            "native i64 buffers require one C-contiguous dimension"
                         )
-                    },
-                )?;
+                    })?;
                 update_i64_mean_state(count, total, compensation, slice)
             }
         };
@@ -362,8 +364,9 @@ pub(crate) fn update_mean_i64_buffer_v1(
     #[cfg(Py_GIL_DISABLED)]
     {
         let values = extract_i64_buffer(values)?;
-        py.detach(move || update_i64_mean_state(count, total, compensation, values))
-            .map_err(kernel_error)
+        py.detach(move || update_i64_mean_state(count, total, compensation, values)).map_err(
+            kernel_error
+        )
     }
 }
 
@@ -372,24 +375,24 @@ pub(crate) fn update_mean_i64_buffer_v1(
 /// The returned tuple is the raw ``(count, total, compensation)`` state, so a caller can preserve
 /// the exact sequential update order across independently owned Arrow record batches.
 #[pyfunction]
-pub(crate) fn update_mean_f64_buffer_v1(
+pub(crate) fn update_mean_f64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     count: u64,
     total: f64,
-    compensation: f64,
+    compensation: f64
 ) -> PyResult<(u64, f64, f64)> {
     #[cfg(not(Py_GIL_DISABLED))]
     {
         let result = match acquire_f64_buffer(values)? {
             Some(buffer) => {
-                let slice = crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(
-                    || {
+                let slice = crate::common
+                    ::contiguous_buffer_values(Some(&buffer), py)
+                    .ok_or_else(|| {
                         PyTypeError::new_err(
-                            "native f64 buffers require one C-contiguous dimension",
+                            "native f64 buffers require one C-contiguous dimension"
                         )
-                    },
-                )?;
+                    })?;
                 update_mean_state(count, total, compensation, slice)
             }
             None => update_mean_state(count, total, compensation, std::iter::empty()),
@@ -401,8 +404,9 @@ pub(crate) fn update_mean_f64_buffer_v1(
     #[cfg(Py_GIL_DISABLED)]
     {
         let values = extract_f64_buffer(values)?;
-        py.detach(move || update_mean_state(count, total, compensation, values))
-            .map_err(kernel_error)
+        py.detach(move || update_mean_state(count, total, compensation, values)).map_err(
+            kernel_error
+        )
     }
 }
 
@@ -413,22 +417,22 @@ pub(crate) fn update_mean_f64_buffer_v1(
 /// writer cannot race a borrowed pointer. The caller owns empty-input accounting; an empty buffer
 /// returns ``total`` bit-for-bit unchanged.
 #[pyfunction]
-pub(crate) fn update_sum_f64_buffer_v1(
+pub(crate) fn update_sum_f64_buffer(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
-    total: f64,
+    total: f64
 ) -> PyResult<f64> {
     #[cfg(not(Py_GIL_DISABLED))]
     {
         let result = match acquire_f64_buffer(values)? {
             Some(buffer) => {
-                let slice = crate::common::contiguous_buffer_values(Some(&buffer), py).ok_or_else(
-                    || {
+                let slice = crate::common
+                    ::contiguous_buffer_values(Some(&buffer), py)
+                    .ok_or_else(|| {
                         PyTypeError::new_err(
-                            "native f64 buffers require one C-contiguous dimension",
+                            "native f64 buffers require one C-contiguous dimension"
                         )
-                    },
-                )?;
+                    })?;
                 update_f64_sum_state(total, slice)
             }
             None => total,
@@ -449,10 +453,9 @@ fn visit_exact_items_with<F>(
     values: &Bound<'_, PyAny>,
     length: usize,
     is_list: bool,
-    mut visit: F,
+    mut visit: F
 ) -> PyResult<bool>
-where
-    F: FnMut(*mut ffi::PyObject) -> PyResult<bool>,
+    where F: FnMut(*mut ffi::PyObject) -> PyResult<bool>
 {
     let py = values.py();
     for index in 0..length {
@@ -480,19 +483,17 @@ where
 fn mean_exact_i64_items(
     values: &Bound<'_, PyAny>,
     length: usize,
-    is_list: bool,
+    is_list: bool
 ) -> PyResult<Option<f64>> {
     let py = values.py();
     let mut mean = CompensatedMean::default();
     visit_exact_items_with(values, length, is_list, |item| {
         // Exact-type validation prevents ``__index__`` or subclass dispatch.
-        if unsafe { ffi::PyLong_CheckExact(item) } == 0 {
-            return Err(PyTypeError::new_err(
-                "native i64 containers require exact integers",
-            ));
+        if (unsafe { ffi::PyLong_CheckExact(item) }) == 0 {
+            return Err(PyTypeError::new_err("native i64 containers require exact integers"));
         }
         let value = unsafe { ffi::PyLong_AsLongLong(item) };
-        if value == -1 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+        if value == -1 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
             return Err(PyErr::fetch(py));
         }
         mean.accept(value as f64).map_err(kernel_error)?;
@@ -507,13 +508,11 @@ fn sum_exact_i64_items(values: &Bound<'_, PyAny>, length: usize, is_list: bool) 
     let mut total = 0_i128;
     visit_exact_items_with(values, length, is_list, |item| {
         // Exact-type validation prevents ``__index__`` or subclass dispatch.
-        if unsafe { ffi::PyLong_CheckExact(item) } == 0 {
-            return Err(PyTypeError::new_err(
-                "native i64 containers require exact integers",
-            ));
+        if (unsafe { ffi::PyLong_CheckExact(item) }) == 0 {
+            return Err(PyTypeError::new_err("native i64 containers require exact integers"));
         }
         let value = unsafe { ffi::PyLong_AsLongLong(item) };
-        if value == -1 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+        if value == -1 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
             return Err(PyErr::fetch(py));
         }
         // A Python container cannot hold enough signed i64 values to overflow i128: even an
@@ -536,9 +535,7 @@ pub(crate) fn sum_i64_container(values: &Bound<'_, PyAny>) -> PyResult<i128> {
     if let Ok(tuple) = values.cast_exact::<PyTuple>() {
         return sum_exact_i64_items(values, tuple.len(), false);
     }
-    Err(PyTypeError::new_err(
-        "native numeric sources require an exact list or tuple",
-    ))
+    Err(PyTypeError::new_err("native numeric sources require an exact list or tuple"))
 }
 
 /// Reduce an operation-free exact integer list/tuple in one attached scan.
@@ -557,28 +554,24 @@ pub(crate) fn mean_i64_container(values: &Bound<'_, PyAny>) -> PyResult<Option<f
     if let Ok(tuple) = values.cast_exact::<PyTuple>() {
         return mean_exact_i64_items(values, tuple.len(), false);
     }
-    Err(PyTypeError::new_err(
-        "native numeric sources require an exact list or tuple",
-    ))
+    Err(PyTypeError::new_err("native numeric sources require an exact list or tuple"))
 }
 
 #[inline]
 fn mean_exact_f64_items(
     values: &Bound<'_, PyAny>,
     length: usize,
-    is_list: bool,
+    is_list: bool
 ) -> PyResult<Option<f64>> {
     let py = values.py();
     let mut mean = CompensatedMean::default();
     visit_exact_items_with(values, length, is_list, |item| {
         // Exact-type validation prevents ``__float__`` or subclass dispatch.
-        if unsafe { ffi::PyFloat_CheckExact(item) } == 0 {
-            return Err(PyTypeError::new_err(
-                "native f64 containers require exact floats",
-            ));
+        if (unsafe { ffi::PyFloat_CheckExact(item) }) == 0 {
+            return Err(PyTypeError::new_err("native f64 containers require exact floats"));
         }
         let value = unsafe { ffi::PyFloat_AsDouble(item) };
-        if value == -1.0 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+        if value == -1.0 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
             return Err(PyErr::fetch(py));
         }
         mean.accept(value).map_err(kernel_error)?;
@@ -599,33 +592,34 @@ pub(crate) fn mean_f64_container(values: &Bound<'_, PyAny>) -> PyResult<Option<f
     if let Ok(tuple) = values.cast_exact::<PyTuple>() {
         return mean_exact_f64_items(values, tuple.len(), false);
     }
-    Err(PyTypeError::new_err(
-        "native numeric sources require an exact list or tuple",
-    ))
+    Err(PyTypeError::new_err("native numeric sources require an exact list or tuple"))
 }
 
 #[inline]
 fn mean_exact_number_items(
     values: &Bound<'_, PyAny>,
     length: usize,
-    is_list: bool,
+    is_list: bool
 ) -> PyResult<(bool, Option<f64>)> {
     let py = values.py();
     let mut mean = CompensatedMean::default();
     let handled = visit_exact_items_with(values, length, is_list, |item| {
-        let value = if unsafe { ffi::PyFloat_CheckExact(item) } != 0 {
+        let value = if (unsafe { ffi::PyFloat_CheckExact(item) }) != 0 {
             unsafe { ffi::PyFloat_AsDouble(item) }
-        } else if unsafe { ffi::PyLong_CheckExact(item) } != 0
-            || unsafe { ffi::PyBool_Check(item) } != 0
+        } else if
+            (unsafe { ffi::PyLong_CheckExact(item) }) != 0 ||
+            (unsafe { ffi::PyBool_Check(item) }) != 0
         {
             // PyLong_AsDouble supports arbitrary-size exact integers and reports overflow.
-            unsafe { ffi::PyLong_AsDouble(item) }
+            unsafe {
+                ffi::PyLong_AsDouble(item)
+            }
         } else {
             // Declining is side-effect free: exact list/tuple reads do not consume the source,
             // and no numeric conversion protocol has been invoked.
             return Ok(false);
         };
-        if value == -1.0 && !unsafe { ffi::PyErr_Occurred() }.is_null() {
+        if value == -1.0 && !(unsafe { ffi::PyErr_Occurred() }).is_null() {
             return Err(PyErr::fetch(py));
         }
         mean.accept(value).map_err(kernel_error)?;
@@ -640,7 +634,7 @@ fn mean_exact_number_items(
 /// deliberately refuses subclasses and user protocols so automatic execution can replay the
 /// untouched container through the canonical Python semantics.
 #[pyfunction]
-pub(crate) fn mean_exact_numbers_v1(values: &Bound<'_, PyAny>) -> PyResult<(bool, Option<f64>)> {
+pub(crate) fn mean_exact_numbers(values: &Bound<'_, PyAny>) -> PyResult<(bool, Option<f64>)> {
     if let Ok(list) = values.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
         return mean_exact_number_items(values, list.len(), true);

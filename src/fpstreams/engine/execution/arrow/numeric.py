@@ -5,12 +5,13 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager
 from types import ModuleType
-from typing import TYPE_CHECKING, Any, Protocol
-from typing import Literal as TypeLiteral
+from typing import TYPE_CHECKING, Any, Literal as TypeLiteral, Protocol
 
 from fpstreams.core.expressions.row_ir import Field
 from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan
-from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource as _ArrowBatchSource
+from fpstreams.engine.planning.backends.arrow.source import (
+    ArrowBatchSource as _ArrowBatchSource,
+)
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.sync import MapOp
 
@@ -39,7 +40,7 @@ class ArrowNumericHooks(Protocol):
     _reduce_arrow_i64_extreme_batches: Callable[..., _ArrowI64Reduction]
     reduce_arrow_i64_batches: Callable[..., _ArrowI64Reduction]
     _guarded_arrow_direct_field: Callable[
-        [Pipeline, ArrowPrefixPlan], tuple[_ArrowBatchSource, int, Any, Any] | None
+        [Pipeline, ArrowPrefixPlan], tuple[_ArrowBatchSource, int, Any, Any, Any] | None
     ]
     _arrow_numeric_buffer: Callable[..., memoryview[int] | memoryview[float]]
 
@@ -172,7 +173,9 @@ def reduce_arrow_i64_batches(
             row_count = int(batch.num_rows)
             if row_count:
                 seen = True
-                total += hooks.arrow_i64_sum(batch.column(field_index), row_count, pa, pc)
+                total += hooks.arrow_i64_sum(
+                    batch.column(field_index), row_count, pa, pc
+                )
         return hooks.ArrowI64Reduction(seen, total)
 
     return hooks._reduce_arrow_i64_extreme_batches(
@@ -195,10 +198,8 @@ def try_arrow_i64_field_reduction(
     direct = hooks._guarded_arrow_direct_field(plan, prefix)
     if direct is None:
         return None
-    descriptor, field_index, pa, pc = direct
-    schema = descriptor.schema_hint
-    assert schema is not None
-    if not pa.types.is_int64(schema.field(field_index).type):
+    descriptor, field_index, field_type, pa, pc = direct
+    if not pa.types.is_int64(field_type):
         return None
 
     retained = descriptor.materialized_data
@@ -238,7 +239,7 @@ def try_arrow_i64_field_reduction(
 
 def _guarded_arrow_direct_field(
     plan: Pipeline, prefix: ArrowPrefixPlan, *, hooks: ArrowNumericHooks
-) -> tuple[_ArrowBatchSource, int, Any, Any] | None:
+) -> tuple[_ArrowBatchSource, int, Any, Any, Any] | None:
     """Resolve one closed direct field without claiming or opening its Arrow source."""
     from fpstreams.engine.runtime.failpoints import has_active_failpoints
 
@@ -268,9 +269,12 @@ def _guarded_arrow_direct_field(
         return None
     pa, pc = hooks._arrow_modules()
     names = tuple(schema.names)
-    if names.count(root.name) != 1 or not hooks.arrow_schema_has_primitive_rows(pa, schema):
+    if names.count(root.name) != 1 or not hooks.arrow_schema_has_primitive_rows(
+        pa, schema
+    ):
         return None
-    return descriptor, names.index(root.name), pa, pc
+    field_index = names.index(root.name)
+    return descriptor, field_index, schema.field(field_index).type, pa, pc
 
 
 def _arrow_numeric_buffer(
@@ -294,15 +298,12 @@ def try_arrow_numeric_field_mean(
     direct = hooks._guarded_arrow_direct_field(plan, prefix)
     if direct is None:
         return False, None
-    descriptor, field_index, pa, _pc = direct
-    schema = descriptor.schema_hint
-    assert schema is not None
-    field_type = schema.field(field_index).type
+    descriptor, field_index, field_type, pa, _pc = direct
     if pa.types.is_int64(field_type):
-        endpoint_name = "update_mean_i64_buffer_v1"
+        endpoint_name = "update_mean_i64_buffer"
         format_code: TypeLiteral["q", "d"] = "q"
     elif pa.types.is_float64(field_type):
-        endpoint_name = "update_mean_f64_buffer_v1"
+        endpoint_name = "update_mean_f64_buffer"
         format_code = "d"
     else:
         return False, None

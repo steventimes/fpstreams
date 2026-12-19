@@ -32,7 +32,9 @@ class KernelCache:
         with self._lock:
             return len(self._entries)
 
-    def get_or_compile(self, fingerprint: ProgramFingerprint, compiler: Callable[[], T]) -> T:
+    def get_or_compile(
+        self, fingerprint: ProgramFingerprint, compiler: Callable[[], T]
+    ) -> T:
         """Return a cached descriptor or compile it once while holding the cache lock."""
         with self._lock:
             try:

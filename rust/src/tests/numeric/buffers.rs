@@ -162,19 +162,19 @@ fn i64_slice_extrema_preserve_empty_singleton_order_remainders_and_boundaries() 
 }
 
 #[test]
-fn i64_buffer_v2_matches_the_snapshot_endpoints() {
+fn i64_buffer_matches_the_snapshot_endpoints() {
     Python::initialize();
     Python::attach(|py| {
         let source = i64_array(py, vec![i64::MIN, -1, 0, 7, i64::MAX]);
         for mask in 1..=u8::MAX {
             assert_eq!(
-                aggregate_i64_buffer_masked_v2(py, &source, Vec::new(), mask).unwrap(),
-                aggregate_i64_buffer_masked_v1(py, &source, Vec::new(), mask).unwrap(),
+                aggregate_i64_buffer_masked(py, &source, Vec::new(), mask).unwrap(),
+                aggregate_i64_buffer_masked_snapshot(py, &source, Vec::new(), mask).unwrap(),
             );
         }
         assert_eq!(
-            mean_i64_buffer_v2(py, &source, Vec::new()).unwrap(),
-            mean_i64_buffer_v1(py, &source, Vec::new()).unwrap(),
+            mean_i64_buffer(py, &source, Vec::new()).unwrap(),
+            mean_i64_buffer_snapshot(py, &source, Vec::new()).unwrap(),
         );
 
         let empty_fixture = PyModule::from_code(
@@ -186,30 +186,31 @@ fn i64_buffer_v2_matches_the_snapshot_endpoints() {
         .unwrap();
         let empty = empty_fixture.getattr("empty").unwrap();
         assert_eq!(
-            aggregate_i64_buffer_masked_v2(py, &empty, Vec::new(), u8::MAX).unwrap(),
-            aggregate_i64_buffer_masked_v1(py, &empty, Vec::new(), u8::MAX).unwrap(),
+            aggregate_i64_buffer_masked(py, &empty, Vec::new(), u8::MAX).unwrap(),
+            aggregate_i64_buffer_masked_snapshot(py, &empty, Vec::new(), u8::MAX).unwrap(),
         );
         assert_eq!(
-            mean_i64_buffer_v2(py, &empty, Vec::new()).unwrap(),
-            mean_i64_buffer_v1(py, &empty, Vec::new()).unwrap(),
+            mean_i64_buffer(py, &empty, Vec::new()).unwrap(),
+            mean_i64_buffer_snapshot(py, &empty, Vec::new()).unwrap(),
         );
 
         let staged_source = i64_array(py, vec![1, 2, 3]);
         let doubled = vec![(0, vec![(0, 0), (1, 2), (4, 0)])];
         assert_eq!(
-            aggregate_i64_buffer_masked_v2(py, &staged_source, doubled.clone(), u8::MAX).unwrap(),
-            aggregate_i64_buffer_masked_v1(py, &staged_source, doubled.clone(), u8::MAX).unwrap(),
+            aggregate_i64_buffer_masked(py, &staged_source, doubled.clone(), u8::MAX).unwrap(),
+            aggregate_i64_buffer_masked_snapshot(py, &staged_source, doubled.clone(), u8::MAX)
+                .unwrap(),
         );
         assert_eq!(
-            mean_i64_buffer_v2(py, &staged_source, doubled.clone()).unwrap(),
-            mean_i64_buffer_v1(py, &staged_source, doubled).unwrap(),
+            mean_i64_buffer(py, &staged_source, doubled.clone()).unwrap(),
+            mean_i64_buffer_snapshot(py, &staged_source, doubled).unwrap(),
         );
     });
 }
 
 #[test]
 #[cfg(not(Py_GIL_DISABLED))]
-fn staged_i64_buffer_v2_keeps_the_live_export_until_the_scan_finishes() {
+fn staged_i64_buffer_keeps_the_live_export_until_the_scan_finishes() {
     let _guard = BUFFER_GIL_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -218,8 +219,8 @@ fn staged_i64_buffer_v2_keeps_the_live_export_until_the_scan_finishes() {
         let fixture = PyModule::from_code(
             py,
             c"import array\nimport sys\nimport threading\naggregate_values = array.array('q', [1]) * 2_000_000\nmean_values = array.array('q', [1]) * 2_000_000\naggregate_go = threading.Event()\naggregate_finished = threading.Event()\nmean_go = threading.Event()\nmean_finished = threading.Event()\nprevious_switch_interval = sys.getswitchinterval()\nsys.setswitchinterval(1000.0)\ndef mutate_aggregate_after_start():\n    aggregate_go.wait()\n    aggregate_values.append(9)\n    aggregate_finished.set()\ndef mutate_mean_after_start():\n    mean_go.wait()\n    mean_values.append(9)\n    mean_finished.set()\naggregate_worker = threading.Thread(target=mutate_aggregate_after_start)\nmean_worker = threading.Thread(target=mutate_mean_after_start)\naggregate_worker.start()\nmean_worker.start()\n",
-            c"staged_i64_buffer_v2_export.py",
-            c"staged_i64_buffer_v2_export",
+            c"staged_i64_buffer_export.py",
+            c"staged_i64_buffer_export",
         )
         .unwrap();
         let aggregate_values = fixture.getattr("aggregate_values").unwrap();
@@ -232,13 +233,8 @@ fn staged_i64_buffer_v2_keeps_the_live_export_until_the_scan_finishes() {
 
         aggregate_go.call_method0("set").unwrap();
         assert_eq!(
-            aggregate_i64_buffer_masked_v2(
-                py,
-                &aggregate_values,
-                identity.clone(),
-                AGGREGATE_TOTAL,
-            )
-            .unwrap(),
+            aggregate_i64_buffer_masked(py, &aggregate_values, identity.clone(), AGGREGATE_TOTAL,)
+                .unwrap(),
             (0, 2_000_000, None, None, None, None, 0.0, 0.0),
         );
         let aggregate_finished_before_return = aggregate_finished
@@ -249,7 +245,7 @@ fn staged_i64_buffer_v2_keeps_the_live_export_until_the_scan_finishes() {
 
         mean_go.call_method0("set").unwrap();
         assert_eq!(
-            mean_i64_buffer_v2(py, &mean_values, identity).unwrap(),
+            mean_i64_buffer(py, &mean_values, identity).unwrap(),
             Some(1.0),
         );
         let mean_finished_before_return = mean_finished
@@ -279,11 +275,11 @@ fn staged_i64_buffer_v2_keeps_the_live_export_until_the_scan_finishes() {
 
         assert!(
             !aggregate_finished_before_return,
-            "a staged aggregate v2 scan released the GIL and live export before it completed",
+            "a staged aggregate scan released the GIL and live export before it completed",
         );
         assert!(
             !mean_finished_before_return,
-            "a staged mean v2 scan released the GIL and live export before it completed",
+            "a staged mean scan released the GIL and live export before it completed",
         );
         assert_eq!(aggregate_values.len().unwrap(), 2_000_001);
         assert_eq!(mean_values.len().unwrap(), 2_000_001);
@@ -292,20 +288,20 @@ fn staged_i64_buffer_v2_keeps_the_live_export_until_the_scan_finishes() {
 
 #[test]
 #[cfg(not(Py_GIL_DISABLED))]
-fn staged_i64_buffer_v2_releases_the_export_before_returning_an_error() {
+fn staged_i64_buffer_releases_the_export_before_returning_an_error() {
     Python::initialize();
     Python::attach(|py| {
         let doubled = vec![(0, vec![(0, 0), (1, 2), (4, 0)])];
 
         let aggregate_values = i64_array(py, vec![i64::MAX]);
         let aggregate_error =
-            aggregate_i64_buffer_masked_v2(py, &aggregate_values, doubled.clone(), AGGREGATE_TOTAL)
+            aggregate_i64_buffer_masked(py, &aggregate_values, doubled.clone(), AGGREGATE_TOTAL)
                 .unwrap_err();
         assert!(aggregate_error.is_instance_of::<pyo3::exceptions::PyOverflowError>(py));
         aggregate_values.call_method1("append", (4,)).unwrap();
 
         let mean_values = i64_array(py, vec![i64::MAX]);
-        let mean_error = mean_i64_buffer_v2(py, &mean_values, doubled).unwrap_err();
+        let mean_error = mean_i64_buffer(py, &mean_values, doubled).unwrap_err();
         assert!(mean_error.is_instance_of::<pyo3::exceptions::PyOverflowError>(py));
         mean_values.call_method1("append", (4,)).unwrap();
 
@@ -322,9 +318,9 @@ fn mean_buffer_state_updates_preserve_cross_buffer_order() {
         let middle = f64_array(py, vec![1.0]);
         let last = f64_array(py, vec![-1e16]);
 
-        let state = update_mean_f64_buffer_v1(py, &first, 0, 0.0, 0.0).unwrap();
-        let state = update_mean_f64_buffer_v1(py, &middle, state.0, state.1, state.2).unwrap();
-        let state = update_mean_f64_buffer_v1(py, &last, state.0, state.1, state.2).unwrap();
+        let state = update_mean_f64_buffer(py, &first, 0, 0.0, 0.0).unwrap();
+        let state = update_mean_f64_buffer(py, &middle, state.0, state.1, state.2).unwrap();
+        let state = update_mean_f64_buffer(py, &last, state.0, state.1, state.2).unwrap();
 
         assert_eq!(state.0, 3);
         assert_eq!(state.1.to_bits(), 0.0_f64.to_bits());
@@ -333,9 +329,8 @@ fn mean_buffer_state_updates_preserve_cross_buffer_order() {
 
         let integer_first = i64_array(py, vec![2_i64.pow(53) + 1]);
         let integer_last = i64_array(py, vec![-(2_i64.pow(53))]);
-        let state = update_mean_i64_buffer_v1(py, &integer_first, 0, 0.0, 0.0).unwrap();
-        let state =
-            update_mean_i64_buffer_v1(py, &integer_last, state.0, state.1, state.2).unwrap();
+        let state = update_mean_i64_buffer(py, &integer_first, 0, 0.0, 0.0).unwrap();
+        let state = update_mean_i64_buffer(py, &integer_last, state.0, state.1, state.2).unwrap();
 
         assert_eq!(state, (2, 0.0, 0.0));
     });
@@ -357,9 +352,9 @@ fn mean_buffer_state_updates_preserve_empty_and_existing_state() {
         let initial = (7, -0.0_f64, 0.25_f64);
 
         let integer =
-            update_mean_i64_buffer_v1(py, &empty_i64, initial.0, initial.1, initial.2).unwrap();
+            update_mean_i64_buffer(py, &empty_i64, initial.0, initial.1, initial.2).unwrap();
         let floating =
-            update_mean_f64_buffer_v1(py, &empty_f64, initial.0, initial.1, initial.2).unwrap();
+            update_mean_f64_buffer(py, &empty_f64, initial.0, initial.1, initial.2).unwrap();
 
         assert_eq!(integer.0, initial.0);
         assert_eq!(integer.1.to_bits(), initial.1.to_bits());
@@ -369,11 +364,11 @@ fn mean_buffer_state_updates_preserve_empty_and_existing_state() {
         assert_eq!(floating.2.to_bits(), initial.2.to_bits());
 
         let values = f64_array(py, vec![4.0, -2.0, 3.0]);
-        let state = update_mean_f64_buffer_v1(py, &values, 0, 0.0, 0.0).unwrap();
+        let state = update_mean_f64_buffer(py, &values, 0, 0.0, 0.0).unwrap();
         assert_eq!(state.0, 3);
         assert_eq!(
             (state.1 + state.2) / (state.0 as f64),
-            mean_f64_buffer_v1(py, &values, Vec::new())
+            mean_f64_buffer_snapshot(py, &values, Vec::new())
                 .unwrap()
                 .unwrap(),
         );
@@ -399,24 +394,22 @@ fn sequential_f64_sum_buffer_updates_preserve_order_edges_and_existing_state() {
         ];
 
         for values in cases {
-            let expected = legacy_compensated_total(&values, false);
+            let expected = reference_total(&values, false);
             for split in 0..=values.len() {
                 let first = f64_array(py, values[..split].to_vec());
                 let second = f64_array(py, values[split..].to_vec());
-                let total = crate::numeric_mean::update_sum_f64_buffer_v1(py, &first, 0.0).unwrap();
-                let total =
-                    crate::numeric_mean::update_sum_f64_buffer_v1(py, &second, total).unwrap();
+                let total = crate::numeric_mean::update_sum_f64_buffer(py, &first, 0.0).unwrap();
+                let total = crate::numeric_mean::update_sum_f64_buffer(py, &second, total).unwrap();
                 assert_same_f64(total, expected);
             }
         }
 
         let empty = f64_array(py, Vec::new());
-        let unchanged = crate::numeric_mean::update_sum_f64_buffer_v1(py, &empty, -0.0).unwrap();
+        let unchanged = crate::numeric_mean::update_sum_f64_buffer(py, &empty, -0.0).unwrap();
         assert_eq!(unchanged.to_bits(), (-0.0_f64).to_bits());
 
         let incompatible = i64_array(py, vec![1, 2, 3]);
-        let error =
-            crate::numeric_mean::update_sum_f64_buffer_v1(py, &incompatible, 0.0).unwrap_err();
+        let error = crate::numeric_mean::update_sum_f64_buffer(py, &incompatible, 0.0).unwrap_err();
         assert!(error.is_instance_of::<pyo3::exceptions::PyTypeError>(py));
         incompatible.call_method1("append", (4,)).unwrap();
         assert_eq!(incompatible.len().unwrap(), 4);
@@ -443,7 +436,7 @@ fn sequential_f64_sum_buffer_update_keeps_the_live_export_until_the_scan_finishe
         let finished = fixture.getattr("finished").unwrap();
 
         go.call_method0("set").unwrap();
-        let result = crate::numeric_mean::update_sum_f64_buffer_v1(py, &values, 0.0).unwrap();
+        let result = crate::numeric_mean::update_sum_f64_buffer(py, &values, 0.0).unwrap();
         let finished_before_return = finished
             .call_method0("is_set")
             .unwrap()
@@ -474,26 +467,26 @@ fn sequential_f64_sum_buffer_update_keeps_the_live_export_until_the_scan_finishe
 }
 
 #[test]
-fn f64_buffer_v2_preserves_identity_and_fallback_results() {
+fn f64_buffer_preserves_identity_and_fallback_results() {
     Python::initialize();
     Python::attach(|py| {
         let cancellation = f64_array(py, vec![1e16, 1.0, -1e16]);
         assert_eq!(
-            terminal_f64_buffer_v2(py, &cancellation, Vec::new(), 1).unwrap(),
+            terminal_f64_buffer(py, &cancellation, Vec::new(), 1).unwrap(),
             (3, Some(1.0)),
         );
         assert_eq!(
-            terminal_f64_buffer_v2(py, &cancellation, Vec::new(), 8).unwrap(),
+            terminal_f64_buffer(py, &cancellation, Vec::new(), 8).unwrap(),
             (3, Some(0.0)),
         );
         assert_eq!(
-            mean_f64_buffer_v2(py, &cancellation, Vec::new()).unwrap(),
+            mean_f64_buffer(py, &cancellation, Vec::new()).unwrap(),
             Some(1.0 / 3.0),
         );
 
         let mask = AGGREGATE_COUNT | AGGREGATE_TOTAL | AGGREGATE_MEAN | AGGREGATE_M2;
         assert_same_f64_snapshot(
-            aggregate_f64_buffer_masked_v2(py, &cancellation, Vec::new(), mask).unwrap(),
+            aggregate_f64_buffer_masked(py, &cancellation, Vec::new(), mask).unwrap(),
             (
                 3,
                 0.0,
@@ -509,35 +502,35 @@ fn f64_buffer_v2_preserves_identity_and_fallback_results() {
 
         let empty = f64_array(py, Vec::new());
         assert_eq!(
-            terminal_f64_buffer_v2(py, &empty, Vec::new(), 1).unwrap(),
+            terminal_f64_buffer(py, &empty, Vec::new(), 1).unwrap(),
             (0, Some(0.0)),
         );
-        assert_eq!(mean_f64_buffer_v2(py, &empty, Vec::new()).unwrap(), None);
+        assert_eq!(mean_f64_buffer(py, &empty, Vec::new()).unwrap(), None);
         assert_same_f64_snapshot(
-            aggregate_f64_buffer_masked_v2(py, &empty, Vec::new(), u8::MAX).unwrap(),
+            aggregate_f64_buffer_masked(py, &empty, Vec::new(), u8::MAX).unwrap(),
             (0, 0.0, None, None, None, None, 0.0, 0.0),
         );
 
         let staged_source = f64_array(py, vec![1.0, 2.0, 3.0]);
         let doubled = vec![(0, vec![(0, 0.0), (1, 2.0), (4, 0.0)])];
         assert_eq!(
-            terminal_f64_buffer_v2(py, &staged_source, doubled.clone(), 1).unwrap(),
-            terminal_f64_buffer_v1(py, &staged_source, doubled.clone(), 1).unwrap(),
+            terminal_f64_buffer(py, &staged_source, doubled.clone(), 1).unwrap(),
+            terminal_f64_buffer_snapshot(py, &staged_source, doubled.clone(), 1).unwrap(),
         );
         assert_same_optional_f64(
-            mean_f64_buffer_v2(py, &staged_source, doubled.clone()).unwrap(),
-            mean_f64_buffer_v1(py, &staged_source, doubled.clone()).unwrap(),
+            mean_f64_buffer(py, &staged_source, doubled.clone()).unwrap(),
+            mean_f64_buffer_snapshot(py, &staged_source, doubled.clone()).unwrap(),
         );
         assert_same_f64_snapshot(
-            aggregate_f64_buffer_masked_v2(py, &staged_source, doubled.clone(), u8::MAX).unwrap(),
-            aggregate_f64_buffer_masked_v1(py, &staged_source, doubled, u8::MAX).unwrap(),
+            aggregate_f64_buffer_masked(py, &staged_source, doubled.clone(), u8::MAX).unwrap(),
+            aggregate_f64_buffer_masked_snapshot(py, &staged_source, doubled, u8::MAX).unwrap(),
         );
     });
 }
 
 #[test]
 #[cfg(not(Py_GIL_DISABLED))]
-fn staged_f64_buffer_v2_terminal_and_mean_keep_the_live_export_until_each_scan_finishes() {
+fn staged_f64_buffer_terminal_and_mean_keep_the_live_export_until_each_scan_finishes() {
     let _guard = BUFFER_GIL_TEST_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -546,8 +539,8 @@ fn staged_f64_buffer_v2_terminal_and_mean_keep_the_live_export_until_each_scan_f
         let fixture = PyModule::from_code(
             py,
             c"import array\nimport sys\nimport threading\nvalues = array.array('d', [1.0]) * 2_000_000\nprevious_switch_interval = sys.getswitchinterval()\nsys.setswitchinterval(1000.0)\ndef start_mutation():\n    go = threading.Event()\n    finished = threading.Event()\n    def mutate_after_start():\n        go.wait()\n        values.append(9.0)\n        finished.set()\n    worker = threading.Thread(target=mutate_after_start)\n    worker.start()\n    return go, finished, worker\n",
-            c"staged_f64_buffer_v2_export.py",
-            c"staged_f64_buffer_v2_export",
+            c"staged_f64_buffer_export.py",
+            c"staged_f64_buffer_export",
         )
         .unwrap();
         let values = fixture.getattr("values").unwrap();
@@ -572,7 +565,7 @@ fn staged_f64_buffer_v2_terminal_and_mean_keep_the_live_export_until_each_scan_f
         let terminal_finished = terminal_worker.get_item(1).unwrap();
         let terminal_thread = terminal_worker.get_item(2).unwrap();
         terminal_go.call_method0("set").unwrap();
-        let terminal_result = terminal_f64_buffer_v2(py, &values, accept_all.clone(), 1);
+        let terminal_result = terminal_f64_buffer(py, &values, accept_all.clone(), 1);
         let terminal_finished_before_return = terminal_finished
             .call_method0("is_set")
             .unwrap()
@@ -585,7 +578,7 @@ fn staged_f64_buffer_v2_terminal_and_mean_keep_the_live_export_until_each_scan_f
         let mean_finished = mean_worker.get_item(1).unwrap();
         let mean_thread = mean_worker.get_item(2).unwrap();
         mean_go.call_method0("set").unwrap();
-        let mean_result = mean_f64_buffer_v2(py, &values, accept_all.clone());
+        let mean_result = mean_f64_buffer(py, &values, accept_all.clone());
         let mean_finished_before_return = mean_finished
             .call_method0("is_set")
             .unwrap()
@@ -605,12 +598,12 @@ fn staged_f64_buffer_v2_terminal_and_mean_keep_the_live_export_until_each_scan_f
         assert_eq!(terminal_result.unwrap(), (2_000_000, Some(2_000_000.0)),);
         assert!(
             !terminal_finished_before_return,
-            "the staged terminal v2 scan released the GIL before it completed",
+            "the staged terminal scan released the GIL before it completed",
         );
         assert_eq!(mean_result.unwrap(), Some(1.0));
         assert!(
             !mean_finished_before_return,
-            "the staged mean v2 scan released the GIL before it completed",
+            "the staged mean scan released the GIL before it completed",
         );
         assert_eq!(values.len().unwrap(), 2_000_002);
     });
@@ -618,17 +611,17 @@ fn staged_f64_buffer_v2_terminal_and_mean_keep_the_live_export_until_each_scan_f
 
 #[test]
 #[cfg(not(Py_GIL_DISABLED))]
-fn staged_f64_buffer_v2_releases_the_export_before_returning_an_error() {
+fn staged_f64_buffer_releases_the_export_before_returning_an_error() {
     Python::initialize();
     Python::attach(|py| {
         let values = f64_array(py, vec![1.0, 2.0, 3.0]);
         let division_by_zero = vec![(0, vec![(0, 0.0), (1, 0.0), (18, 0.0)])];
 
-        let error = terminal_f64_buffer_v2(py, &values, division_by_zero.clone(), 1).unwrap_err();
+        let error = terminal_f64_buffer(py, &values, division_by_zero.clone(), 1).unwrap_err();
         assert!(error.is_instance_of::<pyo3::exceptions::PyZeroDivisionError>(py));
         values.call_method1("append", (4.0,)).unwrap();
 
-        let error = mean_f64_buffer_v2(py, &values, division_by_zero.clone()).unwrap_err();
+        let error = mean_f64_buffer(py, &values, division_by_zero.clone()).unwrap_err();
         assert!(error.is_instance_of::<pyo3::exceptions::PyZeroDivisionError>(py));
         values.call_method1("append", (5.0,)).unwrap();
 
@@ -658,28 +651,30 @@ fn f64_buffer_identity_reducers_match_the_generic_identity_stage_on_numeric_edge
         for values in cases {
             let source = f64_array(py, values);
             for terminal in 0..=8 {
-                let identity = terminal_f64_buffer_v1(py, &source, Vec::new(), terminal).unwrap();
+                let identity =
+                    terminal_f64_buffer_snapshot(py, &source, Vec::new(), terminal).unwrap();
                 let staged =
-                    terminal_f64_buffer_v1(py, &source, identity_stage.clone(), terminal).unwrap();
+                    terminal_f64_buffer_snapshot(py, &source, identity_stage.clone(), terminal)
+                        .unwrap();
                 assert_eq!(identity.0, staged.0);
                 assert_same_optional_f64(identity.1, staged.1);
             }
 
             assert_same_optional_f64(
-                mean_f64_buffer_v1(py, &source, Vec::new()).unwrap(),
-                mean_f64_buffer_v1(py, &source, identity_stage.clone()).unwrap(),
+                mean_f64_buffer_snapshot(py, &source, Vec::new()).unwrap(),
+                mean_f64_buffer_snapshot(py, &source, identity_stage.clone()).unwrap(),
             );
             for mask in 1..=u8::MAX {
                 assert_same_f64_snapshot(
-                    aggregate_f64_buffer_masked_v1(py, &source, Vec::new(), mask).unwrap(),
-                    aggregate_f64_buffer_masked_v1(py, &source, identity_stage.clone(), mask)
+                    aggregate_f64_buffer_masked_snapshot(py, &source, Vec::new(), mask).unwrap(),
+                    aggregate_f64_buffer_masked_snapshot(py, &source, identity_stage.clone(), mask)
                         .unwrap(),
                 );
             }
         }
 
         let signed_zeros = f64_array(py, vec![-0.0, 0.0]);
-        let extrema = aggregate_f64_buffer_masked_v1(
+        let extrema = aggregate_f64_buffer_masked_snapshot(
             py,
             &signed_zeros,
             Vec::new(),
@@ -723,9 +718,9 @@ fn buffer_pending_interrupt() {
                 assert!(pyo3::ffi::PyErr_Occurred().is_null());
             }
             let result = if index == 0 {
-                mean_i64_buffer_v2(py, &values, Vec::new())
+                mean_i64_buffer(py, &values, Vec::new())
             } else {
-                mean_f64_buffer_v2(py, &values, Vec::new())
+                mean_f64_buffer(py, &values, Vec::new())
             };
             let error = result.expect_err("the endpoint must deliver the queued interrupt");
             assert!(error.is_instance_of::<PyKeyboardInterrupt>(py));

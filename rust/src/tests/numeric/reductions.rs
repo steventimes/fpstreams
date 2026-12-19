@@ -63,7 +63,7 @@ fn interruptible_range_blocks_preserve_signed_boundaries_and_overflow() {
     });
 }
 
-pub(super) fn legacy_compensated_total(values: &[f64], compensate: bool) -> f64 {
+pub(super) fn reference_total(values: &[f64], compensate: bool) -> f64 {
     let mut total: f64 = 0.0;
     let mut compensation = 0.0;
     for &value in values {
@@ -86,7 +86,7 @@ pub(super) fn legacy_compensated_total(values: &[f64], compensate: bool) -> f64 
     }
 }
 
-fn legacy_online_statistics(values: &[f64]) -> (u64, f64, f64) {
+fn reference_statistics(values: &[f64]) -> (u64, f64, f64) {
     let mut count = 0_u64;
     let mut total: f64 = 0.0;
     let mut compensation = 0.0;
@@ -119,7 +119,7 @@ fn legacy_online_statistics(values: &[f64]) -> (u64, f64, f64) {
 }
 
 #[test]
-fn compensated_finite_check_preserves_legacy_numeric_edges_and_sum_opcodes() {
+fn compensated_finite_check_preserves_numeric_edge_cases_and_sum_opcodes() {
     let cases = [
         Vec::new(),
         vec![f64::NAN],
@@ -136,8 +136,8 @@ fn compensated_finite_check_preserves_legacy_numeric_edges_and_sum_opcodes() {
     let identity = vec![(0, vec![(0, 0.0)])];
 
     for values in cases {
-        let expected_compensated = legacy_compensated_total(&values, true);
-        let expected_sequential = legacy_compensated_total(&values, false);
+        let expected_compensated = reference_total(&values, true);
+        let expected_sequential = reference_total(&values, false);
 
         let mut compensated = CompensatedSum::default();
         for &value in &values {
@@ -149,7 +149,7 @@ fn compensated_finite_check_preserves_legacy_numeric_edges_and_sum_opcodes() {
         for &value in &values {
             statistics.accept(value).unwrap();
         }
-        let expected_statistics = legacy_online_statistics(&values);
+        let expected_statistics = reference_statistics(&values);
         let actual_statistics = statistics.snapshot();
         assert_eq!(actual_statistics.0, expected_statistics.0);
         assert_same_f64(actual_statistics.1, expected_statistics.1);
@@ -365,15 +365,15 @@ fn f64_buffer_identity_specialization_does_not_bypass_expression_stages() {
         let doubled = vec![(0, vec![(0, 0.0), (1, 2.0), (4, 0.0)])];
 
         assert_eq!(
-            terminal_f64_buffer_v1(py, &source, doubled.clone(), 1).unwrap(),
+            terminal_f64_buffer_snapshot(py, &source, doubled.clone(), 1).unwrap(),
             (3, Some(12.0))
         );
         assert_eq!(
-            mean_f64_buffer_v1(py, &source, doubled.clone()).unwrap(),
+            mean_f64_buffer_snapshot(py, &source, doubled.clone()).unwrap(),
             Some(4.0)
         );
         assert_eq!(
-            aggregate_f64_buffer_masked_v1(py, &source, doubled, u8::MAX).unwrap(),
+            aggregate_f64_buffer_masked_snapshot(py, &source, doubled, u8::MAX).unwrap(),
             (
                 3,
                 12.0,
@@ -399,10 +399,10 @@ fn f64_buffer_execute_and_materialize_run_the_fused_program() {
         ];
 
         assert_eq!(
-            execute_f64_buffer_v1(py, &source, program.clone()).unwrap(),
+            execute_f64_buffer(py, &source, program.clone()).unwrap(),
             vec![4.5, 6.0]
         );
-        let materialized = materialize_f64_buffer_v1(py, &source, program, 1).unwrap();
+        let materialized = materialize_f64_buffer(py, &source, program, 1).unwrap();
         assert_eq!(
             materialized.bind(py).extract::<(f64, f64)>().unwrap(),
             (4.5, 6.0)
@@ -417,11 +417,11 @@ fn f64_buffer_aggregate_keeps_sequential_total_and_compensated_statistics() {
         let source = f64_array(py, vec![1e16, 1.0, -1e16]);
 
         assert_eq!(
-            mean_f64_buffer_v1(py, &source, Vec::new()).unwrap(),
+            mean_f64_buffer_snapshot(py, &source, Vec::new()).unwrap(),
             Some(1.0 / 3.0)
         );
         let mask = AGGREGATE_COUNT | AGGREGATE_TOTAL | AGGREGATE_MEAN | AGGREGATE_M2;
-        let snapshot = aggregate_f64_buffer_masked_v1(py, &source, Vec::new(), mask).unwrap();
+        let snapshot = aggregate_f64_buffer_masked_snapshot(py, &source, Vec::new(), mask).unwrap();
         assert_eq!(snapshot.0, 3);
         assert_eq!(snapshot.1, 0.0);
         assert_eq!(snapshot.6, 1.0 / 3.0);
@@ -429,9 +429,12 @@ fn f64_buffer_aggregate_keeps_sequential_total_and_compensated_statistics() {
         assert_eq!(snapshot.7, 2e32);
 
         let empty = f64_array(py, Vec::new());
-        assert_eq!(mean_f64_buffer_v1(py, &empty, Vec::new()).unwrap(), None);
         assert_eq!(
-            aggregate_f64_buffer_masked_v1(py, &empty, Vec::new(), mask).unwrap(),
+            mean_f64_buffer_snapshot(py, &empty, Vec::new()).unwrap(),
+            None
+        );
+        assert_eq!(
+            aggregate_f64_buffer_masked_snapshot(py, &empty, Vec::new(), mask).unwrap(),
             (0, 0.0, None, None, None, None, 0.0, 0.0)
         );
     });
@@ -443,18 +446,18 @@ fn f64_buffer_terminal_reports_empty_output_and_preserves_both_sum_modes() {
     Python::attach(|py| {
         let cancellation = f64_array(py, vec![1e16, 1.0, -1e16]);
         assert_eq!(
-            terminal_f64_buffer_v1(py, &cancellation, Vec::new(), 1).unwrap(),
+            terminal_f64_buffer_snapshot(py, &cancellation, Vec::new(), 1).unwrap(),
             (3, Some(1.0))
         );
         assert_eq!(
-            terminal_f64_buffer_v1(py, &cancellation, Vec::new(), 8).unwrap(),
+            terminal_f64_buffer_snapshot(py, &cancellation, Vec::new(), 8).unwrap(),
             (3, Some(0.0))
         );
 
         let positive = f64_array(py, vec![1.0, 2.0, 3.0]);
         let reject_all = vec![(1, vec![(0, 0.0), (1, 0.0), (10, 0.0)])];
         assert_eq!(
-            terminal_f64_buffer_v1(py, &positive, reject_all, 1).unwrap(),
+            terminal_f64_buffer_snapshot(py, &positive, reject_all, 1).unwrap(),
             (0, Some(0.0))
         );
     });
@@ -474,7 +477,7 @@ fn f64_buffer_rejects_non_1d_and_noncontiguous_views() {
 
         for name in ["multidimensional", "strided"] {
             let error =
-                execute_f64_buffer_v1(py, &fixture.getattr(name).unwrap(), Vec::new()).unwrap_err();
+                execute_f64_buffer(py, &fixture.getattr(name).unwrap(), Vec::new()).unwrap_err();
             assert!(error.to_string().contains("one C-contiguous dimension"));
         }
     });
@@ -493,12 +496,12 @@ fn f64_buffer_rejects_wrong_width_and_opposite_endian_values() {
         .unwrap();
 
         let wrong_width =
-            execute_f64_buffer_v1(py, &fixture.getattr("wrong_width").unwrap(), Vec::new())
+            execute_f64_buffer(py, &fixture.getattr("wrong_width").unwrap(), Vec::new())
                 .unwrap_err();
         assert!(wrong_width.to_string().contains("64-bit"));
 
-        let opposite = execute_f64_buffer_v1(py, &fixture.getattr("opposite").unwrap(), Vec::new())
-            .unwrap_err();
+        let opposite =
+            execute_f64_buffer(py, &fixture.getattr("opposite").unwrap(), Vec::new()).unwrap_err();
         assert!(opposite.to_string().contains("native-endian"));
     });
 }

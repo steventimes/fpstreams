@@ -67,7 +67,6 @@ class _JoinTargetCache:
         "_last_fixed_targets",
         "_last_plan",
         "_last_shape",
-        "_last_shape_wide",
         "_layouts",
         "enabled",
     )
@@ -75,7 +74,6 @@ class _JoinTargetCache:
     def __init__(self) -> None:
         self.enabled = True
         self._last_shape: tuple[str, ...] | None = None
-        self._last_shape_wide = False
         self._last_plan: _JoinTargetPlan = ()
         self._last_fixed_targets: _FixedJoinTargets | None = ()
         self._layouts: dict[tuple[str, ...], _JoinCachedLayout] = {}
@@ -84,7 +82,6 @@ class _JoinTargetCache:
         """Release retained shapes and make later rows use the canonical path directly."""
         self.enabled = False
         self._last_shape = None
-        self._last_shape_wide = False
         self._last_plan = ()
         self._last_fixed_targets = None
         self._layouts.clear()
@@ -115,7 +112,8 @@ class _JoinTargetCache:
                 (name2, target2 if target2 is not None else f"{name2}{suffix}"),
             )
         return tuple(
-            (name, target if target is not None else f"{name}{suffix}") for name, target in plan
+            (name, target if target is not None else f"{name}{suffix}")
+            for name, target in plan
         )
 
     def target_plan(
@@ -133,11 +131,16 @@ class _JoinTargetCache:
         """
         if not self.enabled:
             return None
-        # Repeated wide snapshots need no temporary tuple of field names.
-        if self._last_shape_wide and type(left_names) is dict and tuple is _BUILTIN_TUPLE:
-            last_shape = self._last_shape
-            assert last_shape is not None
-            if len(left_names) == len(last_shape) and all(map(_is, left_names, last_shape)):
+        last_shape = self._last_shape
+        if (
+            last_shape is not None
+            and len(last_shape) > 4
+            and type(left_names) is dict
+            and tuple is _BUILTIN_TUPLE
+        ):
+            if len(left_names) == len(last_shape) and all(
+                map(_is, left_names, last_shape)
+            ):
                 return self._last_plan
             shape = tuple(left_names)
         else:
@@ -153,7 +156,6 @@ class _JoinTargetCache:
         if cached_layout is not None:
             cached_plan, fixed_targets = cached_layout
             self._last_shape = shape
-            self._last_shape_wide = len(shape) > 4
             self._last_plan = cached_plan
             self._last_fixed_targets = fixed_targets
             return cached_plan
@@ -183,7 +185,6 @@ class _JoinTargetCache:
         else:
             self._layouts[shape] = (plan, fixed_targets)
             self._last_shape = shape
-            self._last_shape_wide = len(shape) > 4
             self._last_plan = plan
             self._last_fixed_targets = fixed_targets
         return plan
@@ -250,7 +251,10 @@ def _compose_composite_selector(
     direct = (
         type(selector) is tuple
         and len(selector) in {2, 3}
-        and all(type(part) is int or (type(part) is str and "." not in part) for part in selector)
+        and all(
+            type(part) is int or (type(part) is str and "." not in part)
+            for part in selector
+        )
     )
     if direct and len(selector) == 2:
         first, second = cast(tuple[str | int, str | int], selector)
@@ -326,7 +330,11 @@ def _normalize_join_selectors(
     elif left_on is None or right_on is None:
         raise ValueError("join requires on or both left_on and right_on")
 
-    if isinstance(left_on, tuple) and isinstance(right_on, tuple) and len(left_on) != len(right_on):
+    if (
+        isinstance(left_on, tuple)
+        and isinstance(right_on, tuple)
+        and len(left_on) != len(right_on)
+    ):
         raise ValueError("left_on and right_on must contain the same number of keys")
     return left_on, right_on
 
@@ -391,7 +399,10 @@ def _join_key_set(
             if row_type is MappingProxyType:
                 dict(row)
             elif row_type is not dict:
-                if row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro:
+                if (
+                    row_type is cached_mapping_type
+                    and row_type.__mro__ is cached_mapping_mro
+                ):
                     dict(row)
                 else:
                     _as_record(row)
@@ -430,7 +441,7 @@ def _join_record_index(
     Dictionary values are integer positions, so a repeated key can replace its
     slot without assigning the user key to the index again. This preserves the
     canonical hash/equality callback trace while avoiding both a list allocation
-    for every unique key and a cardinality-sensitive whole-index migration.
+    for every unique key and a cardinality-sensitive switch to a hash index.
     """
     from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
 
@@ -451,7 +462,8 @@ def _join_record_index(
                 record = row.copy()
                 direct_mapping = True
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type
+                and row_type.__mro__ is cached_mapping_mro
             ):
                 record = dict(row)
                 direct_mapping = row_type is MappingProxyType or (
@@ -463,7 +475,9 @@ def _join_record_index(
                 if mapping_mro is not None:
                     cached_mapping_type = row_type
                     cached_mapping_mro = mapping_mro
-                direct_mapping = mapping_mro is not None and row_type.__mro__ is mapping_mro
+                direct_mapping = (
+                    mapping_mro is not None and row_type.__mro__ is mapping_mro
+                )
             key = (
                 _select_direct_mapping_field(row, direct_field)
                 if direct_field is not None and direct_mapping
@@ -520,7 +534,8 @@ def _join_position_index(
             if row_type is dict:
                 record = row.copy()
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type
+                and row_type.__mro__ is cached_mapping_mro
             ):
                 record = dict(row)
             else:
@@ -572,7 +587,8 @@ def _materialize_join_rows(
             if row_type is dict:
                 record = row.copy()
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type
+                and row_type.__mro__ is cached_mapping_mro
             ):
                 record = dict(row)
             else:
@@ -716,7 +732,8 @@ def _semi_or_anti_join(
             if row_type is dict:
                 left = row.copy()
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type
+                and row_type.__mro__ is cached_mapping_mro
             ):
                 left = dict(row)
             else:
@@ -776,7 +793,8 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
                 left = row.copy()
                 direct_mapping = True
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type
+                and row_type.__mro__ is cached_mapping_mro
             ):
                 left = dict(row)
                 direct_mapping = row_type is MappingProxyType or (
@@ -788,7 +806,9 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
                 if mapping_mro is not None:
                     cached_mapping_type = row_type
                     cached_mapping_mro = mapping_mro
-                direct_mapping = mapping_mro is not None and row_type.__mro__ is mapping_mro
+                direct_mapping = (
+                    mapping_mro is not None and row_type.__mro__ is mapping_mro
+                )
             key = (
                 _select_direct_mapping_field(row, left_field)
                 if left_field is not None and direct_mapping
@@ -797,84 +817,57 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
             if seen_left is not None:
                 _check_unique_key(seen_left, key, validate=validate, side="left")
             position = dict_get(record_index, key, None)
-            if position is not None:
-                record_match = record_slots[position]
-                plan = (
-                    target_cache.target_plan(
-                        left,
-                        right_columns,
-                        shared_names=shared_names,
-                        suffix=suffix,
-                    )
-                    if target_cache.enabled
-                    else None
+            if position is None and how != "left":
+                continue
+            plan = (
+                target_cache.target_plan(
+                    left, right_columns, shared_names=shared_names, suffix=suffix
                 )
-                targets = (
-                    _join_targets(
-                        left,
-                        right_columns,
-                        shared_names=shared_names,
-                        suffix=suffix,
+                if target_cache.enabled
+                else None
+            )
+            if position is None:
+                if plan is not None:
+                    yield _fill_unmatched_join_plan(
+                        dict(left), plan, shared_names, suffix
                     )
-                    if plan is None
-                    else None
-                )
-                if isinstance(record_match, list):
-                    if targets is None:
-                        assert plan is not None
-                        targets = target_cache._last_fixed_targets
-                        if targets is None:
-                            targets = _JoinTargetCache._targets(plan, suffix)
-                    for right in record_match:
-                        if instrumented:
-                            hit("join.probe.match.after")
-                        # One left row can produce several live outputs here,
-                        # so every result needs its own dictionary snapshot.
-                        yield _merge_join_records(left, right, targets, shared_names)
-                else:
-                    if instrumented:
-                        hit("join.probe.match.after")
-                    if plan is None:
-                        assert targets is not None
-                        yield _merge_join_snapshot(left, record_match, targets, shared_names)
-                    else:
-                        yield _merge_join_plan_snapshot(
-                            left,
-                            record_match,
-                            plan,
-                            shared_names,
-                            suffix,
-                        )
-            elif how == "left":
-                plan = (
-                    target_cache.target_plan(
-                        left,
-                        right_columns,
-                        shared_names=shared_names,
-                        suffix=suffix,
-                    )
-                    if target_cache.enabled
-                    else None
-                )
-                targets = (
-                    _join_targets(
-                        left,
-                        right_columns,
-                        shared_names=shared_names,
-                        suffix=suffix,
-                    )
-                    if plan is None
-                    else None
+                    continue
+                targets = _join_targets(
+                    left, right_columns, shared_names=shared_names, suffix=suffix
                 )
                 merged = dict(left)
+                for name, target in targets:
+                    if name not in shared_names:
+                        merged[target] = None
+                yield merged
+                continue
+            record_match = record_slots[position]
+            if isinstance(record_match, list):
                 if plan is None:
-                    assert targets is not None
-                    for name, target in targets:
-                        if name not in shared_names:
-                            merged[target] = None
-                    yield merged
+                    targets = _join_targets(
+                        left, right_columns, shared_names=shared_names, suffix=suffix
+                    )
+                elif (cached_targets := target_cache._last_fixed_targets) is not None:
+                    targets = cached_targets
                 else:
-                    yield _fill_unmatched_join_plan(merged, plan, shared_names, suffix)
+                    targets = _JoinTargetCache._targets(plan, suffix)
+                for right in record_match:
+                    if instrumented:
+                        hit("join.probe.match.after")
+                    yield _merge_join_records(left, right, targets, shared_names)
+            elif plan is None:
+                targets = _join_targets(
+                    left, right_columns, shared_names=shared_names, suffix=suffix
+                )
+                if instrumented:
+                    hit("join.probe.match.after")
+                yield _merge_join_snapshot(left, record_match, targets, shared_names)
+            else:
+                if instrumented:
+                    hit("join.probe.match.after")
+                yield _merge_join_plan_snapshot(
+                    left, record_match, plan, shared_names, suffix
+                )
     except BaseException as error:
         active_error = error
         raise

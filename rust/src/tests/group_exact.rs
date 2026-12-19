@@ -39,11 +39,11 @@ fn exact_dict_global_sum_accepts_i64_rows_and_widens_the_total() {
         let expected = i128::from(i64::MAX) * 2;
 
         assert_eq!(
-            global_sum_i64_dict_rows_v1(list_source.as_any(), value_field.as_any()).unwrap(),
+            global_sum_i64_dict_rows(list_source.as_any(), value_field.as_any()).unwrap(),
             Some(expected)
         );
         assert_eq!(
-            global_sum_i64_dict_rows_v1(tuple_source.as_any(), value_field.as_any()).unwrap(),
+            global_sum_i64_dict_rows(tuple_source.as_any(), value_field.as_any()).unwrap(),
             Some(expected)
         );
     });
@@ -64,7 +64,7 @@ fn exact_dict_global_sum_declines_unsafe_values_without_protocol_dispatch() {
         let row = fixture.getattr("row").unwrap();
         let trap_source = PyList::new(py, [&row]).unwrap();
         assert!(
-            global_sum_i64_dict_rows_v1(trap_source.as_any(), value_field.as_any())
+            global_sum_i64_dict_rows(trap_source.as_any(), value_field.as_any())
                 .unwrap()
                 .is_none()
         );
@@ -83,7 +83,7 @@ fn exact_dict_global_sum_declines_unsafe_values_without_protocol_dispatch() {
         boolean.set_item(&value_field, true).unwrap();
         let boolean_source = PyList::new(py, [&boolean]).unwrap();
         assert!(
-            global_sum_i64_dict_rows_v1(boolean_source.as_any(), value_field.as_any())
+            global_sum_i64_dict_rows(boolean_source.as_any(), value_field.as_any())
                 .unwrap()
                 .is_none()
         );
@@ -93,7 +93,7 @@ fn exact_dict_global_sum_declines_unsafe_values_without_protocol_dispatch() {
         oversized.set_item(&value_field, huge).unwrap();
         let oversized_source = PyList::new(py, [&oversized]).unwrap();
         assert!(
-            global_sum_i64_dict_rows_v1(oversized_source.as_any(), value_field.as_any())
+            global_sum_i64_dict_rows(oversized_source.as_any(), value_field.as_any())
                 .unwrap()
                 .is_none()
         );

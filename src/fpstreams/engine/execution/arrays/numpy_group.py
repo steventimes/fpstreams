@@ -5,9 +5,15 @@ from __future__ import annotations
 from types import BuiltinFunctionType
 from typing import Any
 
-from fpstreams.core.provenance import builtin_endpoints_are_live, capture_builtin_endpoints
+from fpstreams.core.provenance import (
+    builtin_endpoints_are_live,
+    capture_builtin_endpoints,
+)
 from fpstreams.data.tabular.adapters.numpy import _validate_retained_numpy_iteration
-from fpstreams.engine.physical.plan import CompiledExpressionPhysicalNode, RowPhysicalNode
+from fpstreams.engine.physical.plan import (
+    CompiledExpressionPhysicalNode,
+    RowPhysicalNode,
+)
 from fpstreams.engine.physical.relational import (
     GlobalAggregatePhysicalNode,
     GroupAggregatePhysicalNode,
@@ -74,7 +80,9 @@ _NUMPY_GROUP_BUILTINS = capture_builtin_endpoints(
 _CANONICAL_NUMPY_GROUP_BUILTINS = _NUMPY_GROUP_BUILTINS
 _CANONICAL_FAILPOINT_MODULE = _failpoint_module
 _CANONICAL_HAS_ACTIVE_FAILPOINTS = _failpoint_module._CANONICAL_HAS_ACTIVE_FAILPOINTS
-_CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE = _failpoint_module._CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE
+_CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE = (
+    _failpoint_module._CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE
+)
 _CANONICAL_FAILPOINT_HIT = _failpoint_module._CANONICAL_HIT
 _CANONICAL_FAILPOINT_HIT_CODE = _failpoint_module._CANONICAL_HIT_CODE
 
@@ -101,7 +109,8 @@ def _failpoint_boundaries_are_live() -> bool:
         _MODULE_GLOBALS.get("_failpoint_module") is _CANONICAL_FAILPOINT_MODULE
         and _CANONICAL_FAILPOINT_MODULE.__dict__.get("has_active_failpoints")
         is _CANONICAL_HAS_ACTIVE_FAILPOINTS
-        and _CANONICAL_HAS_ACTIVE_FAILPOINTS.__code__ is _CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE
+        and _CANONICAL_HAS_ACTIVE_FAILPOINTS.__code__
+        is _CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE
         and _CANONICAL_FAILPOINT_MODULE.__dict__.get("hit") is _CANONICAL_FAILPOINT_HIT
         and _CANONICAL_FAILPOINT_HIT.__code__ is _CANONICAL_FAILPOINT_HIT_CODE
     )
@@ -140,12 +149,15 @@ def _selected_field_indexes(
             selected.extend(
                 predicate.source_field
                 for predicate in predicates
-                if predicate.source_field is not None and predicate.source_field not in selected
+                if predicate.source_field is not None
+                and predicate.source_field not in selected
             )
     if _BUILTIN_ANY(columns.count(field) != 1 for field in selected):
         return None
     indexes = _BUILTIN_TUPLE(columns.index(field) for field in selected)
-    return indexes, {field: position for position, field in _BUILTIN_ENUMERATE(selected)}
+    return indexes, {
+        field: position for position, field in _BUILTIN_ENUMERATE(selected)
+    }
 
 
 def _global_selected_field_indexes(
@@ -161,7 +173,9 @@ def _global_selected_field_indexes(
     if _BUILTIN_ANY(columns.count(field) != 1 for field in selected):
         return None
     indexes = _BUILTIN_TUPLE(columns.index(field) for field in selected)
-    return indexes, {field: position for position, field in _BUILTIN_ENUMERATE(selected)}
+    return indexes, {
+        field: position for position, field in _BUILTIN_ENUMERATE(selected)
+    }
 
 
 def _exact_numpy_global_sum(
@@ -207,8 +221,8 @@ def _numpy_global_chunk_lanes(
     spec: NumpyGlobalAggregateSpec,
     field_positions: dict[str, int],
     states: dict[tuple[str, str | None], Any],
-    update_sum_f64: Any | None,
-    update_mean: Any | None,
+    update_sum_f64: Any,
+    update_mean: Any,
 ) -> dict[tuple[str, str | None], Any]:
     """Compute each distinct global lane once from one stable column chunk."""
     partials: dict[tuple[str, str | None], Any] = {}
@@ -217,16 +231,14 @@ def _numpy_global_chunk_lanes(
         cache_key = (lane.kind, lane.value_field)
         if cache_key in partials:
             continue
-        if lane.kind == "count":
+        value_field = lane.value_field
+        if value_field is None:
             partials[cache_key] = row_count
             continue
-        value_field = lane.value_field
-        assert value_field is not None and selected is not None
         values = selected[field_positions[value_field]]
         if lane.kind == "sum":
             if values.dtype.kind == "f":
                 current = states.get(cache_key, _MISSING)
-                assert update_sum_f64 is not None
                 partials[cache_key] = update_sum_f64(
                     values,
                     0.0 if current is _MISSING else current,
@@ -243,7 +255,6 @@ def _numpy_global_chunk_lanes(
                 count, total, compensation = 0, 0.0, 0.0
             else:
                 count, total, compensation = current
-            assert update_mean is not None
             partials[cache_key] = update_mean(
                 values,
                 count,
@@ -281,9 +292,13 @@ def _merge_numpy_global_partials(
         elif kind in {"count", "sum"}:
             states[cache_key] = value if current is _MISSING else current + value
         elif kind == "min":
-            states[cache_key] = value if current is _MISSING or value < current else current
+            states[cache_key] = (
+                value if current is _MISSING or value < current else current
+            )
         else:
-            states[cache_key] = value if current is _MISSING or value > current else current
+            states[cache_key] = (
+                value if current is _MISSING or value > current else current
+            )
 
 
 def _materialize_numpy_global_result(
@@ -324,7 +339,9 @@ def _exact_numpy_group_sum(
     else:
         minimum = _BUILTIN_INT(values.min().item())
         maximum = _BUILTIN_INT(values.max().item())
-        magnitude_bound = _BUILTIN_MAX(_BUILTIN_ABS(minimum), _BUILTIN_ABS(maximum)) * row_count
+        magnitude_bound = (
+            _BUILTIN_MAX(_BUILTIN_ABS(minimum), _BUILTIN_ABS(maximum)) * row_count
+        )
         safe = magnitude_bound <= _SIGNED_I64_MAX
         dtype = np.int64
     if (
@@ -342,7 +359,10 @@ def _exact_numpy_group_sum(
         np.add.at(totals, inverse, values)
         return totals
 
-    if group_count * _LIMB_GROUP_ROW_RATIO <= row_count and row_count <= _MAX_EXACT_LIMB_ROWS:
+    if (
+        group_count * _LIMB_GROUP_ROW_RATIO <= row_count
+        and row_count <= _MAX_EXACT_LIMB_ROWS
+    ):
         return _exact_limb_group_sum(np, values, inverse, group_count)
 
     # A chunk can contain enough full-width values to overflow every fixed-width NumPy
@@ -387,7 +407,9 @@ def _factorize_numpy_group_keys(
         # Converting both operands to uint64 makes subtraction exact even for a small range
         # crossing zero or starting at the signed minimum. The proven slot bound then fits intp.
         base = np.asarray(minimum, dtype=key_values.dtype).astype(np.uint64)
-        inverse = (key_values.astype(np.uint64, copy=False) - base).astype(np.intp, copy=False)
+        inverse = (key_values.astype(np.uint64, copy=False) - base).astype(
+            np.intp, copy=False
+        )
         first_indexes = np.full(slot_count, row_count, dtype=np.intp)
         np.minimum.at(
             first_indexes,
@@ -398,7 +420,9 @@ def _factorize_numpy_group_keys(
         order = present[np.argsort(first_indexes[present])]
         keys: list[Any]
         if key_values.dtype.kind == "b":
-            keys = [_CANONICAL_BOOL(minimum + _BUILTIN_INT(position)) for position in order]
+            keys = [
+                _CANONICAL_BOOL(minimum + _BUILTIN_INT(position)) for position in order
+            ]
         else:
             keys = [minimum + _BUILTIN_INT(position) for position in order]
         return keys, inverse, slot_count, order
@@ -453,7 +477,9 @@ def _factorize_closed_numpy_group_domain(
     present = np.flatnonzero(counts)
     keys: list[Any]
     if key_values.dtype.kind == "b":
-        keys = [_CANONICAL_BOOL(minimum + _BUILTIN_INT(position)) for position in present]
+        keys = [
+            _CANONICAL_BOOL(minimum + _BUILTIN_INT(position)) for position in present
+        ]
     else:
         keys = [minimum + _BUILTIN_INT(position) for position in present]
     return keys, inverse, slot_count, present, counts
@@ -503,13 +529,14 @@ def _numpy_chunk_lanes(
         cache_key = (lane.kind, lane.value_field)
         partial = cache.get(cache_key, _MISSING)
         if partial is _MISSING:
-            if lane.kind == "count":
+            value_field = lane.value_field
+            if value_field is None:
                 partial = (
-                    counts if counts is not None else np.bincount(inverse, minlength=group_count)
+                    counts
+                    if counts is not None
+                    else np.bincount(inverse, minlength=group_count)
                 )
             else:
-                value_field = lane.value_field
-                assert value_field is not None
                 values = selected[field_positions[value_field]]
                 if lane.kind == "sum":
                     partial = _exact_numpy_group_sum(np, values, inverse, group_count)
@@ -659,11 +686,11 @@ def _native_numpy_group_endpoints() -> tuple[Any, Any, Any | None, Any, Any] | N
     """Resolve the optional transactional ABI once for one grouped execution."""
     from fpstreams import _native
 
-    create = getattr(_native, "numpy_group_state_v1", None)
-    partial = getattr(_native, "numpy_group_partial_v1", None)
-    strided_partial = getattr(_native, "numpy_group_strided_partial_v2", None)
-    commit = getattr(_native, "numpy_group_commit_v1", None)
-    finalize = getattr(_native, "numpy_group_finalize_v1", None)
+    create = getattr(_native, "numpy_group_state", None)
+    partial = getattr(_native, "numpy_group_partial", None)
+    strided_partial = getattr(_native, "numpy_group_strided_partial", None)
+    commit = getattr(_native, "numpy_group_commit", None)
+    finalize = getattr(_native, "numpy_group_finalize", None)
     if (
         not callable(create)
         or not callable(partial)
@@ -691,7 +718,11 @@ def _native_numpy_group_layout(
     if dtype.kind == "b":
         if _BUILTIN_INT(dtype.itemsize) != 1:
             return None
-    elif dtype.kind not in {"i", "u"} or _BUILTIN_INT(dtype.itemsize) != 8 or not dtype.isnative:
+    elif (
+        dtype.kind not in {"i", "u"}
+        or _BUILTIN_INT(dtype.itemsize) != 8
+        or not dtype.isnative
+    ):
         return None
 
     mask = 0
@@ -746,11 +777,15 @@ def _try_native_numpy_group(
         converted_rows = stop - offset
         while converted_rows:
             if prepare_strided_partial is None:
-                selected = values[offset : offset + converted_rows].T[_BUILTIN_LIST(field_indexes)]
+                selected = values[offset : offset + converted_rows].T[
+                    _BUILTIN_LIST(field_indexes)
+                ]
                 if not selected.flags.c_contiguous:
                     selected = selected.copy(order="C")
                 keys = selected[key_position]
-                lane_values = None if value_position is None else selected[value_position]
+                lane_values = (
+                    None if value_position is None else selected[value_position]
+                )
             else:
                 keys = values[
                     offset : offset + converted_rows,
@@ -765,7 +800,9 @@ def _try_native_numpy_group(
                     ]
                 )
             if _BUILTIN_INT(keys.shape[0]) != converted_rows:
-                raise ValueError("from_numpy() retained array length changed during iteration")
+                raise ValueError(
+                    "from_numpy() retained array length changed during iteration"
+                )
             partial = (
                 prepare_partial(keys, lane_values, mask)
                 if prepare_strided_partial is None
@@ -784,7 +821,9 @@ def _try_native_numpy_group(
             converted_rows = available
         if not converted_rows:
             if offset < live_row_count:
-                raise ValueError("from_numpy() retained array length changed during iteration")
+                raise ValueError(
+                    "from_numpy() retained array length changed during iteration"
+                )
             break
         offset += converted_rows
 
@@ -841,7 +880,9 @@ def _aggregate_numpy_global_chunk(
         converted_rows = available
     if not converted_rows:
         if offset < live_row_count:
-            raise ValueError("from_numpy() retained array length changed during iteration")
+            raise ValueError(
+                "from_numpy() retained array length changed during iteration"
+            )
         return 0, {}
 
     while True:
@@ -878,7 +919,9 @@ def _numpy_global_update_endpoints(
     if not _numpy_global_layout_is_supported(dtype, spec):
         return None
     needs_mean = _BUILTIN_ANY(lane.kind == "mean" for lane in spec.lanes)
-    needs_f64_sum = dtype.kind == "f" and _BUILTIN_ANY(lane.kind == "sum" for lane in spec.lanes)
+    needs_f64_sum = dtype.kind == "f" and _BUILTIN_ANY(
+        lane.kind == "sum" for lane in spec.lanes
+    )
     if not needs_mean and not needs_f64_sum:
         return None, None
     try:
@@ -889,8 +932,8 @@ def _numpy_global_update_endpoints(
     update_sum_f64 = None
     if needs_f64_sum:
         update_sum_f64 = _native_stateful_endpoint(
-            _BUILTIN_GETATTR(_native, "update_sum_f64_buffer_v1", None),
-            "update_sum_f64_buffer_v1",
+            _BUILTIN_GETATTR(_native, "update_sum_f64_buffer", None),
+            "update_sum_f64_buffer",
         )
         if update_sum_f64 is None:
             return None
@@ -898,9 +941,9 @@ def _numpy_global_update_endpoints(
     update_mean = None
     if needs_mean:
         if dtype.kind == "f":
-            endpoint_name = "update_mean_f64_buffer_v1"
+            endpoint_name = "update_mean_f64_buffer"
         elif dtype.kind == "i":
-            endpoint_name = "update_mean_i64_buffer_v1"
+            endpoint_name = "update_mean_i64_buffer"
         else:
             return None
         update_mean = _native_stateful_endpoint(
@@ -912,7 +955,9 @@ def _numpy_global_update_endpoints(
     return update_sum_f64, update_mean
 
 
-def _numpy_global_layout_is_supported(dtype: Any, spec: NumpyGlobalAggregateSpec) -> bool:
+def _numpy_global_layout_is_supported(
+    dtype: Any, spec: NumpyGlobalAggregateSpec
+) -> bool:
     """Reapply planner dtype/lane constraints to a mutable retained array."""
     kind = _BUILTIN_GETATTR(dtype, "kind", None)
     itemsize = _BUILTIN_GETATTR(dtype, "itemsize", 0)
@@ -945,7 +990,10 @@ def _numpy_global_aggregate(
     chunk_rows: int,
 ) -> dict[str, Any] | None:
     """Reduce direct numeric fields in bounded chunks without constructing source rows."""
-    from fpstreams.data.tabular.adapters.numpy import _retained_numpy_width, numpy_module
+    from fpstreams.data.tabular.adapters.numpy import (
+        _retained_numpy_width,
+        numpy_module,
+    )
 
     np = numpy_module("aggregate()")
     values = source.array
@@ -959,12 +1007,12 @@ def _numpy_global_aggregate(
     if (
         dtype.kind == "f"
         and _BUILTIN_ANY(lane.kind == "sum" for lane in spec.lanes)
-        and _native_stateful_endpoint(update_sum_f64, "update_sum_f64_buffer_v1") is None
+        and _native_stateful_endpoint(update_sum_f64, "update_sum_f64_buffer") is None
     ):
         return None
     if _BUILTIN_ANY(lane.kind == "mean" for lane in spec.lanes):
         endpoint_name = (
-            "update_mean_f64_buffer_v1" if dtype.kind == "f" else "update_mean_i64_buffer_v1"
+            "update_mean_f64_buffer" if dtype.kind == "f" else "update_mean_i64_buffer"
         )
         if _native_stateful_endpoint(update_mean, endpoint_name) is None:
             return None
@@ -1113,7 +1161,9 @@ def _numpy_group_aggregate_chunks(
             selected = selected.copy(order="C")
         converted_rows = _BUILTIN_INT(selected.shape[1])
         if converted_rows != stop - offset:
-            raise ValueError("from_numpy() retained array length changed during iteration")
+            raise ValueError(
+                "from_numpy() retained array length changed during iteration"
+            )
         live_row_count = _validate_retained_numpy_iteration(values, width, dtype)
         available = _BUILTIN_MIN(
             converted_rows,
@@ -1124,23 +1174,27 @@ def _numpy_group_aggregate_chunks(
             converted_rows = available
         if not converted_rows:
             if offset < live_row_count:
-                raise ValueError("from_numpy() retained array length changed during iteration")
+                raise ValueError(
+                    "from_numpy() retained array length changed during iteration"
+                )
             break
 
         reuse_dense_domain = dense_domain_enabled and (
             dense_domain is not None or stop < live_row_count
         )
-        converted_rows, chunk_keys, chunk_lanes, dense_domain = _aggregate_numpy_group_chunk(
-            np,
-            values,
-            selected,
-            offset,
-            width,
-            dtype,
-            spec,
-            field_positions,
-            dense_domain,
-            reuse_dense_domain,
+        converted_rows, chunk_keys, chunk_lanes, dense_domain = (
+            _aggregate_numpy_group_chunk(
+                np,
+                values,
+                selected,
+                offset,
+                width,
+                dtype,
+                spec,
+                field_positions,
+                dense_domain,
+                reuse_dense_domain,
+            )
         )
         if not converted_rows:
             break
@@ -1168,7 +1222,10 @@ def _numpy_group_aggregate(
     chunk_rows: int,
 ) -> list[dict[str, Any]] | None:
     """Run one O(chunk + groups) grouped scan over a live retained integer matrix."""
-    from fpstreams.data.tabular.adapters.numpy import _retained_numpy_width, numpy_module
+    from fpstreams.data.tabular.adapters.numpy import (
+        _retained_numpy_width,
+        numpy_module,
+    )
 
     np = numpy_module("group_by()")
     values = source.array
@@ -1226,7 +1283,10 @@ def try_numpy_global_aggregate(
         or not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE()
     ):
         return None
-    from fpstreams.data.tabular.adapters.numpy import NumpyRowSource, guarded_numpy_identity_source
+    from fpstreams.data.tabular.adapters.numpy import (
+        NumpyRowSource,
+        guarded_numpy_identity_source,
+    )
     from fpstreams.engine.execution.relational import _retained_aggregations_are_live
 
     spec = node.numpy_global
@@ -1234,13 +1294,12 @@ def try_numpy_global_aggregate(
     if _BUILTIN_ISINSTANCE(node.input, SourcePhysicalNode):
         source_node = node.input  # type: ignore[assignment]
     if (
-        not _BUILTIN_ISINSTANCE(spec, NumpyGlobalAggregateSpec)
+        spec is None
         or not _failpoint_boundaries_are_live()
         or _CANONICAL_HAS_ACTIVE_FAILPOINTS()
         or source_node is None
     ):
         return None
-    assert spec is not None
     collectors = node.aggregations.collectors.layout.collectors
     if _BUILTIN_LEN(collectors) != _BUILTIN_LEN(spec.lanes) or (
         not aggregations_validated and not _retained_aggregations_are_live(collectors)
@@ -1272,7 +1331,10 @@ def try_numpy_group_aggregate(
         or not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE()
     ):
         return None
-    from fpstreams.data.tabular.adapters.numpy import NumpyRowSource, guarded_numpy_identity_source
+    from fpstreams.data.tabular.adapters.numpy import (
+        NumpyRowSource,
+        guarded_numpy_identity_source,
+    )
     from fpstreams.engine.execution.arrays.numpy_prefix import _numpy_prefix_is_live
     from fpstreams.engine.execution.relational import (
         _group_hash_replaced,
@@ -1302,14 +1364,13 @@ def try_numpy_group_aggregate(
     else:
         source_node = None
     if (
-        not _BUILTIN_ISINSTANCE(spec, NumpyGroupAggregateSpec)
+        spec is None
         or not _failpoint_boundaries_are_live()
         or _CANONICAL_HAS_ACTIVE_FAILPOINTS()
         or source_node is None
         or _group_hash_replaced()
     ):
         return None
-    assert spec is not None
     collectors = node.aggregations.collectors.layout.collectors
     if _BUILTIN_LEN(collectors) != _BUILTIN_LEN(spec.lanes) or (
         not aggregations_validated and not _retained_aggregations_are_live(collectors)
@@ -1328,7 +1389,9 @@ def try_numpy_group_aggregate(
             return None
         from fpstreams.engine.planning.model.logical import Pipeline
 
-        operations = [_BUILTIN_GETATTR(stage, "operation") for stage in pipeline_input.stages]
+        operations = [
+            _BUILTIN_GETATTR(stage, "operation") for stage in pipeline_input.stages
+        ]
         prefix_pipeline = Pipeline(
             source_node.source,
             _BUILTIN_TUPLE(operations),
