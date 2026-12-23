@@ -172,8 +172,6 @@ def _merge_sort_runs(
 
     Every run reader is closed if merging finishes, fails, or is stopped early.
     """
-    from fpstreams.engine.runtime.failpoints import hit
-
     readers = [store.read(run) for run in runs]
     heap: list[_HeapEntry] = []
     active_error: BaseException | None = None
@@ -193,7 +191,6 @@ def _merge_sort_runs(
                 successor = cast(SortRecord, next(readers[index]))
             except StopIteration:
                 continue
-            hit("sort.merge.pull.after")
             heapq.heappush(heap, _HeapEntry(successor, index, operation.reverse))
     except BaseException as error:
         active_error = error
@@ -206,8 +203,6 @@ def _merge_identity_runs(
     store: SpillStore, runs: list[SpillRun], *, reverse: bool
 ) -> Iterator[Any]:
     """Heap-merge raw identity values while preserving less-than-only semantics."""
-    from fpstreams.engine.runtime.failpoints import hit
-
     readers = [store.read(run) for run in runs]
     heap: list[_IdentityHeapEntry] = []
     active_error: BaseException | None = None
@@ -226,7 +221,6 @@ def _merge_identity_runs(
                 successor = next(readers[index])
             except StopIteration:
                 continue
-            hit("sort.merge.pull.after")
             heapq.heappush(heap, _IdentityHeapEntry(successor, index, reverse))
     except BaseException as error:
         active_error = error
@@ -256,8 +250,6 @@ def _merge_position_runs(
     never cross the pickle boundary and memory remains bounded.  Positions remain
     durable so stable ties do not depend on re-evaluated keys comparing equal.
     """
-    from fpstreams.engine.runtime.failpoints import hit
-
     readers = [store.read(run) for run in runs]
     heap: list[_PositionHeapEntry] = []
     active_error: BaseException | None = None
@@ -280,7 +272,6 @@ def _merge_position_runs(
                 successor = cast(PositionRecord, next(readers[index]))
             except StopIteration:
                 continue
-            hit("sort.merge.pull.after")
             heapq.heappush(
                 heap,
                 _PositionHeapEntry(successor, index, reverse, key(successor.value)),
@@ -458,8 +449,6 @@ def _rewrite_keyed_runs_as_position_runs(
     store: SpillStore, runs: list[SpillRun], generation: int
 ) -> list[SpillRun]:
     """Convert completed key-cached runs without reopening the source iterator."""
-    from fpstreams.engine.runtime.failpoints import hit
-
     rewritten: list[SpillRun] = []
     for partition, run in enumerate(runs):
         reader = store.read(run)
@@ -481,7 +470,6 @@ def _rewrite_keyed_runs_as_position_runs(
         finally:
             _close_iterators((reader,), active_error)
     for run in runs:
-        hit("spill.unlink.before")
         run.path.unlink(missing_ok=True)
     return rewritten
 
@@ -622,8 +610,6 @@ def _external_identity_sort(
     omitting ``SortRecord(value, position, value)`` cuts serialization work and disk
     volume substantially for the common ``key=None`` case.
     """
-    from fpstreams.engine.runtime.failpoints import hit
-
     buffer_size = cast(int, operation.buffer_size)
     parent = None if operation.tempdir is None else Path(operation.tempdir)
     with _sort_runtime(runtime) as active_runtime:
@@ -639,7 +625,6 @@ def _external_identity_sort(
         while buffer:
             buffer.sort(reverse=operation.reverse)
             runs.append(_write_identity_run(store, 0, run_index, buffer))
-            hit("sort.run.flush.after")
             buffer.clear()
             if has_pending:
                 buffer.append(pending)
@@ -670,8 +655,6 @@ def external_sort(
     every run file and is removed when iteration ends; the enclosing executor
     remains responsible for closing the source iterator.
     """
-    from fpstreams.engine.runtime.failpoints import hit
-
     buffer_size = operation.buffer_size
     if buffer_size is None:
         raise RuntimeError("external sort requires a buffer size")
@@ -727,8 +710,8 @@ def external_sort(
     carry = make_record(carry_value)
 
     parent = None if operation.tempdir is None else Path(operation.tempdir)
-    # The context begins before store construction so failpoints during directory
-    # registration still release the newly-owned path.  It also passes an active
+    # The context begins before store construction so partial initialization still
+    # releases the newly-owned path.  It also passes an active
     # pipeline error to cleanup, preserving that error and attaching close failures.
     with _sort_runtime(runtime) as active_runtime:
         fan_in = _sort_merge_fan_in(active_runtime)
@@ -748,7 +731,6 @@ def external_sort(
                         0, run_index, sort_records(buffer, reverse=operation.reverse)
                     )
                 )
-                hit("sort.run.flush.after")
                 buffer.clear()
                 if pending is not None:
                     buffer.append(pending)

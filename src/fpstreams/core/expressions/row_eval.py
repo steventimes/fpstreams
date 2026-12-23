@@ -6,7 +6,6 @@ import operator
 from collections.abc import Callable
 from dataclasses import dataclass, field as dataclass_field
 from threading import Lock
-from types import CodeType, FunctionType
 from typing import Any
 
 from fpstreams.core.expressions.row_ir import (
@@ -24,13 +23,9 @@ from fpstreams.core.expressions.row_ir import (
     Path,
     PythonUDF,
     Unary,
-)
-from fpstreams.core.provenance import (
-    row_expression_environment_is_current,
-    row_expression_environment_snapshot,
+    _children,
 )
 
-_BUILTIN_ANY = any
 _BUILTIN_ID = id
 _BUILTIN_LEN = len
 _BUILTIN_NEXT = next
@@ -57,23 +52,8 @@ _UNARY = {"not": operator.not_, "neg": operator.neg, "abs": abs}
 _ROW_PROGRAM_TRUST_TOKEN = object()
 
 
-def _row_node_boundary(
-    node_type: type[object],
-    names: tuple[str, ...],
-) -> tuple[type[object], object, object, tuple[tuple[str, object], ...]]:
-    """Capture exact object-model and slot boundaries for one frozen IR class."""
-    namespace = node_type.__dict__
-    return (
-        node_type,
-        node_type.__getattribute__,
-        node_type.__setattr__,
-        _BUILTIN_TUPLE((name, namespace[name]) for name in names),
-    )
-
-
 _ROW_NODE_BOUNDARIES = _BUILTIN_TUPLE(
-    _row_node_boundary(node_type, names)
-    for node_type, names in (
+    (
         (InputRow, ()),
         (Field, ("name",)),
         (Path, ("parts", "selector")),
@@ -90,35 +70,6 @@ _ROW_NODE_BOUNDARIES = _BUILTIN_TUPLE(
         (PythonUDF, ("function", "arguments")),
     )
 )
-_CANONICAL_ROW_NODE_BOUNDARIES = _ROW_NODE_BOUNDARIES
-
-
-def _children(node: Any) -> tuple[Any, ...]:
-    """Return a row IR node's direct operands in source order.
-
-    Unsupported node types raise TypeError before evaluation can continue.
-    """
-    if isinstance(node, (InputRow, Field, Path, Index, Literal)):
-        return ()
-    if isinstance(node, GetItem):
-        return (node.value, node.key)
-    if isinstance(node, Unary):
-        return (node.operand,)
-    if isinstance(node, Binary):
-        return (node.left, node.right)
-    if isinstance(node, Cast):
-        return (node.value,)
-    if isinstance(node, IsNull):
-        return (node.value,)
-    if isinstance(node, Coalesce):
-        return node.values
-    if isinstance(node, Call):
-        return node.arguments
-    if isinstance(node, IfElse):
-        return (node.condition, node.yes, node.no)
-    if isinstance(node, PythonUDF):
-        return node.arguments
-    raise TypeError(f"unsupported row node: {type(node).__name__}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,19 +127,8 @@ def _row_graph_snapshot(instructions: tuple[object, ...]) -> tuple[Any, ...] | N
         )
         if boundary is None:
             return None
-        _trusted_type, getattribute, setattr, fields = boundary
-        if (
-            node_type.__getattribute__ is not getattribute
-            or node_type.__setattr__ is not setattr
-            or _BUILTIN_ANY(
-                node_type.__dict__.get(name) is not descriptor
-                for name, descriptor in fields
-            )
-        ):
-            return None
-        attributes = _BUILTIN_TUPLE(
-            (name, descriptor.__get__(node, node_type)) for name, descriptor in fields
-        )
+        _trusted_type, fields = boundary
+        attributes = _BUILTIN_TUPLE((name, getattr(node, name)) for name in fields)
         for name, value in attributes:
             if node_type is Path and name == "parts":
                 if _BUILTIN_TYPE(value) is not _BUILTIN_TUPLE:
@@ -311,28 +251,20 @@ def _row_program_graph_is_current(program: RowProgram, snapshot: object) -> bool
         )
         if boundary is None:
             return False
-        _trusted_type, getattribute, setattr, fields = boundary
-        if (
-            node_type.__getattribute__ is not getattribute
-            or node_type.__setattr__ is not setattr
-            or _BUILTIN_LEN(attributes) != _BUILTIN_LEN(fields)
-        ):
+        _trusted_type, fields = boundary
+        if _BUILTIN_LEN(attributes) != _BUILTIN_LEN(fields):
             return False
-        namespace = node_type.__dict__
-        for (expected_name, descriptor), attribute in _BUILTIN_ZIP(
-            fields, attributes, strict=True
-        ):
+        for expected_name, attribute in _BUILTIN_ZIP(fields, attributes, strict=True):
             if (
                 _BUILTIN_TYPE(attribute) is not _BUILTIN_TUPLE
                 or _BUILTIN_LEN(attribute) != 2
-                or namespace.get(expected_name) is not descriptor
             ):
                 return False
             name, trusted_value = attribute
             if (
                 _BUILTIN_TYPE(name) is not str
                 or name != expected_name
-                or descriptor.__get__(node, node_type) is not trusted_value
+                or getattr(node, expected_name) is not trusted_value
             ):
                 return False
     return True
@@ -346,19 +278,14 @@ def compile_row_node(node: Any) -> RowProgram:
     """
     ordered = _collect_row_nodes(node)
     from fpstreams.core.expressions.program import compile_expression
-    from fpstreams.core.expressions.typed_ir import (
+    from fpstreams.core.expressions.lowering import (
         Effect,
         ExpressionSource,
-        TypedExpr,
-        ValueType,
+        LoweredExpression,
     )
 
-    expression = TypedExpr(
-        node,
-        ValueType.UNKNOWN,
-        Effect.MAY_RAISE,
-        frozenset({"python"}),
-        ExpressionSource.ROW,
+    expression = LoweredExpression(
+        node, Effect.MAY_RAISE, ExpressionSource.ROW
     )
     return RowProgram(
         ordered,
@@ -380,8 +307,6 @@ class LazyRowEvaluator:
                 RowProgram,
                 Any,
                 Callable[[Any], Any],
-                CodeType | None,
-                tuple[Any, ...] | None,
                 tuple[Any, ...] | None,
             ]
             | None
@@ -408,16 +333,6 @@ class LazyRowEvaluator:
                         compiled,
                         compiled.root,
                         compiled.expression,
-                        (
-                            compiled.expression.__code__
-                            if _BUILTIN_TYPE(compiled.expression) is FunctionType
-                            else None
-                        ),
-                        (
-                            row_expression_environment_snapshot(compiled.expression)
-                            if _BUILTIN_TYPE(compiled.expression) is FunctionType
-                            else None
-                        ),
                         graph,
                     )
                 program = self._program
@@ -425,7 +340,7 @@ class LazyRowEvaluator:
 
 
 def cached_row_program(evaluator: object) -> RowProgram | None:
-    """Return a canonical cached program only while code, environment, and IR agree."""
+    """Return a cached program only while its owned expression graph still agrees."""
     if _BUILTIN_TYPE(evaluator) is not LazyRowEvaluator:
         return None
     program = evaluator._program
@@ -433,15 +348,13 @@ def cached_row_program(evaluator: object) -> RowProgram | None:
     if (
         _BUILTIN_TYPE(program) is not RowProgram
         or _BUILTIN_TYPE(provenance) is not _BUILTIN_TUPLE
-        or _BUILTIN_LEN(provenance) != 6
+        or _BUILTIN_LEN(provenance) != 4
     ):
         return None
     (
         trusted_program,
         trusted_root,
         trusted_expression,
-        trusted_code,
-        environment,
         graph,
     ) = provenance
     expression = program.expression
@@ -452,13 +365,7 @@ def cached_row_program(evaluator: object) -> RowProgram | None:
         and program.root is trusted_root
         and trusted_root is evaluator.node
         and expression is trusted_expression
-        and _BUILTIN_TYPE(expression) is FunctionType
-        and expression.__code__ is trusted_code
-        and _BUILTIN_TYPE(environment) is _BUILTIN_TUPLE
         and _BUILTIN_TYPE(graph) is _BUILTIN_TUPLE
-        and _ROW_NODE_BOUNDARIES is _CANONICAL_ROW_NODE_BOUNDARIES
     ):
-        return None
-    if not row_expression_environment_is_current(environment):
         return None
     return program if _row_program_graph_is_current(program, graph) else None

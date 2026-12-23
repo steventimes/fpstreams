@@ -29,7 +29,6 @@ async def _consume_retained_identity_terminal(
     terminal: str,
 ) -> Any:
     """Open once, then answer one retained identity terminal when the source is unchanged."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
     from fpstreams.engine.runtime.report import (
         _record_async_plan,
         _record_direct_strategy,
@@ -44,7 +43,6 @@ async def _consume_retained_identity_terminal(
             or flow._logical_plan is not plan
             or plan.source is not source
             or plan.operations
-            or has_active_failpoints()
         ):
             value = await _consume_opened_identity(iterator, terminal)
         elif terminal == "list":
@@ -98,10 +96,6 @@ def try_retained_identity_terminal(
     if terminal not in {"count", "list", "tuple"}:
         return None
     retained_values = cast(list[Any] | tuple[Any, ...] | range, retained)
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if has_active_failpoints():
-        return None
     return _consume_retained_identity_terminal(
         flow,
         plan,

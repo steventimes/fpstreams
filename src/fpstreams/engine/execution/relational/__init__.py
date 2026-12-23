@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import builtins as _builtins
 import signal as _signal
 import sys as _sys
 from abc import get_cache_token
@@ -11,7 +10,7 @@ from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from importlib import import_module
-from types import BuiltinFunctionType, CodeType, FunctionType, MappingProxyType
+from types import CodeType, FunctionType, MappingProxyType
 from typing import Any, cast
 
 from fpstreams.core.collecting.aggregation import (
@@ -20,14 +19,10 @@ from fpstreams.core.collecting.aggregation import (
     project_count_aggregation,
 )
 from fpstreams.core.collecting.program import (
-    collector_program_fast_path_is_live,
+    collector_fast_path_is_live,
     run_collector_program,
 )
 from fpstreams.core.expressions.selectors import compile_selector
-from fpstreams.core.provenance import (
-    function_environment_is_current,
-    function_environment_snapshot,
-)
 from fpstreams.data.tabular import records as _records
 from fpstreams.data.tabular.external.spill import (
     require_spill_file_budget,
@@ -38,34 +33,18 @@ from fpstreams.data.tabular.join import _compose_composite_selector, _direct_map
 from fpstreams.data.tabular.records import _as_record
 from fpstreams.engine.execution import execute
 from fpstreams.engine.execution.arrays.numpy_group import (
-    _failpoint_boundaries_are_live as _numpy_failpoints_are_live,
     try_numpy_global_aggregate as _numpy_global_aggregate,
     try_numpy_group_aggregate as _numpy_group_aggregate,
 )
 from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
 from fpstreams.engine.execution.relational.arrow_global import (
-    ArrowGlobalHooks,
-    _arrow_group_table,
-    _observe_arrow_batch_rows,
-    _reduce_arrow_table_impl,
     _try_arrow_global_count_impl,
     _try_arrow_global_reduction_impl,
 )
 from fpstreams.engine.execution.relational.arrow_group import (
-    ArrowGroupHooks,
-    _arrow_group_batch_totals as _arrow_group_batch_totals_impl,
-    _try_arrow_file_group_sum_impl,
-    _try_arrow_group_sum_impl,
-    _try_arrow_retained_group_aggregate_impl,
-)
-from fpstreams.engine.execution.relational.arrow_group_rows import (
-    _arrow_group_lane_arrays,
-    _arrow_group_lane_lists,
-    _materialize_arrow_group_rows as _materialize_arrow_group_rows_impl,
-    _ordered_arrow_group_rows,
+    _try_arrow_group_sum,
 )
 from fpstreams.engine.execution.relational.collector_group import (
-    CollectorGroupHooks,
     _collector_lifecycle_is_static,
     execute_collector_group,
 )
@@ -105,41 +84,17 @@ from fpstreams.engine.physical.relational import (
 from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 from fpstreams.engine.planning.model.logical import LogicalPlan, Pipeline, SourceNode
 from fpstreams.engine.planning.model.source import (
-    _CANONICAL_RETAINED_SEQUENCE,
-    _CANONICAL_SOURCE_CLAIM,
-    _CANONICAL_SOURCE_CLAIM_CODE,
-    _CANONICAL_SOURCE_NATIVE_DATA,
-    _CANONICAL_SOURCE_OPEN,
-    _CANONICAL_SOURCE_OPEN_CODE,
     Source,
 )
-from fpstreams.engine.runtime import failpoints
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
 _RECORD_JOIN_MAX_FIELDS = 64
-_ARROW_GROUP_TABLE_MIN_GROUPS = 4_096
-_ARROW_GROUP_TAKE_MIN_GROUPS = 131_072
-_ARROW_CSV_GROUP_MIN_BYTES = 32 * 1_024
-_ARROW_FILE_GROUP_MIN_ROWS = 1_024
-_ARROW_GROUP_BATCH_SCALAR_MAX_ROWS = 128
-# Below this measured crossover, claiming the reader and folding canonical rows is cheaper.
-_ARROW_READER_GROUP_MULTI_MIN_ROWS = 384
-_ARROW_READER_GROUP_CARDINALITY_SAMPLE_ROWS = 384
-_ARROW_READER_GROUP_MAX_DISTINCT_RATIO = 0.5
 _NUMPY_GLOBAL_CHUNK_ROWS = 65_536
 _NUMPY_GROUP_CHUNK_ROWS = 65_536
 _SYS_MAXSIZE = _sys.maxsize
-_BUILTINS_DICT = _builtins.__dict__
-_BUILTIN_HASH = _BUILTINS_DICT["hash"]
 _RECORD_GLOBALS = vars(_records)
 _CANONICAL_RECORD_CONTINUATIONS = _RECORD_GLOBALS["_RECORD_CONTINUATIONS"]
-_RELATIONAL_GLOBALS = globals()
-_CANONICAL_BUILTIN_HASH = (
-    type(_BUILTIN_HASH) is BuiltinFunctionType
-    and _BUILTIN_HASH.__module__ == "builtins"
-    and _BUILTIN_HASH.__name__ == "hash"
-)
 _BUILTIN_ANY = any
 _BUILTIN_CALLABLE = callable
 _BUILTIN_GETATTR = getattr
@@ -155,15 +110,8 @@ _CANONICAL_GROUP_PAIR_SELECTOR = cast(
         (0, 1), (_CANONICAL_GROUP_INDEX_SELECTOR, compile_selector(1))
     ),
 )
-_CANONICAL_GROUP_INDEX_ENVIRONMENT = function_environment_snapshot(
-    _CANONICAL_GROUP_INDEX_SELECTOR
-)
-_CANONICAL_GROUP_PAIR_ENVIRONMENT = function_environment_snapshot(
-    _CANONICAL_GROUP_PAIR_SELECTOR
-)
 _SYS_IS_GIL_ENABLED = getattr(_sys, "_is_gil_enabled", None)
 _SIGNAL_GETITIMER = getattr(_signal, "getitimer", None)
-_SIGNAL_SETITIMER = getattr(_signal, "setitimer", None)
 _SIGNAL_INTERVAL_TIMERS = tuple(
     (name, getattr(_signal, name))
     for name in ("ITIMER_REAL", "ITIMER_VIRTUAL", "ITIMER_PROF")
@@ -173,15 +121,6 @@ _CallableJoinRecordCapability = tuple[
     type[Any],
     tuple[type[Any], ...] | None,
 ]
-
-
-def _group_hash_replaced() -> bool:
-    """Return whether canonical group execution would observe a replaced hash()."""
-    return (
-        not _CANONICAL_BUILTIN_HASH
-        or _RELATIONAL_GLOBALS.get("hash", _BUILTIN_HASH) is not _BUILTIN_HASH
-        or _BUILTINS_DICT.get("hash") is not _BUILTIN_HASH
-    )
 
 
 def _retained_aggregations_are_live(aggregations: tuple[Any, ...]) -> bool:
@@ -214,7 +153,7 @@ def _group_aggregations_are_live(node: GroupAggregatePhysicalNode) -> bool:
     if not has_closed_marker:
         return True
     program = node.aggregations.collectors
-    return collector_program_fast_path_is_live(
+    return collector_fast_path_is_live(
         program
     ) and _retained_aggregations_are_live(program.layout.collectors)
 
@@ -235,7 +174,7 @@ def _global_aggregations_are_live(node: GlobalAggregatePhysicalNode) -> bool:
     if not has_closed_marker:
         return True
     program = node.aggregations.collectors
-    return collector_program_fast_path_is_live(
+    return collector_fast_path_is_live(
         program
     ) and _retained_aggregations_are_live(program.layout.collectors)
 
@@ -270,15 +209,6 @@ def _revalidated_group_node(
 
 def _native_multi_group_timer_active() -> bool:
     """Conservatively detect interval timers that can mutate an open exact list."""
-    if (
-        _BUILTIN_GETATTR(_signal, "getitimer", None) is not _SIGNAL_GETITIMER
-        or _BUILTIN_GETATTR(_signal, "setitimer", None) is not _SIGNAL_SETITIMER
-        or _BUILTIN_ANY(
-            _BUILTIN_GETATTR(_signal, name, None) != timer
-            for name, timer in _SIGNAL_INTERVAL_TIMERS
-        )
-    ):
-        return True
     if _SIGNAL_GETITIMER is not None:
         try:
             for _name, timer in _SIGNAL_INTERVAL_TIMERS:
@@ -292,9 +222,6 @@ def _native_multi_group_timer_active() -> bool:
 
 def _native_execution_unsafe() -> bool:
     """Keep native whole-container scans away from concurrent mutation."""
-    live_is_gil_enabled = _BUILTIN_GETATTR(_sys, "_is_gil_enabled", None)
-    if live_is_gil_enabled is not _SYS_IS_GIL_ENABLED:
-        return True
     if _BUILTIN_CALLABLE(_SYS_IS_GIL_ENABLED):
         try:
             if not _SYS_IS_GIL_ENABLED():
@@ -677,11 +604,6 @@ def try_native_record_join(plan: PhysicalPlan) -> list[dict[str, Any]] | None:
             plan, "native join requires an automatic list terminal"
         )
         return None
-    if failpoints.has_active_failpoints():
-        _record_native_join_fallback(
-            plan, "active failpoints require canonical join execution"
-        )
-        return None
     if (
         root.native_direct_fields is None
         and not root.native_callable_unique
@@ -770,8 +692,8 @@ def _try_direct_python_group_list(
     if node.partitions is not None or not isinstance(node.input, SourcePhysicalNode):
         return None
     values = node.input.source.open()
-    # Source opening is an observable boundary: failpoints and custom openers may
-    # replace a retained Aggregator lifecycle before its first state is created.
+    # Opening a custom source may replace a retained Aggregator lifecycle before
+    # its first state is created.
     node = _revalidated_group_node(node)
     return list(_execute_python_group_values(values, node))
 
@@ -1180,21 +1102,6 @@ def _physical_operations(nodes: tuple[PhysicalNode, ...]) -> tuple[Any, ...]:
     return operations_from_physical_nodes(nodes)
 
 
-def _arrow_planning_operations(
-    nodes: tuple[PhysicalNode, ...],
-) -> tuple[Any, ...] | None:
-    """Recover original RowExpr operations when revalidating an Arrow physical marker."""
-    operations: list[Any] = []
-    for node in nodes:
-        if not isinstance(
-            node,
-            (RowPhysicalNode, CompiledExpressionPhysicalNode, SortPhysicalNode),
-        ):
-            return None
-        operations.append(node.operation)
-    return tuple(operations)
-
-
 def _execute_python_group_values(
     values: Iterator[Any],
     node: GroupAggregatePhysicalNode,
@@ -1243,7 +1150,7 @@ def _execute_group_aggregate(
         yield from group_rows
         return
 
-    # Source.open() already owns claim and failpoint handling. Opening a leaf
+    # Source.open() already owns claim handling. Opening a leaf
     # here removes one forwarding generator from aggregation hot loops; nested
     # relational inputs still require the recursive executor.
     values = (
@@ -1263,7 +1170,7 @@ def _execute_group_aggregate(
         spill_count = node.spill_count
         count_spec = (
             (spill_count.key_field, spill_count.output_name)
-            if spill_count is not None and not failpoints.has_active_failpoints()
+            if spill_count is not None
             else None
         )
         yield from spilled_group_aggregate(
@@ -1282,7 +1189,7 @@ def _execute_group_aggregate(
 
 
 def _try_exact_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any] | None:
-    """Return one trusted direct source size while preserving instrumented execution."""
+    """Return one trusted direct source size."""
     name = node.exact_count_name
     if (
         name is None
@@ -1302,8 +1209,7 @@ def _try_exact_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any]
         )
 
         if descriptor_type is not NumpyRowSource or (
-            not _numpy_failpoints_are_live()
-            or guarded_numpy_identity_source(
+            guarded_numpy_identity_source(
                 node.input.source,
                 observers=False,
                 exact_names=False,
@@ -1311,15 +1217,15 @@ def _try_exact_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any]
             is None
         ):
             return None
-    elif failpoints.has_active_failpoints():
-        return None
     if isinstance(descriptor, ArrowBatchSource):
+        from fpstreams.engine.execution.arrow import observe_arrow_batch_rows
+
         node.input.source.open_native(ArrowBatchSource)
         batches = descriptor.open_batches()
         active_error: BaseException | None = None
         try:
             for batch in batches:
-                _observe_arrow_batch_rows(batch)
+                observe_arrow_batch_rows(batch)
         except BaseException as error:
             active_error = error
             raise
@@ -1336,7 +1242,6 @@ def _try_native_record_global_sum(
     spec = node.native_record_i64_sum
     if (
         spec is None
-        or failpoints.has_active_failpoints()
         or not isinstance(node.input, SourcePhysicalNode)
         or _native_execution_unsafe()
     ):
@@ -1362,7 +1267,6 @@ def _try_native_global_i64_aggregate(
     spec = node.native_multi_i64
     if (
         not isinstance(spec, NativeGlobalI64AggregateSpec)
-        or failpoints.has_active_failpoints()
         or not isinstance(node.input, SourcePhysicalNode)
         or _native_execution_unsafe()
     ):
@@ -1407,35 +1311,14 @@ def _try_native_global_i64_aggregate(
     return cast(dict[str, Any] | None, kernel(source, _BUILTIN_TUPLE(lanes)))
 
 
-def _arrow_global_hooks() -> ArrowGlobalHooks:
-    """Capture live owner-module seams once at global dispatch."""
-    return ArrowGlobalHooks(
-        import_module=import_module,
-        arrow_planning_operations=_arrow_planning_operations,
-        arrow_group_table=_arrow_group_table,
-        reduce_arrow_table=_reduce_arrow_table,
-    )
-
-
 def _try_arrow_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any] | None:
     """Count one guarded direct Arrow source or complete table-safe prefix."""
     if (
         node.arrow_count_name is None
-        or failpoints.has_active_failpoints()
         or _native_execution_unsafe()
     ):
         return None
-    return _try_arrow_global_count_impl(node, _arrow_global_hooks())
-
-
-def _reduce_arrow_table(
-    table: Any,
-    spec: ArrowGlobalSumSpec,
-    pa: Any,
-    pc: Any,
-) -> dict[str, Any] | None:
-    """Reduce a retained Arrow table after source-level guards pass."""
-    return _reduce_arrow_table_impl(table, spec, pa, pc)
+    return _try_arrow_global_count_impl(node)
 
 
 def _try_arrow_global_reduction(
@@ -1445,133 +1328,9 @@ def _try_arrow_global_reduction(
     """Reduce proven Arrow lanes without materializing their input rows."""
     if (
         node.arrow_i64_sum is None
-        or failpoints.has_active_failpoints()
         or _native_execution_unsafe()
     ):
         return None
-    return _try_arrow_global_reduction_impl(
-        node,
-        outer_plan,
-        _arrow_global_hooks(),
-    )
-
-
-def _arrow_group_hooks() -> ArrowGroupHooks:
-    """Capture live owner-module seams once at Arrow group dispatch."""
-    return ArrowGroupHooks(
-        import_module=import_module,
-        arrow_planning_operations=_arrow_planning_operations,
-        arrow_group_table=_arrow_group_table,
-        execute_authoritative_group=_execute_authoritative_group,
-        observe_arrow_batch_rows=_observe_arrow_batch_rows,
-        arrow_group_batch_totals=_arrow_group_batch_totals,
-        try_arrow_file_group_sum=_try_arrow_file_group_sum,
-        try_arrow_retained_group_aggregate=_try_arrow_retained_group_aggregate,
-        materialize_arrow_group_rows=_materialize_arrow_group_rows,
-        batch_scalar_max_rows=_ARROW_GROUP_BATCH_SCALAR_MAX_ROWS,
-        file_min_rows=_ARROW_FILE_GROUP_MIN_ROWS,
-        reader_multi_min_rows=_ARROW_READER_GROUP_MULTI_MIN_ROWS,
-        reader_cardinality_sample_rows=_ARROW_READER_GROUP_CARDINALITY_SAMPLE_ROWS,
-        reader_max_distinct_ratio=_ARROW_READER_GROUP_MAX_DISTINCT_RATIO,
-        csv_min_bytes=_ARROW_CSV_GROUP_MIN_BYTES,
-    )
-
-
-def _arrow_group_batch_totals(
-    key_values: Any,
-    sum_values: Any,
-    row_count: int,
-    pa: Any,
-    pc: Any,
-) -> tuple[list[Any], list[Any]]:
-    """Compute one stable all-or-nothing Arrow batch partial."""
-    return _arrow_group_batch_totals_impl(key_values, sum_values, row_count, pa, pc)
-
-
-def _try_arrow_file_group_sum(
-    node: GroupAggregatePhysicalNode,
-    descriptor: ArrowBatchSource,
-    pa: Any,
-    pc: Any,
-) -> list[dict[str, Any]] | None:
-    """Aggregate direct CSV or Parquet fields through live owner seams."""
-    return _try_arrow_file_group_sum_impl(
-        node,
-        descriptor,
-        pa,
-        pc,
-        _arrow_group_hooks(),
-    )
-
-
-def _materialize_arrow_group_rows(
-    grouped: Any,
-    grouped_names: tuple[str, ...],
-    aggregate_fields: list[str],
-    encounter_order: Any,
-    spec: ArrowGroupAggregateSpec,
-    key_name: str,
-    wide_sums: list[bool],
-    pa: Any,
-    types: Any,
-    pc: Any,
-) -> list[dict[str, Any]] | None:
-    """Restore first-seen order through live owner-module reshape seams."""
-    return _materialize_arrow_group_rows_impl(
-        grouped,
-        grouped_names,
-        aggregate_fields,
-        encounter_order,
-        spec,
-        key_name,
-        wide_sums,
-        pa,
-        types,
-        pc,
-        table_min_groups=_ARROW_GROUP_TABLE_MIN_GROUPS,
-        take_min_groups=_ARROW_GROUP_TAKE_MIN_GROUPS,
-        lane_arrays=_arrow_group_lane_arrays,
-        lane_lists=_arrow_group_lane_lists,
-        ordered_rows=_ordered_arrow_group_rows,
-    )
-
-
-def _try_arrow_retained_group_aggregate(
-    table: Any,
-    spec: ArrowGroupAggregateSpec,
-    key_name: str,
-    pa: Any,
-    pc: Any,
-) -> list[dict[str, Any]] | None:
-    """Run closed int64 lanes over one retained Arrow table."""
-    return _try_arrow_retained_group_aggregate_impl(
-        table,
-        spec,
-        key_name,
-        pa,
-        pc,
-        _arrow_group_hooks(),
-    )
-
-
-def _try_arrow_group_sum(
-    node: GroupAggregatePhysicalNode,
-) -> list[dict[str, Any]] | None:
-    """Dispatch one guarded Arrow group algorithm without row boxing."""
-    if node.arrow_i64_sum is None or failpoints.has_active_failpoints():
-        return None
-    return _try_arrow_group_sum_impl(node, _arrow_group_hooks())
-
-
-def _pair_i64_expr_environment_is_pristine() -> bool:
-    """Keep failpoints and concurrent mutation authoritative over native execution."""
-    return not (
-        failpoints.has_active_failpoints()
-        or _native_execution_unsafe()
-        or _group_hash_replaced()
-    )
-
-
 def _retained_native_group_source(
     node: GroupAggregatePhysicalNode,
 ) -> list[Any] | tuple[Any, ...] | None:
@@ -1588,12 +1347,6 @@ def _retained_native_group_source(
         type(source_owner) is not Source
         or not source_owner.capabilities.reiterable
         or not source_owner.capabilities.ordered
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or _CANONICAL_SOURCE_OPEN.__code__ is not _CANONICAL_SOURCE_OPEN_CODE
-        or Source.__dict__.get("_claim") is not _CANONICAL_SOURCE_CLAIM
-        or _CANONICAL_SOURCE_CLAIM.__code__ is not _CANONICAL_SOURCE_CLAIM_CODE
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-        or Source.__dict__.get("native_data") is not _CANONICAL_SOURCE_NATIVE_DATA
     ):
         return None
     retained = source_owner.retained_sequence()
@@ -1624,8 +1377,6 @@ def _composite_group_keys_are_live(
     """Prove both generated index selectors and their query-bound composition."""
     if (
         len(node.keys) != 2
-        or not function_environment_is_current(_CANONICAL_GROUP_INDEX_ENVIRONMENT)
-        or not function_environment_is_current(_CANONICAL_GROUP_PAIR_ENVIRONMENT)
         or not _group_selector_matches_template(
             node.select_key, _CANONICAL_GROUP_PAIR_SELECTOR
         )
@@ -1661,10 +1412,8 @@ def _execute_authoritative_group(
     values: Iterator[Any],
     node: GroupAggregatePhysicalNode,
 ) -> Iterator[dict[str, Any]]:
-    """Enter Collector grouping with live owner hashing and concurrency proofs."""
-    yield from execute_collector_group(
-        values, node, CollectorGroupHooks(_RELATIONAL_GLOBALS, _native_execution_unsafe)
-    )
+    """Enter Collector grouping with its live lifecycle and concurrency contract."""
+    yield from execute_collector_group(values, node, _native_execution_unsafe)
 
 
 def _try_native_group_sum(
@@ -1674,7 +1423,6 @@ def _try_native_group_sum(
     return _try_native_group_sum_impl(
         node,
         NativeGroupHooks(
-            _group_hash_replaced,
             _native_execution_unsafe,
             _retained_native_group_source,
             _collector_lifecycle_is_static,

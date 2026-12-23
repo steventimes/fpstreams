@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from typing import Any
 
 from fpstreams.core.collecting._collector_base import Collector, _never_done
@@ -14,14 +13,6 @@ from fpstreams.engine.runtime._distinct import (
     dict_set,
     reraise_key_type_error,
 )
-
-
-@dataclass(frozen=True)
-class CollectorGroupHooks:
-    """Owner namespace stays live across key hashing and Collector callbacks."""
-
-    namespace: dict[str, Any]
-    execution_unsafe: Callable[[], bool]
 
 
 _BUILTIN_TYPE = type
@@ -75,16 +66,13 @@ def _single_collector_lifecycle(
 def _execute_single_collector_group(  # noqa: C901 - lifecycle mutation boundaries stay inline
     values: Iterator[Any],
     node: GroupAggregatePhysicalNode,
-    hooks: CollectorGroupHooks,
+    execution_unsafe: Callable[[], bool],
 ) -> Iterator[dict[str, Any]]:
     """Group one arbitrary collector without allocating one-element program states."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
     program = node.aggregations.collectors
     collector = program.layout.collectors[0]
     output_name = program.layout.names[0]
     revision, initializer, step, done = _single_collector_lifecycle(collector)
-    instrumented = has_active_failpoints()
     groups: dict[Any, list[Any]] = {}
     multiple = len(node.keys) > 1
     iterator = iter(values)
@@ -93,10 +81,7 @@ def _execute_single_collector_group(  # noqa: C901 - lifecycle mutation boundari
     try:
         for row in iterator:
             key = select_key(row)
-            # Hashing may replace a hook just installed by key selection. Refresh
-            # after lookup so the cache does not extend that transient hook's life.
             try:
-                (hooks.namespace["hash"] if "hash" in hooks.namespace else hash)(key)  # noqa: SIM401
                 entry = dict_get(groups, key, None)
             except TypeError:
                 reraise_key_type_error(key, "group_by keys must be hashable")
@@ -122,11 +107,6 @@ def _execute_single_collector_group(  # noqa: C901 - lifecycle mutation boundari
                 dict_set(groups, key, entry)
                 live_revision = collector._lifecycle_revision
                 if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(
-                        collector
-                    )
-                if instrumented:
-                    hit("group.state.create.after")
                     revision, initializer, step, done = _single_collector_lifecycle(
                         collector
                     )
@@ -174,21 +154,18 @@ def _execute_single_collector_group(  # noqa: C901 - lifecycle mutation boundari
 def execute_collector_group(
     values: Iterator[Any],
     node: GroupAggregatePhysicalNode,
-    hooks: CollectorGroupHooks,
+    execution_unsafe: Callable[[], bool],
 ) -> Iterator[dict[str, Any]]:
     """Run live collector lifecycles while retaining compact first-seen group state."""
     program = node.aggregations.collectors
     if (
         program.single
-        and not hooks.execution_unsafe()
+        and not execution_unsafe()
         and _collector_lifecycle_is_static(program.layout.collectors[0])
     ):
-        yield from _execute_single_collector_group(values, node, hooks)
+        yield from _execute_single_collector_group(values, node, execution_unsafe)
         return
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
     groups: dict[Any, tuple[Any, Any]] = {}
-    instrumented = has_active_failpoints()
     multiple = len(node.keys) > 1
     iterator = iter(values)
     active_error: BaseException | None = None
@@ -196,15 +173,12 @@ def execute_collector_group(
         for row in iterator:
             key = node.select_key(row)
             try:
-                (hooks.namespace["hash"] if "hash" in hooks.namespace else hash)(key)  # noqa: SIM401
                 entry = dict_get(groups, key, None)
             except TypeError:
                 reraise_key_type_error(key, "group_by keys must be hashable")
             if entry is None:
                 state = program.initialize()
                 dict_set(groups, key, (key, state))
-                if instrumented:
-                    hit("group.state.create.after")
             else:
                 _first, state = entry
             program.step(state, row)

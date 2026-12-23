@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import builtins
-import sys
 from collections.abc import Callable, Iterator
 from typing import Any, Literal, cast
 
 from fpstreams.engine.execution.pairs import dictionary as _pair_dict
+from fpstreams.engine.execution.pairs.dictionary import _consume_opened_canonical
 from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
 from fpstreams.engine.planning.backends.pairs.i64_expression import (
@@ -16,12 +16,13 @@ from fpstreams.engine.planning.backends.pairs.i64_expression import (
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import (
-    _CANONICAL_RETAINED_SEQUENCE,
-    _CANONICAL_SOURCE_OPEN,
     Source,
 )
 from fpstreams.engine.planning.model.sync import FilterOp, Operation
-from fpstreams.engine.runtime.ownership.iterators import prepend_boundary
+from fpstreams.engine.runtime.ownership.iterators import (
+    close_iterators,
+    prepend_boundary,
+)
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.errors import DuplicateKeyError
 
@@ -117,7 +118,7 @@ def _consume_into_dict(  # noqa: C901 - policy-local loops avoid per-row dispatc
     return output
 
 
-def consume_pair_row_filter_to_dict(
+def consume_row_filter_to_dict(
     iterator: Iterator[Any],
     descriptor: PairFilterDescriptor,
     policy: DuplicatePolicy,
@@ -134,30 +135,13 @@ def _retained_pair_sequence(source: Source[Any]) -> list[Any] | tuple[Any, ...] 
     return cast(list[Any] | tuple[Any, ...], retained)
 
 
-def _consume_opened_canonical(
-    source: Iterator[Any],
-    operations: tuple[Operation, ...],
-    consumer: Any,
-    runtime: QueryRuntime,
-    open_operations: Callable[..., Any],
-) -> dict[Any, Any]:
-    """Resume a post-open decline without reopening a one-shot source."""
-    with open_operations(source, operations, runtime=runtime) as iterator:
-        return cast(dict[Any, Any], consumer(iterator))
-
-
-def try_consume_pair_row_filter_to_dict(
+def try_consume_row_filter_to_dict(
     physical: PhysicalPlan,
     pipeline: Pipeline | None,
     operations: tuple[Operation, ...],
     consumer: Any,
-    open_operations: Callable[..., Any],
 ) -> tuple[bool, dict[Any, Any] | None]:
     """Push one retained exact-i64 pair RowExpr into Rust, or decline before claiming."""
-    from fpstreams.engine.execution.pipelines.sync import (
-        open_operations as canonical_open_operations,
-    )
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
 
     if (
         physical.root is not None
@@ -171,10 +155,7 @@ def try_consume_pair_row_filter_to_dict(
         is not _CANONICAL_PAIR_DICT_CALL
         or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
         or consumer.policy not in ("first", "last")
-        or open_operations is not canonical_open_operations
         or _BUILTIN_TYPE(pipeline.source) is not Source
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
         or _BUILTIN_TYPE(operations) is not _BUILTIN_TUPLE
         or _BUILTIN_LEN(operations) != 1
         or _BUILTIN_TYPE(pipeline.operations) is not _BUILTIN_TUPLE
@@ -185,7 +166,6 @@ def try_consume_pair_row_filter_to_dict(
         or _BUILTIN_TYPE(descriptor := operation.predicate) is not PairFilterDescriptor
         or descriptor.target != "row"
         or not pair_i64_row_filter_expr_is_canonical(callback := descriptor.callback)
-        or has_active_failpoints()
     ):
         return False, None
     payload = physical.backend_payload
@@ -222,47 +202,9 @@ def try_consume_pair_row_filter_to_dict(
         source_iterator_owned = True
         active_error: BaseException | None = None
         try:
-            physical_module = sys.modules.get(
-                "fpstreams.engine.execution.pipelines.physical"
-            )
-            live_open_operations = (
-                None
-                if physical_module is None
-                else physical_module.__dict__.get("open_operations")
-            )
-            live_endpoint = getattr(
-                _native, "pair_i64_row_filter_to_dict_exact_prefix", None
-            )
-            live_instructions = lower_pair_i64_row_filter(callback)
-            if (
-                has_active_failpoints()
-                or physical.root is not None
-                or physical.parallel is not None
-                or physical.source is not pipeline.source
-                or _BUILTIN_TYPE(pipeline.engine) is not _BUILTIN_STR
-                or pipeline.engine != "auto"
-                or _BUILTIN_TYPE(consumer) is not _pair_dict.PairDictConsumer
-                or _pair_dict.PairDictConsumer.__dict__.get("__call__")
-                is not _CANONICAL_PAIR_DICT_CALL
-                or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
-                or consumer.policy not in ("first", "last")
-                or _BUILTIN_TYPE(operation) is not FilterOp
-                or _BUILTIN_TYPE(pipeline.operations) is not _BUILTIN_TUPLE
-                or _BUILTIN_LEN(pipeline.operations) != 1
-                or operation is not pipeline.operations[0]
-                or operation.negate is not False
-                or _BUILTIN_TYPE(operation.predicate) is not PairFilterDescriptor
-                or operation.predicate is not descriptor
-                or descriptor.target != "row"
-                or descriptor.callback is not callback
-                or live_instructions != instructions
-                or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-                or Source.__dict__.get("retained_sequence")
-                is not _CANONICAL_RETAINED_SEQUENCE
-                or live_open_operations is not canonical_open_operations
-                or live_endpoint is not endpoint
-                or _BUILTIN_TYPE(source_iterator)
-                not in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+            if _BUILTIN_TYPE(source_iterator) not in (
+                _LIST_ITERATOR_TYPE,
+                _TUPLE_ITERATOR_TYPE,
             ):
                 source_iterator_owned = False
                 return True, _consume_opened_canonical(
@@ -270,21 +212,6 @@ def try_consume_pair_row_filter_to_dict(
                     operations,
                     consumer,
                     runtime,
-                    cast(Callable[..., Any], live_open_operations),
-                )
-
-            live_retained = _retained_pair_sequence(pipeline.source)
-            if (
-                live_retained is not retained
-                or _BUILTIN_LEN(live_retained) < _PAIR_ROW_FILTER_MIN_ROWS
-            ):
-                source_iterator_owned = False
-                return True, _consume_opened_canonical(
-                    source_iterator,
-                    operations,
-                    consumer,
-                    runtime,
-                    canonical_open_operations,
                 )
 
             output: dict[Any, Any] = _BUILTIN_DICT()
@@ -301,12 +228,12 @@ def try_consume_pair_row_filter_to_dict(
                     operations,
                     consumer,
                     runtime,
-                    canonical_open_operations,
                 )
             first_incompatible, completed = native
             if completed:
                 return True, output
             remaining = prepend_boundary(first_incompatible, source_iterator)
+            source_iterator_owned = False
             try:
                 return True, _consume_into_dict(
                     output,
@@ -320,7 +247,5 @@ def try_consume_pair_row_filter_to_dict(
             active_error = error
             raise
         finally:
-            from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
-
             if source_iterator_owned:
                 close_iterators((source_iterator,), active_error=active_error)

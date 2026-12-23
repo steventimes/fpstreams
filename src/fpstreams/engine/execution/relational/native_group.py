@@ -13,7 +13,7 @@ from fpstreams.core.collecting.aggregation import (
     native_group_aggregation,
     project_count_aggregation,
 )
-from fpstreams.core.collecting.program import collector_program_fast_path_is_live
+from fpstreams.core.collecting.program import collector_fast_path_is_live
 from fpstreams.core.expressions.selectors import _normalize_direct_row_selector
 from fpstreams.engine.physical.relational import (
     CompositeCountSumSpec,
@@ -36,7 +36,6 @@ from fpstreams.engine.planning.backends.pairs.i64_expression import (
 class NativeGroupHooks:
     """Live owner proofs sampled at the existing native dispatch boundary."""
 
-    hash_replaced: Callable[[], bool]
     execution_unsafe: Callable[[], bool]
     retained_source: Callable[
         [GroupAggregatePhysicalNode], list[Any] | tuple[Any, ...] | None
@@ -45,7 +44,6 @@ class NativeGroupHooks:
     composite_keys_are_live: Callable[
         [GroupAggregatePhysicalNode, CompositeCountSumSpec], bool
     ]
-    pair_environment_is_pristine: Callable[[], bool]
 
 
 _SYS_MAXSIZE = _sys.maxsize
@@ -147,7 +145,6 @@ def _try_native_pair_i64_expr_group_sum(
         or node.keys[0] is not simple_sum.key_selector
         or node.select_key is not simple_sum.key_selector
         or simple_sum.select_value is not simple_sum.value_selector
-        or not hooks.pair_environment_is_pristine()
     ):
         return None
     key_program = lower_pair_i64_group_key(simple_sum.key_selector)
@@ -188,7 +185,6 @@ def _try_native_composite_group(
     if (
         _BUILTIN_TYPE(spec) is not CompositeCountSumSpec
         or _BUILTIN_TYPE(spec.key_selectors) is not _BUILTIN_TUPLE
-        or hooks.hash_replaced()
         or hooks.execution_unsafe()
     ):
         return None
@@ -204,7 +200,7 @@ def _try_native_composite_group(
     if (
         len(node.key_names) != 2
         or len(collectors) != 2
-        or not collector_program_fast_path_is_live(program)
+        or not collector_fast_path_is_live(program)
         or not all(
             hooks.collector_lifecycle_is_static(collector) for collector in collectors
         )
@@ -240,7 +236,7 @@ def _try_native_fixed_group(
 ) -> list[dict[str, Any]] | None:
     """Dispatch one exact fixed or generic lane shape through its optional ABI."""
     if isinstance(spec, NativeMultiI64GroupSpec):
-        if hooks.hash_replaced() or hooks.execution_unsafe():
+        if hooks.execution_unsafe():
             return None
         if spec.row_kind == "tuple":
             isize_min = -_SYS_MAXSIZE - 1
@@ -322,12 +318,6 @@ def _try_native_group_sum(  # noqa: C901 - guarded source and kernel dispatch
     hooks: NativeGroupHooks,
 ) -> list[dict[str, Any]] | None:
     """Run a guarded source-container scan or leave the source unopened for fallback."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    # Native kernels deliberately skip Python transition hooks. Instrumented
-    # runs must therefore enter the ordinary source/open execution path.
-    if has_active_failpoints():
-        return None
     fixed_spec = node.native_fixed_i64_group
     composite_spec = node.composite_count_sum
     pair_expr_spec = node.native_pair_i64_expr_sum

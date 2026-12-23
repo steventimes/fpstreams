@@ -984,7 +984,7 @@ def test_direct_materialization_preserves_callback_stop_iteration_exhaustion(
 
 
 @pytest.fixture
-def direct_python_filter_loop_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def direct_filter_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     """Exercise direct-loop semantics independently from the measured runtime gate."""
     from fpstreams.core.streams._terminals import structural as _flow_structural_list
 
@@ -1021,7 +1021,7 @@ def test_direct_python_filter_list_uses_only_the_supported_runtime(
 @pytest.mark.parametrize("container", [list, tuple], ids=["list", "tuple"])
 def test_direct_python_filter_list_preserves_rows_and_identity(
     monkeypatch: pytest.MonkeyPatch,
-    direct_python_filter_loop_enabled: None,
+    direct_filter_loop: None,
     engine: str,
     container: Callable[[Iterable[object]], Iterable[object]],
 ) -> None:
@@ -1049,7 +1049,7 @@ def test_direct_python_filter_list_preserves_rows_and_identity(
 
 
 def test_direct_python_filter_list_preserves_live_list_mutation(
-    direct_python_filter_loop_enabled: None,
+    direct_filter_loop: None,
 ) -> None:
     """The direct sink consumes the same live list iterator as CPython filter."""
 
@@ -1070,7 +1070,7 @@ def test_direct_python_filter_list_preserves_live_list_mutation(
 @pytest.mark.parametrize("boundary", ["callback", "truth"])
 def test_direct_python_filter_list_preserves_filter_stop_iteration_prefix(
     boundary: str,
-    direct_python_filter_loop_enabled: None,
+    direct_filter_loop: None,
 ) -> None:
     """Predicate and truth-test exhaustion complete with CPython filter's retained prefix."""
     exhausted = StopIteration(f"{boundary} stopped")
@@ -1090,7 +1090,7 @@ def test_direct_python_filter_list_preserves_filter_stop_iteration_prefix(
 
 
 def test_direct_python_filter_list_clears_partial_output_on_error(
-    direct_python_filter_loop_enabled: None,
+    direct_filter_loop: None,
 ) -> None:
     """A callback failure releases already accepted values before propagating unchanged."""
     import gc
@@ -1122,7 +1122,7 @@ def test_direct_python_filter_list_clears_partial_output_on_error(
 
 def test_direct_python_filter_list_rechecks_predicate_after_source_open(
     monkeypatch: pytest.MonkeyPatch,
-    direct_python_filter_loop_enabled: None,
+    direct_filter_loop: None,
 ) -> None:
     """A source-time operation mutation deopts before invoking the stale predicate."""
     import builtins
@@ -1151,7 +1151,7 @@ def test_direct_python_filter_list_rechecks_predicate_after_source_open(
 
 def test_direct_python_filter_list_rechecks_retained_size_after_open(
     monkeypatch: pytest.MonkeyPatch,
-    direct_python_filter_loop_enabled: None,
+    direct_filter_loop: None,
 ) -> None:
     """An opener mutation deopts on the same live list iterator without losing appended rows."""
     import builtins

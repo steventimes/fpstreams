@@ -5,7 +5,7 @@ from __future__ import annotations
 import operator
 import os
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, TextIO
@@ -44,7 +44,7 @@ def validate_max_record_bytes(value: int | None) -> int | None:
 
 
 @contextmanager
-def _closing_output_writer(writer: TextIO) -> Iterator[TextIO]:
+def _closing_output_writer(writer: TextIO) -> Generator[TextIO, None, None]:
     """Close an owned text writer while retaining any active export failure."""
     from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 
@@ -55,7 +55,7 @@ def _closing_output_writer(writer: TextIO) -> Iterator[TextIO]:
 @contextmanager
 def atomic_output_path(
     target: str | os.PathLike[str], *, if_exists: Literal["replace", "error"]
-) -> Iterator[Path]:
+) -> Generator[Path, None, None]:
     """Publish a closed, same-directory temporary file without following symlinks.
 
     The caller owns the writer and must close it before leaving the context.
@@ -168,7 +168,7 @@ def output_path(
     *,
     atomic: bool,
     if_exists: Literal["replace", "error"],
-) -> Iterator[str | os.PathLike[str]]:
+) -> Generator[str | os.PathLike[str], None, None]:
     """Choose explicit atomic publication or preserve the existing direct path."""
     if atomic:
         with atomic_output_path(target, if_exists=if_exists) as temporary:

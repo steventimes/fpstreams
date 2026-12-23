@@ -199,12 +199,11 @@ class RowsIOMixin(Generic[T]):
         Returns:
             A field-to-list mapping with one aligned entry for every consumed row.
         """
-        from fpstreams.data.tabular.rows import Rows, _row_iteration_is_current
+        from fpstreams.data.tabular.rows import Rows
 
         direct_flow = (
             type(self) is Rows
             and type(self._flow) is Flow
-            and _row_iteration_is_current()
         )
         if not direct_flow:
             iterator = iter(self)
@@ -243,20 +242,15 @@ class RowsIOMixin(Generic[T]):
                 guarded_numpy_identity_source,
                 numpy_identity_columns,
             )
-            from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
             if isinstance(descriptor, NumpyRowSource):
                 guarded = guarded_numpy_identity_source(pipeline.source)
                 if guarded is None:
                     return collect_rows()
                 opened = pipeline.source.open_native(NumpyRowSource)
-                hit("source.open.after")
                 return numpy_identity_columns(opened)
 
             from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 
-            if has_active_failpoints():
-                return collect_rows()
             if (
                 isinstance(descriptor, ArrowBatchSource)
                 and descriptor.materialized_data is not None
@@ -331,8 +325,6 @@ class RowsIOMixin(Generic[T]):
                 and not pipeline.operations
                 and isinstance(pipeline.source.native_data, NumpyRowSource)
             ):
-                from fpstreams.engine.runtime.failpoints import hit
-
                 guarded = guarded_numpy_identity_source(
                     pipeline.source,
                     observers=False,
@@ -340,7 +332,6 @@ class RowsIOMixin(Generic[T]):
                 )
                 if guarded is not None:
                     descriptor = pipeline.source.open_native(NumpyRowSource)
-                    hit("source.open.after")
                     return numpy_identity_array(
                         np,
                         descriptor,
@@ -384,12 +375,11 @@ class RowsIOMixin(Generic[T]):
         )
 
         def batches() -> Iterator[Any]:
-            from fpstreams.data.tabular.rows import Rows, _row_iteration_is_current
+            from fpstreams.data.tabular.rows import Rows
 
             if (
                 type(self) is Rows
                 and type(self._flow) is Flow
-                and _row_iteration_is_current()
             ):
                 try:
                     pipeline = self._flow._pipeline
@@ -443,8 +433,6 @@ class RowsIOMixin(Generic[T]):
                 guarded_numpy_identity_source,
                 numpy_identity_arrow_table,
             )
-            from fpstreams.engine.runtime.failpoints import hit
-
             descriptor = pipeline.source.native_data
             if (
                 isinstance(descriptor, NumpyRowSource)
@@ -452,7 +440,6 @@ class RowsIOMixin(Generic[T]):
             ):
                 pa, _dataset, _parquet = _arrow_modules()
                 opened = pipeline.source.open_native(NumpyRowSource)
-                hit("source.open.after")
                 return numpy_identity_arrow_table(pa, opened, batch_size=size)
         if schema is None and pipeline is not None:
             from fpstreams.engine.execution.arrow import try_arrow_table
@@ -480,16 +467,13 @@ class RowsIOMixin(Generic[T]):
             and not pipeline.operations
         ):
             from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-            from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
             descriptor = pipeline.source.native_data
             pa, _dataset, _parquet = _arrow_modules()
             # PyArrow 25 does not close the Python iterable held by ``from_batches`` when
             # RecordBatchReader.close() is called. Restrict lazy export to inputs whose
             # abandonment cannot leave an external reader, file, or callback source open.
             if (
-                not has_active_failpoints()
-                and isinstance(descriptor, ArrowBatchSource)
+                isinstance(descriptor, ArrowBatchSource)
                 and descriptor.kind in {"table", "record_batch"}
                 and isinstance(descriptor.materialized_data, (pa.Table, pa.RecordBatch))
                 and descriptor.schema_hint is not None
@@ -512,8 +496,7 @@ class RowsIOMixin(Generic[T]):
                     _close(reader)
                     raise
             if (
-                not has_active_failpoints()
-                and requested_schema is None
+                requested_schema is None
                 and type(descriptor) in {list, tuple}
             ):
                 opened = iter(self.arrow_batches())

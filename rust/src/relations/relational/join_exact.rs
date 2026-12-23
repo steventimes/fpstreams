@@ -177,7 +177,7 @@ fn validate_exact_dict_schema(
     } else {
         None
     };
-    let mut canonical_field_objects = true;
+    let mut fields_use_schema_objects = true;
     let mut position = 0;
     let mut field = core::ptr::null_mut();
     let mut field_value = core::ptr::null_mut();
@@ -198,7 +198,7 @@ fn validate_exact_dict_schema(
             };
             let expected_field = expected_field.bind(py).as_ptr();
             if field != expected_field {
-                canonical_field_objects = false;
+                fields_use_schema_objects = false;
                 if !exact_string_equal(py, field, expected_field)? {
                     return Ok(None);
                 }
@@ -230,7 +230,7 @@ fn validate_exact_dict_schema(
         };
         selected_value = found;
     }
-    Ok(Some((selected_value, canonical_field_objects)))
+    Ok(Some((selected_value, fields_use_schema_objects)))
 }
 
 /// Copy one exact row coherently, then validate and select from the private snapshot.
@@ -270,7 +270,7 @@ pub(super) fn snapshot_exact_join_row(
     let key = with_critical_section(
         snapshot.as_any(),
         || -> PyResult<Option<(i64, bool)>> {
-            let Some((key_object, canonical_field_objects)) = validate_exact_dict_schema(
+            let Some((key_object, fields_use_schema_objects)) = validate_exact_dict_schema(
                 py,
                 snapshot_ptr,
                 key_field,
@@ -281,10 +281,12 @@ pub(super) fn snapshot_exact_join_row(
             let Some(key) = exact_i64(py, key_object)? else {
                 return Ok(None);
             };
-            Ok(Some((key, canonical_field_objects)))
+            Ok(Some((key, fields_use_schema_objects)))
         }
     )?;
-    Ok(key.map(|(key, canonical_field_objects)| (snapshot.unbind(), key, canonical_field_objects)))
+    Ok(key.map(|(key, fields_use_schema_objects)| {
+        (snapshot.unbind(), key, fields_use_schema_objects)
+    }))
 }
 
 /// Return one exact row's current bounded width without invoking mapping protocols.

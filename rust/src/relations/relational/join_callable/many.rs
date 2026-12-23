@@ -88,7 +88,7 @@ fn run_hashable_many_records<const DIRECT_FIELDS: bool>(
         &record_capabilities.record_types
     )?;
     let namedtuple = standard_namedtuple_snapshot_capability(record_adapters.preflighted.bind(py))?;
-    let mut can_collapse_right_lookup = true;
+    let mut can_combine_right_lookups = true;
     let mut right_columns = Vec::new();
     right_columns
         .try_reserve(RECORD_JOIN_MAX_FIELDS.min(right_count))
@@ -120,7 +120,7 @@ fn run_hashable_many_records<const DIRECT_FIELDS: bool>(
             namedtuple.as_ref()
         )?;
         if !snapshot.trusted {
-            can_collapse_right_lookup = false;
+            can_combine_right_lookups = false;
         }
         let record = snapshot.record;
         // Callable selectors do not consume the direct-field fallback flag. Preserve the second
@@ -139,7 +139,7 @@ fn run_hashable_many_records<const DIRECT_FIELDS: bool>(
             &record,
             &mut right_columns,
             &seen_columns,
-            &mut can_collapse_right_lookup,
+            &mut can_combine_right_lookups,
             &mut right_schema_cache,
             py
         )?;
@@ -168,7 +168,7 @@ fn run_hashable_many_records<const DIRECT_FIELDS: bool>(
         right_codes.push(code);
         right_records.push(record);
     }
-    let bulk_merge_right_field_count = right_schema_cache.identity_homogeneous_field_count();
+    let bulk_right_field_count = right_schema_cache.identity_homogeneous_field_count();
     let (group_offsets, right_positions) = factorized_right_positions(&right_codes, &group_counts)?;
 
     let mut joined = Vec::new();
@@ -262,7 +262,7 @@ fn run_hashable_many_records<const DIRECT_FIELDS: bool>(
             let cached = target_cache
                 .as_ref()
                 .expect("a cache hit requires a retained target plan");
-            bulk_merge_right_field_count
+            bulk_right_field_count
                 .filter(|field_count| *field_count == cached.plan.len())
                 .and(cached.bulk_merge_suffix_prefix)
                 .filter(|_| left_snapshot_trusted)
@@ -293,7 +293,7 @@ fn run_hashable_many_records<const DIRECT_FIELDS: bool>(
                     right_records[right_position].bind(py),
                     &targets,
                     shared_names,
-                    can_collapse_right_lookup,
+                    can_combine_right_lookups,
                     py
                 )?;
             }

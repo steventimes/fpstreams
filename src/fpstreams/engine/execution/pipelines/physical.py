@@ -6,13 +6,13 @@ from collections.abc import Callable, Generator, Iterator
 from types import FunctionType
 from typing import Any, Literal, TypeVar, cast
 
-from fpstreams.core.expressions.typed_ir import ExpressionSource
+from fpstreams.core.expressions.lowering import ExpressionSource
 from fpstreams.engine.execution import execute
 from fpstreams.engine.execution.pairs.dictionary import (
     PairDictConsumer,
-    consume_pair_filter_to_dict,
-    consume_pair_map_to_dict,
-    consume_pair_side_filter_to_dict,
+    consume_filter_to_dict,
+    consume_map_to_dict,
+    consume_side_filter_to_dict,
     is_canonical_pair_dict_consumer,
 )
 from fpstreams.engine.execution.pipelines.sync import (
@@ -141,38 +141,35 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
     pair_consumer = consumer if type(consumer) is PairDictConsumer else None
     if pair_consumer is not None and pipeline is not None and plan.root is None:
         from fpstreams.engine.execution.pairs.dictionary import (
-            try_consume_pair_unique_to_dict,
-            try_consume_pair_value_filter_to_dict,
+            try_consume_unique_to_dict,
+            try_consume_value_filter_to_dict,
         )
         from fpstreams.engine.execution.pairs.row_filter import (
-            try_consume_pair_row_filter_to_dict,
+            try_consume_row_filter_to_dict,
         )
 
         operations = operations_from_physical_nodes(plan.nodes)
-        handled, result = try_consume_pair_unique_to_dict(
+        handled, result = try_consume_unique_to_dict(
             plan,
             pipeline,
             operations,
             pair_consumer,
-            open_operations,
         )
         if handled:
             return cast(R, result)
-        handled, result = try_consume_pair_row_filter_to_dict(
+        handled, result = try_consume_row_filter_to_dict(
             plan,
             pipeline,
             operations,
             pair_consumer,
-            open_operations,
         )
         if handled:
             return cast(R, result)
-        handled, result = try_consume_pair_value_filter_to_dict(
+        handled, result = try_consume_value_filter_to_dict(
             plan,
             pipeline,
             operations,
             pair_consumer,
-            open_operations,
         )
         if handled:
             return cast(R, result)
@@ -182,15 +179,14 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
         try:
             operations = operations_from_physical_nodes(plan.nodes)
             from fpstreams.engine.execution.pairs.dictionary import (
-                prepare_pair_value_map_to_dict,
+                prepare_value_map_to_dict,
             )
 
-            pair_value_map_snapshot = prepare_pair_value_map_to_dict(
+            value_map_snapshot = prepare_value_map_to_dict(
                 plan,
                 pipeline,
                 operations,
                 pair_consumer,
-                open_operations,
             )
             try:
                 source_iterator = plan.source.open()
@@ -207,35 +203,32 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                     PairFilterDescriptor,
                     PairMapDescriptor,
                 )
-                from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
                 tail = operations[-1]
-                if not has_active_failpoints():
-                    if (
-                        type(tail) is MapOp
-                        and type(tail.function) is PairMapDescriptor
-                        and (
-                            tail.function.side in {"key", "value"}
-                            or (
-                                tail.function.side == "pair"
-                                and pair_consumer.policy in {"first", "last"}
-                            )
+                if (
+                    type(tail) is MapOp
+                    and type(tail.function) is PairMapDescriptor
+                    and (
+                        tail.function.side in {"key", "value"}
+                        or (
+                            tail.function.side == "pair"
+                            and pair_consumer.policy in {"first", "last"}
                         )
-                    ):
-                        pair_map = tail.function
-                    elif (
-                        type(tail) is FilterOp
-                        and type(tail.predicate) is PairFilterDescriptor
-                        and (
-                            tail.predicate.target in {"pair", "row"}
-                            or (
-                                tail.predicate.target in {"key", "value"}
-                                and pair_consumer.policy in {"first", "last"}
-                            )
+                    )
+                ):
+                    pair_map = tail.function
+                elif (
+                    type(tail) is FilterOp
+                    and type(tail.predicate) is PairFilterDescriptor
+                    and (
+                        tail.predicate.target in {"pair", "row"}
+                        or (
+                            tail.predicate.target in {"key", "value"}
+                            and pair_consumer.policy in {"first", "last"}
                         )
-                        and tail.negate is False
-                    ):
-                        pair_filter = tail.predicate
+                    )
+                    and tail.negate is False
+                ):
+                    pair_filter = tail.predicate
             prefix = (
                 operations[:-1]
                 if pair_map is not None or pair_filter is not None
@@ -244,35 +237,30 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
             with open_operations(source_iterator, prefix, runtime=runtime) as iterator:
                 if pair_map is not None and pair_consumer is not None:
                     from fpstreams.engine.execution.pairs.dictionary import (
-                        try_consume_pair_value_map_to_dict_opened,
+                        try_consume_value_map_to_dict_opened,
                     )
 
-                    handled, mapped = try_consume_pair_value_map_to_dict_opened(
-                        plan,
-                        pipeline,
-                        operations,
-                        pair_consumer,
-                        pair_map,
+                    handled, mapped = try_consume_value_map_to_dict_opened(
                         iterator,
-                        pair_value_map_snapshot,
+                        value_map_snapshot,
                     )
                     if handled:
                         return cast(R, mapped)
                     return cast(
                         R,
-                        consume_pair_map_to_dict(
+                        consume_map_to_dict(
                             iterator, pair_map, pair_consumer.policy
                         ),
                     )
                 if pair_filter is not None and pair_consumer is not None:
                     if pair_filter.target == "row":
                         from fpstreams.engine.execution.pairs.row_filter import (
-                            consume_pair_row_filter_to_dict,
+                            consume_row_filter_to_dict,
                         )
 
                         return cast(
                             R,
-                            consume_pair_row_filter_to_dict(
+                            consume_row_filter_to_dict(
                                 iterator,
                                 pair_filter,
                                 pair_consumer.policy,
@@ -281,13 +269,13 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                     return cast(
                         R,
                         (
-                            consume_pair_filter_to_dict(
+                            consume_filter_to_dict(
                                 iterator,
                                 pair_filter,
                                 pair_consumer.policy,
                             )
                             if pair_filter.target == "pair"
-                            else consume_pair_side_filter_to_dict(
+                            else consume_side_filter_to_dict(
                                 iterator,
                                 pair_filter,
                                 cast(Literal["first", "last"], pair_consumer.policy),
@@ -342,11 +330,11 @@ def execute_physical(
             and isinstance(node := plan.nodes[0], SortPhysicalNode)
             and node.strategy is SortStrategy.ARROW_STABLE
         ):
-            from fpstreams.engine.execution.arrow import try_retained_arrow_stable_sort
+            from fpstreams.engine.execution.arrow import try_retained_stable_sort
 
-            arrow_sorted = try_retained_arrow_stable_sort(plan)
-            if arrow_sorted is not None:
-                yield from arrow_sorted
+            sorted_rows = try_retained_stable_sort(plan)
+            if sorted_rows is not None:
+                yield from sorted_rows
                 return
         if payload is None or (
             payload.native_decision is not None

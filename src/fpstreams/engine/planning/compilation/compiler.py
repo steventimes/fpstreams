@@ -8,7 +8,7 @@ from typing import Any
 from fpstreams.core.collecting.aggregate_program import native_mean_only
 from fpstreams.core.expressions.program import ExprProgram, compile_expression
 from fpstreams.core.expressions.selectors import _direct_field
-from fpstreams.core.expressions.typed_ir import (
+from fpstreams.core.expressions.lowering import (
     Effect,
     ExpressionSource,
     lower_expression,
@@ -415,14 +415,11 @@ def _compile_node(
     index: int, operation: Operation
 ) -> RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode:
     """Compile only analyzable map/filter expressions; preserve opaque callbacks as barriers."""
-    from fpstreams.engine.runtime.failpoints import hit
-
     if isinstance(operation, (MapOp, FilterOp)):
         candidate = (
             operation.function if isinstance(operation, MapOp) else operation.predicate
         )
         try:
-            hit("expression.guard.before")
             expression = lower_expression(candidate)
         except TypeError:
             pass
@@ -453,7 +450,6 @@ def _compile_node(
                     program,
                     fingerprint,
                 )
-                hit("backend.convert.after")
                 return node
     if isinstance(operation, SortOp):
         if operation.buffer_size is None:

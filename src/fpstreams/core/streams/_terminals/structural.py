@@ -193,7 +193,6 @@ def _try_direct_i64_expr_filter_list(
         direct_i64_filter_list_endpoint,
         direct_i64_filter_list_expression,
     )
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
     from fpstreams.engine.runtime.report import _record_direct_strategy
 
     if (
@@ -201,7 +200,6 @@ def _try_direct_i64_expr_filter_list(
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine != "auto"
-        or has_active_failpoints()
     ):
         return False, None
 
@@ -253,7 +251,6 @@ def _try_direct_i64_expr_filter_list(
         or pipeline.operations[0] is not logical
         or logical.predicate is not predicate
         or _retained_sequence(pipeline.source) is not exact_source
-        or has_active_failpoints()
     ):
         return False, None
     output = endpoint(exact_source, instructions, logical.negate)
@@ -275,15 +272,12 @@ def _try_direct_python_filter_list(
     pipeline: Pipeline | None,
 ) -> tuple[bool, list[Any] | None]:
     """Collect one exact Python function filter from a retained builtin sequence."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         physical.root is not None
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine == "native"
         or not _CPYTHON_312_DIRECT_FILTER_LOOP
-        or has_active_failpoints()
     ):
         return False, None
 
@@ -331,7 +325,6 @@ def _try_direct_python_filter_list(
                 and _BUILTIN_LEN(source) == source_size
                 and _BUILTIN_TYPE(source_iterator)
                 in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
-                and not has_active_failpoints()
             )
             if not direct:
                 with open_operations(
@@ -391,7 +384,6 @@ def _try_direct_rows_filter_list(
     pipeline: Pipeline | None,
 ) -> tuple[bool, list[Any] | None]:
     """Drain one large closed RowExpr filter over an exact retained container."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
     from fpstreams.engine.runtime.report import _record_direct_strategy
 
     if (
@@ -399,7 +391,6 @@ def _try_direct_rows_filter_list(
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine != "auto"
-        or has_active_failpoints()
     ):
         return False, None
     logical = _single_nonnegated_filter(pipeline.operations)
@@ -443,7 +434,6 @@ def _try_direct_rows_filter_list(
                 and _BUILTIN_LEN(source) == source_size
                 and _BUILTIN_TYPE(source_iterator)
                 in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
-                and not has_active_failpoints()
             )
             if direct:
                 exact_first, native_first_row = _first_row_filter_shape(source)
@@ -573,14 +563,11 @@ def _try_direct_flat_map_list(
 ) -> tuple[bool, list[Any] | None]:
     """Drain one flat-map into a list without an intermediate generator layer."""
     from fpstreams.data.tabular.rows import _materialized_row_appender
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         physical.root is not None
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine != "auto"
-        or has_active_failpoints()
     ):
         return False, None
     operations = operations_from_physical_nodes(physical.nodes)
@@ -611,11 +598,7 @@ def _try_direct_flat_map_list(
 
         with closing_iterators(locally_owned_source()):
             try:
-                if has_active_failpoints():
-                    closed_by_context = True
-                    with open_operations(source_iterator, operations) as iterator:
-                        output.extend(iterator)
-                elif append_materialized is not None:
+                if append_materialized is not None:
                     append_materialized(output, source_iterator)
                 else:
                     _append_flat_map_values(output, source_iterator, operation.function)
@@ -633,14 +616,11 @@ def _try_direct_scan_list(
     pipeline: Pipeline | None,
 ) -> tuple[bool, list[Any] | None]:
     """Accumulate one Python scan directly into its list terminal."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         physical.root is not None
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine != "auto"
-        or has_active_failpoints()
     ):
         return False, None
     operations = operations_from_physical_nodes(physical.nodes)
@@ -663,19 +643,6 @@ def _try_direct_scan_list(
             source_iterator = pipeline.source.open()
         except StopIteration as error:
             raise RuntimeError("generator raised StopIteration") from error
-        if has_active_failpoints():
-            with open_operations(
-                source_iterator,
-                operations,
-                runtime=runtime,
-            ) as iterator:
-                try:
-                    output.extend(iterator)
-                except BaseException:
-                    output.clear()
-                    raise
-            return True, output
-
         state = operation.initial
         function = operation.function
         with closing_iterators((source_iterator,)):
@@ -712,14 +679,11 @@ def _try_direct_rows_unnest_list(
 ) -> tuple[bool, list[Any] | None]:
     """Materialize one owned unnest transform directly over a retained sequence."""
     from fpstreams.data.tabular.rows import _materialized_unnest_appender
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         physical.root is not None
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine != "auto"
-        or has_active_failpoints()
     ):
         return False, None
     source = _retained_sequence(pipeline.source)
@@ -759,7 +723,7 @@ def _try_direct_rows_unnest_list(
 
         with closing_iterators(locally_owned_source()):
             try:
-                if has_active_failpoints() or _BUILTIN_TYPE(source_iterator) not in (
+                if _BUILTIN_TYPE(source_iterator) not in (
                     _LIST_ITERATOR_TYPE,
                     _TUPLE_ITERATOR_TYPE,
                 ):
@@ -784,7 +748,6 @@ def _try_direct_rows_select_list(
 ) -> tuple[bool, list[Any] | None]:
     """Project one retained direct-field Rows stage in a single guarded native traversal."""
     from fpstreams.data.tabular.rows import _materialized_select_spec
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
     from fpstreams.engine.runtime.report import _record_direct_strategy
     from fpstreams.errors import SelectionError
 
@@ -793,7 +756,6 @@ def _try_direct_rows_select_list(
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine != "auto"
-        or has_active_failpoints()
     ):
         return False, None
     source = _retained_sequence(pipeline.source)
@@ -849,7 +811,7 @@ def _try_direct_rows_select_list(
             source_iterator = pipeline.source.open()
             with closing_iterators((source_iterator,)):
                 native: tuple[Any | None, bool] | None = None
-                if not has_active_failpoints() and _BUILTIN_TYPE(source_iterator) in (
+                if _BUILTIN_TYPE(source_iterator) in (
                     _LIST_ITERATOR_TYPE,
                     _TUPLE_ITERATOR_TYPE,
                 ):
@@ -905,8 +867,6 @@ def _retained_grouping_operation(
     pipeline: Pipeline | None,
 ) -> tuple[list[Any] | tuple[Any, ...] | range, ChunkOp | WindowOp] | None:
     """Return one callback-free grouping operation over an exact retained sequence."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     payload = physical.backend_payload
     python_selected = payload is not None and (
         payload.arrow_prefix is None
@@ -917,7 +877,6 @@ def _retained_grouping_operation(
         physical.root is not None
         or pipeline is None
         or physical.parallel is not None
-        or has_active_failpoints()
         or not python_selected
     ):
         return None
@@ -975,14 +934,11 @@ def try_direct_retained_sequence_window(
     target: str,
 ) -> tuple[bool, Any | None]:
     """Fold a pure bounds chain into one exact built-in sequence slice."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         physical.root is not None
         or pipeline is None
         or physical.parallel is not None
         or pipeline.engine == "native"
-        or has_active_failpoints()
         or target not in {"list", "tuple"}
         or not pipeline.operations
     ):

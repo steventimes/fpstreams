@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import builtins
-import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from math import copysign
 from typing import Any, Literal, cast
 
-from fpstreams.core.expressions import scalar as _scalar_expressions
 from fpstreams.core.expressions.scalar import (
     _OPCODES,
     _UNARY_OPCODES,
@@ -20,6 +18,7 @@ from fpstreams.core.expressions.scalar import (
     _compile_scalar_callable,
 )
 from fpstreams.engine.execution.pipelines import sync_ops as _sync_ops
+from fpstreams.engine.execution.pipelines.sync import open_operations
 from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.pairs import (
     PAIR_KEY_SELECTOR,
@@ -28,12 +27,13 @@ from fpstreams.engine.planning.backends.pairs import (
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import (
-    _CANONICAL_RETAINED_SEQUENCE,
-    _CANONICAL_SOURCE_OPEN,
     Source,
 )
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation, UniqueOp
-from fpstreams.engine.runtime.ownership.iterators import prepend_boundary
+from fpstreams.engine.runtime.ownership.iterators import (
+    close_iterators,
+    prepend_boundary,
+)
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.errors import DuplicateKeyError
 
@@ -59,14 +59,6 @@ _I64_MAX = (1 << 63) - 1
 _F64_EXACT_INT_MAX = (1 << 1024) - (1 << 971) + (1 << 970) - 1
 _PAIR_UNIQUE_PREFIX_SAMPLE = 128
 _PAIR_UNIQUE_SPREAD_SAMPLE = 128
-_CANONICAL_UNIQUE_HANDLER = _sync_ops.OPERATION_HANDLERS[UniqueOp]
-_CANONICAL_EXPR_NATIVE_INSTRUCTIONS = Expr.native_instructions
-_CANONICAL_EXPR_PYTHON_EVALUATOR = Expr._python_evaluator
-_CANONICAL_FEXPR_NATIVE_INSTRUCTIONS = FExpr.native_instructions
-_CANONICAL_FEXPR_PYTHON_EVALUATOR = FExpr._python_evaluator
-_CANONICAL_COMPILE_INT_EVALUATOR = _compile_int_evaluator
-_CANONICAL_COMPILE_FLOAT_EVALUATOR = _compile_float_evaluator
-_CANONICAL_COMPILE_SCALAR_CALLABLE = _compile_scalar_callable
 _PAIR_I64_FILTER_OPCODES = frozenset(_OPCODES.values()) - {_OPCODES["truediv"]}
 _PAIR_F64_FILTER_OPCODES = frozenset(_OPCODES.values()) - {
     _OPCODES["floordiv"],
@@ -130,9 +122,6 @@ class PairDictConsumer:
         return result
 
 
-_CANONICAL_PAIR_DICT_CALL = PairDictConsumer.__call__
-
-
 def is_canonical_pair_dict_consumer(consumer: object) -> bool:
     """Return whether a tail fusion can safely bypass the live consumer call."""
     if type(consumer) is not PairDictConsumer:
@@ -142,7 +131,7 @@ def is_canonical_pair_dict_consumer(consumer: object) -> bool:
         return False
     if policy not in ("error", "first", "last"):
         return False
-    return PairDictConsumer.__dict__.get("__call__") is _CANONICAL_PAIR_DICT_CALL
+    return True
 
 
 def _sample_high_cardinality_pairs(source: list[Any] | tuple[Any, ...]) -> bool:
@@ -193,9 +182,6 @@ def _sample_high_cardinality_pairs(source: list[Any] | tuple[Any, ...]) -> bool:
         sampled += 1
 
     return _BUILTIN_LEN(keys) * 4 >= sampled * 3
-
-
-_CANONICAL_SAMPLE_HIGH_CARDINALITY_PAIRS = _sample_high_cardinality_pairs
 
 
 def _seeded_pair_unique(
@@ -269,26 +255,19 @@ def _consume_opened_canonical(
     operations: tuple[Operation, ...],
     consumer: PairDictConsumer,
     runtime: QueryRuntime,
-    open_operations: Callable[..., Any],
 ) -> dict[Any, Any]:
-    """Finish a post-open guard failure without opening the retained source twice."""
+    """Resume canonical operations on an already-opened source iterator."""
     with open_operations(source, operations, runtime=runtime) as iterator:
         return consumer(iterator)
 
 
-def try_consume_pair_unique_to_dict(
+def try_consume_unique_to_dict(
     physical: PhysicalPlan,
     pipeline: Pipeline | None,
     operations: tuple[Operation, ...],
     consumer: PairDictConsumer,
-    open_operations: Callable[..., Any],
 ) -> tuple[bool, dict[Any, Any] | None]:
     """Adaptively push a retained high-cardinality unique-pair terminal into Rust."""
-    from fpstreams.engine.execution.pipelines.sync import (
-        open_operations as canonical_open_operations,
-    )
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         physical.root is not None
         or pipeline is None
@@ -297,19 +276,14 @@ def try_consume_pair_unique_to_dict(
         or pipeline.engine != "auto"
         or physical.source is not pipeline.source
         or _BUILTIN_TYPE(consumer) is not PairDictConsumer
-        or PairDictConsumer.__dict__.get("__call__") is not _CANONICAL_PAIR_DICT_CALL
         or _BUILTIN_TYPE(consumer.policy) is not _BUILTIN_STR
         or consumer.policy not in ("error", "first", "last")
-        or open_operations is not canonical_open_operations
         or _BUILTIN_TYPE(pipeline.source) is not Source
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
         or _BUILTIN_TYPE(operations) is not _BUILTIN_TUPLE
         or _BUILTIN_LEN(operations) != 1
         or _BUILTIN_TYPE(operation := operations[0]) is not UniqueOp
         or operation is not pipeline.operations[0]
         or operation.key is not PAIR_KEY_SELECTOR
-        or _sync_ops.OPERATION_HANDLERS.get(UniqueOp) is not _CANONICAL_UNIQUE_HANDLER
     ):
         return False, None
     payload = physical.backend_payload
@@ -326,8 +300,7 @@ def try_consume_pair_unique_to_dict(
     source_values = cast(list[Any] | tuple[Any, ...], retained)
     if (
         _BUILTIN_LEN(source_values) < _PAIR_UNIQUE_MIN_ROWS
-        or has_active_failpoints()
-        or not _CANONICAL_SAMPLE_HIGH_CARDINALITY_PAIRS(source_values)
+        or not _sample_high_cardinality_pairs(source_values)
     ):
         return False, None
 
@@ -354,36 +327,9 @@ def try_consume_pair_unique_to_dict(
         source_iterator_owned = True
         active_error: BaseException | None = None
         try:
-            physical_module = sys.modules.get(
-                "fpstreams.engine.execution.pipelines.physical"
-            )
-            live_open_operations = (
-                None
-                if physical_module is None
-                else physical_module.__dict__.get("open_operations")
-            )
-            live_endpoint = getattr(_native, "pair_unique_exact_prefix", None)
-            if (
-                has_active_failpoints()
-                or _BUILTIN_TYPE(consumer) is not PairDictConsumer
-                or PairDictConsumer.__dict__.get("__call__")
-                is not _CANONICAL_PAIR_DICT_CALL
-                or _BUILTIN_TYPE(consumer.policy) is not _BUILTIN_STR
-                or consumer.policy not in ("error", "first", "last")
-                or _sync_ops.OPERATION_HANDLERS.get(UniqueOp)
-                is not _CANONICAL_UNIQUE_HANDLER
-                or _BUILTIN_TYPE(operation) is not UniqueOp
-                or _BUILTIN_LEN(pipeline.operations) != 1
-                or operation is not pipeline.operations[0]
-                or operation.key is not PAIR_KEY_SELECTOR
-                or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-                or Source.__dict__.get("retained_sequence")
-                is not _CANONICAL_RETAINED_SEQUENCE
-                or live_open_operations is not canonical_open_operations
-                or live_endpoint is not endpoint
-                or _BUILTIN_TYPE(source_iterator)
-                not in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
-                or not _CANONICAL_SAMPLE_HIGH_CARDINALITY_PAIRS(source_values)
+            if _BUILTIN_TYPE(source_iterator) not in (
+                _LIST_ITERATOR_TYPE,
+                _TUPLE_ITERATOR_TYPE,
             ):
                 source_iterator_owned = False
                 return True, _consume_opened_canonical(
@@ -391,7 +337,6 @@ def try_consume_pair_unique_to_dict(
                     operations,
                     consumer,
                     runtime,
-                    cast(Callable[..., Any], live_open_operations),
                 )
 
             output: dict[Any, Any] = _BUILTIN_DICT()
@@ -403,12 +348,12 @@ def try_consume_pair_unique_to_dict(
                     operations,
                     consumer,
                     runtime,
-                    canonical_open_operations,
                 )
             first_incompatible, completed = native
             if completed:
                 return True, output
             remaining = prepend_boundary(first_incompatible, source_iterator)
+            source_iterator_owned = False
             try:
                 return True, _consume_unique_suffix_into_dict(
                     output, remaining, consumer.policy
@@ -419,13 +364,11 @@ def try_consume_pair_unique_to_dict(
             active_error = error
             raise
         finally:
-            from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
-
             if source_iterator_owned:
                 close_iterators((source_iterator,), active_error=active_error)
 
 
-def consume_pair_map_to_dict(
+def consume_map_to_dict(
     iterator: Iterator[Any],
     descriptor: PairMapDescriptor,
     policy: DuplicatePolicy,
@@ -443,7 +386,7 @@ def consume_pair_map_to_dict(
     return _consume_mapped_keys(iterator, callback, policy)
 
 
-def consume_pair_filter_to_dict(  # noqa: C901 - policy-local loops keep branches out of the sink
+def consume_filter_to_dict(  # noqa: C901 - policy-local loops keep branches out of the sink
     iterator: Iterator[Any],
     descriptor: PairFilterDescriptor,
     policy: DuplicatePolicy,
@@ -523,7 +466,7 @@ def consume_pair_filter_to_dict(  # noqa: C901 - policy-local loops keep branche
     return result
 
 
-def consume_pair_side_filter_to_dict(
+def consume_side_filter_to_dict(
     iterator: Iterator[Any],
     descriptor: PairFilterDescriptor,
     policy: Literal["first", "last"],
@@ -579,9 +522,6 @@ def consume_pair_side_filter_to_dict(
     return result
 
 
-_CANONICAL_CONSUME_PAIR_SIDE_FILTER = consume_pair_side_filter_to_dict
-
-
 def _pair_value_filter_expression_kind(
     callback: object,
 ) -> Literal["i64", "f64"] | None:
@@ -592,21 +532,13 @@ def _pair_value_filter_expression_kind(
 
     if _BUILTIN_TYPE(callback) is Expr:
         if (
-            Expr.__dict__.get("native_instructions")
-            is not _CANONICAL_EXPR_NATIVE_INSTRUCTIONS
-            or Expr.__dict__.get("_python_evaluator")
-            is not _CANONICAL_EXPR_PYTHON_EVALUATOR
-            or not _is_canonical_scalar_graph(callback, Expr)
+            not _is_canonical_scalar_graph(callback, Expr)
         ):
             return None
         return "i64"
     if _BUILTIN_TYPE(callback) is FExpr:
         if (
-            FExpr.__dict__.get("native_instructions")
-            is not _CANONICAL_FEXPR_NATIVE_INSTRUCTIONS
-            or FExpr.__dict__.get("_python_evaluator")
-            is not _CANONICAL_FEXPR_PYTHON_EVALUATOR
-            or not _is_canonical_scalar_graph(callback, FExpr)
+            not _is_canonical_scalar_graph(callback, FExpr)
         ):
             return None
         return "f64"
@@ -670,21 +602,11 @@ def _validated_pair_value_filter_predicate(
 ) -> Callable[[Any], Any] | None:
     """Snapshot the exact Python predicate represented by the native instructions."""
     if expression_kind == "i64":
-        if (
-            _scalar_expressions.__dict__.get("_compile_int_evaluator")
-            is not _CANONICAL_COMPILE_INT_EVALUATOR
-        ):
-            return None
-        expected = _CANONICAL_COMPILE_INT_EVALUATOR(
+        expected = _compile_int_evaluator(
             cast(tuple[tuple[int, int], ...], instructions)
         )
     else:
-        if (
-            _scalar_expressions.__dict__.get("_compile_float_evaluator")
-            is not _CANONICAL_COMPILE_FLOAT_EVALUATOR
-        ):
-            return None
-        expected = _CANONICAL_COMPILE_FLOAT_EVALUATOR(
+        expected = _compile_float_evaluator(
             cast(tuple[tuple[int, float], ...], instructions),
             # Keep the same signed-zero cache discriminator as FExpr's evaluator.
             _BUILTIN_TUPLE(
@@ -782,19 +704,13 @@ def _consume_pair_value_filter_suffix(
     return output
 
 
-def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff stays explicit
+def try_consume_value_filter_to_dict(  # noqa: C901 - ownership handoff stays explicit
     physical: PhysicalPlan,
     pipeline: Pipeline | None,
     operations: tuple[Operation, ...],
     consumer: PairDictConsumer,
-    open_operations: Callable[..., Any],
 ) -> tuple[bool, dict[Any, Any] | None]:
     """Push one retained exact value-expression filter into its native dictionary sink."""
-    from fpstreams.engine.execution.pipelines.sync import (
-        open_operations as canonical_open_operations,
-    )
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         physical.root is not None
         or pipeline is None
@@ -803,14 +719,9 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
         or pipeline.engine != "auto"
         or physical.source is not pipeline.source
         or _BUILTIN_TYPE(consumer) is not PairDictConsumer
-        or PairDictConsumer.__dict__.get("__call__") is not _CANONICAL_PAIR_DICT_CALL
         or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
         or consumer.policy not in ("first", "last")
-        or open_operations is not canonical_open_operations
         or _BUILTIN_TYPE(pipeline.source) is not Source
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-        or pipeline.source.capabilities.reiterable is not True
         or _BUILTIN_TYPE(operations) is not _BUILTIN_TUPLE
         or _BUILTIN_LEN(operations) != 1
         or _BUILTIN_TYPE(pipeline.operations) is not _BUILTIN_TUPLE
@@ -823,7 +734,6 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
         or descriptor.target != "value"
         or (expression_kind := _pair_value_filter_expression_kind(descriptor.callback))
         is None
-        or _compile_scalar_callable is not _CANONICAL_COMPILE_SCALAR_CALLABLE
     ):
         return False, None
     callback = cast(Expr | FExpr, descriptor.callback)
@@ -841,8 +751,20 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
     source_values = cast(list[Any] | tuple[Any, ...], retained)
     if (
         _BUILTIN_LEN(source_values) < _PAIR_VALUE_FILTER_MIN_ROWS
-        or has_active_failpoints()
     ):
+        return False, None
+    instructions = _validated_pair_value_filter_instructions(
+        callback,
+        expression_kind,
+    )
+    if instructions is None:
+        return False, None
+    predicate = _validated_pair_value_filter_predicate(
+        callback,
+        expression_kind,
+        instructions,
+    )
+    if predicate is None:
         return False, None
 
     try:
@@ -867,47 +789,9 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
         source_iterator_owned = True
         active_error: BaseException | None = None
         try:
-            physical_module = sys.modules.get(
-                "fpstreams.engine.execution.pipelines.physical"
-            )
-            live_open_operations = (
-                None
-                if physical_module is None
-                else physical_module.__dict__.get("open_operations")
-            )
-            live_endpoint = getattr(_native, endpoint_name, None)
-            if (
-                has_active_failpoints()
-                or physical.root is not None
-                or physical.parallel is not None
-                or physical.source is not pipeline.source
-                or _BUILTIN_TYPE(pipeline.engine) is not _BUILTIN_STR
-                or pipeline.engine != "auto"
-                or _BUILTIN_TYPE(consumer) is not PairDictConsumer
-                or PairDictConsumer.__dict__.get("__call__")
-                is not _CANONICAL_PAIR_DICT_CALL
-                or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
-                or consumer.policy not in ("first", "last")
-                or _BUILTIN_TYPE(operation) is not FilterOp
-                or _BUILTIN_TYPE(pipeline.operations) is not _BUILTIN_TUPLE
-                or _BUILTIN_LEN(pipeline.operations) != 1
-                or operation is not pipeline.operations[0]
-                or operation.negate is not False
-                or _BUILTIN_TYPE(operation.predicate) is not PairFilterDescriptor
-                or operation.predicate is not descriptor
-                or _BUILTIN_TYPE(cast(object, descriptor.target)) is not _BUILTIN_STR
-                or descriptor.target != "value"
-                or descriptor.callback is not callback
-                or _pair_value_filter_expression_kind(callback) != expression_kind
-                or _compile_scalar_callable is not _CANONICAL_COMPILE_SCALAR_CALLABLE
-                or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-                or Source.__dict__.get("retained_sequence")
-                is not _CANONICAL_RETAINED_SEQUENCE
-                or _BUILTIN_LEN(source_values) < _PAIR_VALUE_FILTER_MIN_ROWS
-                or live_open_operations is not canonical_open_operations
-                or live_endpoint is not endpoint
-                or _BUILTIN_TYPE(source_iterator)
-                not in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+            if _BUILTIN_TYPE(source_iterator) not in (
+                _LIST_ITERATOR_TYPE,
+                _TUPLE_ITERATOR_TYPE,
             ):
                 source_iterator_owned = False
                 return True, _consume_opened_canonical(
@@ -915,50 +799,6 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
                     operations,
                     consumer,
                     runtime,
-                    cast(Callable[..., Any], live_open_operations),
-                )
-            live_retained = pipeline.source.retained_sequence()
-            if live_retained is not source_values or _BUILTIN_TYPE(
-                live_retained
-            ) not in (
-                _BUILTIN_LIST,
-                _BUILTIN_TUPLE,
-            ):
-                source_iterator_owned = False
-                return True, _consume_opened_canonical(
-                    source_iterator,
-                    operations,
-                    consumer,
-                    runtime,
-                    canonical_open_operations,
-                )
-
-            instructions = _validated_pair_value_filter_instructions(
-                callback,
-                expression_kind,
-            )
-            if instructions is None:
-                source_iterator_owned = False
-                return True, _consume_opened_canonical(
-                    source_iterator,
-                    operations,
-                    consumer,
-                    runtime,
-                    canonical_open_operations,
-                )
-            predicate = _validated_pair_value_filter_predicate(
-                callback,
-                expression_kind,
-                instructions,
-            )
-            if predicate is None:
-                source_iterator_owned = False
-                return True, _consume_opened_canonical(
-                    source_iterator,
-                    operations,
-                    consumer,
-                    runtime,
-                    canonical_open_operations,
                 )
             output: dict[Any, Any] = _BUILTIN_DICT()
             native = endpoint(
@@ -974,12 +814,12 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
                     operations,
                     consumer,
                     runtime,
-                    canonical_open_operations,
                 )
             first_incompatible, completed = native
             if completed:
                 return True, output
             remaining = prepend_boundary(first_incompatible, source_iterator)
+            source_iterator_owned = False
             try:
                 return True, _consume_pair_value_filter_suffix(
                     output,
@@ -993,8 +833,6 @@ def try_consume_pair_value_filter_to_dict(  # noqa: C901 - ownership handoff sta
             active_error = error
             raise
         finally:
-            from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
-
             if source_iterator_owned:
                 close_iterators((source_iterator,), active_error=active_error)
 
@@ -1084,19 +922,14 @@ def _consume_mapped_values(
     return result
 
 
-_CANONICAL_CONSUME_MAPPED_VALUES = _consume_mapped_values
-
-
 @dataclass(frozen=True, slots=True)
 class _PairValueMapSnapshot:
-    """Pre-open identities required by the scalar value-map native sink."""
+    """Validated scalar value-map inputs for the opened native sink."""
 
-    operation: MapOp
-    descriptor: PairMapDescriptor
-    callback: Expr | FExpr
-    expression_kind: Literal["i64", "f64"]
-    source_values: list[Any] | tuple[Any, ...]
-    endpoint_name: str
+    policy: Literal["first", "last"]
+    instructions: tuple[tuple[int, int], ...] | tuple[tuple[int, float], ...]
+    predicate: Callable[[Any], Any]
+    result_is_bool: bool
     endpoint: Callable[..., tuple[Any | None, bool] | None]
 
 
@@ -1121,22 +954,13 @@ def _pair_value_map_first_row_compatible(
     return -_F64_EXACT_INT_MAX <= value <= _F64_EXACT_INT_MAX
 
 
-_CANONICAL_PAIR_VALUE_MAP_FIRST_ROW_COMPATIBLE = _pair_value_map_first_row_compatible
-
-
-def prepare_pair_value_map_to_dict(
+def prepare_value_map_to_dict(
     physical: PhysicalPlan,
     pipeline: Pipeline | None,
     operations: tuple[Operation, ...],
     consumer: PairDictConsumer | None,
-    open_operations: Callable[..., Any],
 ) -> _PairValueMapSnapshot | None:
     """Snapshot a closed scalar value-map sink before opening its live source."""
-    from fpstreams.engine.execution.pipelines.sync import (
-        open_operations as canonical_open_operations,
-    )
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if consumer is None:
         return None
     if (
@@ -1147,14 +971,9 @@ def prepare_pair_value_map_to_dict(
         or _BUILTIN_TYPE(pipeline.engine) is not _BUILTIN_STR
         or pipeline.engine != "auto"
         or _BUILTIN_TYPE(consumer) is not PairDictConsumer
-        or PairDictConsumer.__dict__.get("__call__") is not _CANONICAL_PAIR_DICT_CALL
         or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
         or consumer.policy not in ("first", "last")
-        or open_operations is not canonical_open_operations
         or _BUILTIN_TYPE(pipeline.source) is not Source
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-        or pipeline.source.capabilities.reiterable is not True
         or _BUILTIN_TYPE(operations) is not _BUILTIN_TUPLE
         or _BUILTIN_LEN(operations) != 1
         or _BUILTIN_TYPE(pipeline.operations) is not _BUILTIN_TUPLE
@@ -1166,8 +985,6 @@ def prepare_pair_value_map_to_dict(
         or descriptor.side != "value"
         or (expression_kind := _pair_value_filter_expression_kind(descriptor.callback))
         is None
-        or _compile_scalar_callable is not _CANONICAL_COMPILE_SCALAR_CALLABLE
-        or has_active_failpoints()
     ):
         return None
     callback = cast(Expr | FExpr, descriptor.callback)
@@ -1183,9 +1000,7 @@ def prepare_pair_value_map_to_dict(
     if (
         _BUILTIN_TYPE(retained) not in (_BUILTIN_LIST, _BUILTIN_TUPLE)
         or _BUILTIN_LEN(cast(Any, retained)) < _PAIR_VALUE_MAP_MIN_ROWS
-        or _pair_value_map_first_row_compatible
-        is not _CANONICAL_PAIR_VALUE_MAP_FIRST_ROW_COMPATIBLE
-        or not _CANONICAL_PAIR_VALUE_MAP_FIRST_ROW_COMPATIBLE(
+        or not _pair_value_map_first_row_compatible(
             cast(list[Any] | tuple[Any, ...], retained),
             expression_kind,
         )
@@ -1204,13 +1019,33 @@ def prepare_pair_value_map_to_dict(
     raw_endpoint = getattr(_native, endpoint_name, None)
     if not callable(raw_endpoint):
         return None
+    instructions = _validated_pair_value_filter_instructions(
+        callback,
+        expression_kind,
+    )
+    if instructions is None or not any(
+        opcode == _OPCODES["item"] for opcode, _ in instructions
+    ):
+        return None
+    result_is_bool = instructions[-1][0] in _PAIR_SCALAR_BOOL_OPCODES
+    if expression_kind == "f64":
+        result_is_bool = _validated_pair_float_map_result_is_bool(
+            cast(tuple[tuple[int, float], ...], instructions)
+        )
+        if result_is_bool is None:
+            return None
+    predicate = _validated_pair_value_filter_predicate(
+        callback,
+        expression_kind,
+        instructions,
+    )
+    if predicate is None:
+        return None
     return _PairValueMapSnapshot(
-        operation=operation,
-        descriptor=descriptor,
-        callback=callback,
-        expression_kind=expression_kind,
-        source_values=cast(list[Any] | tuple[Any, ...], retained),
-        endpoint_name=endpoint_name,
+        policy=cast(Literal["first", "last"], consumer.policy),
+        instructions=instructions,
+        predicate=predicate,
+        result_is_bool=result_is_bool,
         endpoint=cast(Callable[..., tuple[Any | None, bool] | None], raw_endpoint),
     )
 
@@ -1245,125 +1080,23 @@ def _consume_pair_value_map_suffix(
     return output
 
 
-def try_consume_pair_value_map_to_dict_opened(
-    physical: PhysicalPlan,
-    pipeline: Pipeline | None,
-    operations: tuple[Operation, ...],
-    consumer: PairDictConsumer,
-    descriptor: PairMapDescriptor,
+def try_consume_value_map_to_dict_opened(
     iterator: Iterator[Any],
     snapshot: _PairValueMapSnapshot | None,
 ) -> tuple[bool, dict[Any, Any] | None]:
-    """Map one closed scalar-expression pair tail in Rust on an already-opened iterator."""
-    from fpstreams.engine.execution.pipelines.sync import (
-        open_operations as canonical_open_operations,
-    )
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if snapshot is None or pipeline is None:
-        return False, None
-    operation = snapshot.operation
-    callback = snapshot.callback
-    expression_kind = snapshot.expression_kind
-    if (
-        physical.root is not None
-        or physical.parallel is not None
-        or physical.source is not pipeline.source
-        or _BUILTIN_TYPE(pipeline.engine) is not _BUILTIN_STR
-        or pipeline.engine != "auto"
-        or _BUILTIN_TYPE(consumer) is not PairDictConsumer
-        or PairDictConsumer.__dict__.get("__call__") is not _CANONICAL_PAIR_DICT_CALL
-        or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
-        or consumer.policy not in ("first", "last")
-        or _BUILTIN_TYPE(operations) is not _BUILTIN_TUPLE
-        or _BUILTIN_LEN(operations) != 1
-        or _BUILTIN_TYPE(pipeline.operations) is not _BUILTIN_TUPLE
-        or _BUILTIN_LEN(pipeline.operations) != 1
-        or _BUILTIN_TYPE(operations[0]) is not MapOp
-        or operations[0] is not operation
-        or operation is not pipeline.operations[0]
-        or _BUILTIN_TYPE(operation.function) is not PairMapDescriptor
-        or operation.function is not descriptor
-        or descriptor is not snapshot.descriptor
-        or _BUILTIN_TYPE(cast(object, descriptor.side)) is not _BUILTIN_STR
-        or descriptor.side != "value"
-        or descriptor.callback is not callback
-        or _pair_value_filter_expression_kind(callback) != expression_kind
-        or _compile_scalar_callable is not _CANONICAL_COMPILE_SCALAR_CALLABLE
-        or _BUILTIN_TYPE(pipeline.source) is not Source
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-        or _BUILTIN_TYPE(iterator) not in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
-        or has_active_failpoints()
+    """Map a prevalidated value-expression tail on the caller-owned iterator."""
+    if snapshot is None or _BUILTIN_TYPE(iterator) not in (
+        _LIST_ITERATOR_TYPE,
+        _TUPLE_ITERATOR_TYPE,
     ):
         return False, None
-    payload = physical.backend_payload
-    if (
-        payload is None
-        or payload.arrow_prefix is not None
-        or payload.native_decision is None
-        or payload.native_decision.engine != "python"
-    ):
-        return False, None
-
-    physical_module = sys.modules.get("fpstreams.engine.execution.pipelines.physical")
-    if (
-        physical_module is None
-        or physical_module.__dict__.get("open_operations")
-        is not canonical_open_operations
-    ):
-        return False, None
-    retained = pipeline.source.retained_sequence()
-    if (
-        _BUILTIN_TYPE(retained) not in (_BUILTIN_LIST, _BUILTIN_TUPLE)
-        or retained is not snapshot.source_values
-        or _BUILTIN_LEN(cast(Any, retained)) < _PAIR_VALUE_MAP_MIN_ROWS
-    ):
-        return False, None
-
-    try:
-        from fpstreams import _native
-    except ImportError:
-        return False, None
-    endpoint_name = snapshot.endpoint_name
-    endpoint = snapshot.endpoint
-
-    if (
-        has_active_failpoints()
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-        or getattr(_native, endpoint_name, None) is not endpoint
-    ):
-        return False, None
-
-    instructions = _validated_pair_value_filter_instructions(callback, expression_kind)
-    if instructions is None or not any(
-        opcode == _OPCODES["item"] for opcode, _ in instructions
-    ):
-        return False, None
-    result_is_bool = instructions[-1][0] in _PAIR_SCALAR_BOOL_OPCODES
-    if expression_kind == "f64":
-        inferred_result_is_bool = _validated_pair_float_map_result_is_bool(
-            cast(tuple[tuple[int, float], ...], instructions)
-        )
-        if inferred_result_is_bool is None:
-            return False, None
-        result_is_bool = inferred_result_is_bool
-    evaluator = _validated_pair_value_filter_predicate(
-        callback,
-        expression_kind,
-        instructions,
-    )
-    if evaluator is None:
-        return False, None
-
     output: dict[Any, Any] = _BUILTIN_DICT()
-    native = endpoint(
+    native = snapshot.endpoint(
         output,
         iterator,
-        instructions,
-        consumer.policy == "first",
-        result_is_bool,
+        snapshot.instructions,
+        snapshot.policy == "first",
+        snapshot.result_is_bool,
     )
     if native is None:
         return False, None
@@ -1375,8 +1108,8 @@ def try_consume_pair_value_map_to_dict_opened(
         return True, _consume_pair_value_map_suffix(
             output,
             remaining,
-            evaluator,
-            consumer.policy,
+            snapshot.predicate,
+            snapshot.policy,
         )
     finally:
         cast(Any, remaining).close()

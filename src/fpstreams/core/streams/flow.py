@@ -1626,21 +1626,6 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         )
 
 
-_CANONICAL_FLOW_DROP = Flow.drop
-_CANONICAL_FLOW_FIRST = Flow.first
-_CANONICAL_FLOW_LAST = Flow.last
-_CANONICAL_FLOW_QUERY = Flow._query
-_CANONICAL_FLOW_QUERY_CODE = Flow._query.__code__
-_CANONICAL_FLOW_TERMINAL_CONTEXT = Flow._terminal_context
-_CANONICAL_FLOW_TERMINAL_CONTEXT_CODE = Flow._terminal_context.__code__
-_CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT = Flow._compiled_terminal_context
-_CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT_CODE = (
-    Flow._compiled_terminal_context.__code__
-)
-_CANONICAL_FLOW_NATIVE_DECISION = Flow._native_decision
-_CANONICAL_FLOW_NATIVE_DECISION_CODE = Flow._native_decision.__code__
-
-
 class _FlowFactory:
     """Callable factory for creating synchronous flows and deferred sources."""
 

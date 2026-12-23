@@ -21,12 +21,6 @@ NativeAggregateSnapshot = tuple[
     float,
     float,
 ]
-MeanDependencyBinding: TypeAlias = tuple[
-    dict[str, Any],
-    dict[str, Any] | None,
-    str,
-    object,
-]
 NumericIteratorMeanOutcome: TypeAlias = tuple[int, int, float, float, object | None]
 
 _TERMINALS = {
@@ -395,10 +389,6 @@ def execute_exact_container_mean(
 
 def execute_numeric_iterator_mean(
     values: Iterator[Any],
-    dependency_bindings: tuple[MeanDependencyBinding, ...],
-    mean_function: Callable[..., object],
-    mean_code: object,
-    continuation_guard: Callable[[], bool],
 ) -> NumericIteratorMeanOutcome | None:
     """Run callback-free exact chunks while retaining one stable optional-wheel endpoint."""
     endpoint = getattr(_native, "mean_exact_iterator_chunk", None)
@@ -408,8 +398,6 @@ def execute_numeric_iterator_mean(
     total = 0.0
     compensation = 0.0
     while True:
-        if not continuation_guard():
-            return 3, count, total, compensation, None
         outcome = cast(
             NumericIteratorMeanOutcome,
             endpoint(
@@ -417,9 +405,6 @@ def execute_numeric_iterator_mean(
                 count,
                 total,
                 compensation,
-                dependency_bindings,
-                mean_function,
-                mean_code,
             ),
         )
         status, count, total, compensation, _boundary = outcome

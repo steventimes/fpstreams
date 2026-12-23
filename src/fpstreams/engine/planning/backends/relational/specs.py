@@ -68,11 +68,7 @@ from fpstreams.engine.planning.model.logical import (
     Pipeline,
     Query,
 )
-from fpstreams.engine.planning.model.source import (
-    _CANONICAL_RETAINED_SEQUENCE,
-    _CANONICAL_SOURCE_NATIVE_DATA,
-    Source,
-)
+from fpstreams.engine.planning.model.source import Source
 from fpstreams.engine.planning.model.sync import Operation
 
 _ARROW_UNIQUE_JOIN_MIN_ROWS = 128
@@ -325,8 +321,6 @@ def _native_pair_i64_expr_group_sum_spec(
         type(source) is not Source
         or not source.capabilities.reiterable
         or not source.capabilities.ordered
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-        or Source.__dict__.get("native_data") is not _CANONICAL_SOURCE_NATIVE_DATA
     ):
         return None
     retained = source.retained_sequence()

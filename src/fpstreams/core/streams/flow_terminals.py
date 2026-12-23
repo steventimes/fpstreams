@@ -4,16 +4,13 @@ from __future__ import annotations
 
 import builtins
 import csv
-import dis as _dis
 import heapq
 import json
 import math
 import operator
 import os
-import sys as _sys
 from collections import Counter, deque
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
-from contextlib import AbstractContextManager, contextmanager
 from numbers import Real
 from time import perf_counter_ns
 from typing import Any, Generic, Literal, TypeVar, cast, overload
@@ -40,7 +37,6 @@ from fpstreams.core.collecting.program import run_collector_program
 from fpstreams.core.collecting.statistics import (
     OnlineStatistics,
     StatisticsSnapshot,
-    _continue_compensated_mean,
     compensated_mean,
     std_from,
     validate_ddof,
@@ -51,18 +47,22 @@ from fpstreams.core.expressions.selectors import Selector, compile_selector
 from fpstreams.core.primitives.result import Err, Ok
 from fpstreams.core.streams import _terminals as _flow_materialize
 from fpstreams.core.streams._terminals import (
-    _canonical_python_materializer as _canonical_python_materializer,
     _direct_python_scalar_loop as _direct_python_scalar_loop,
     _open_direct_python_scalar_values as _open_direct_python_scalar_values,
-    _try_direct_arrow_list as _try_direct_arrow_list,
-    _try_direct_numpy_list as _try_direct_numpy_list,
     _try_direct_python_scalar_sum as _try_direct_python_scalar_sum,
-    reductions as _flow_reductions,
-    structural as _flow_structural_list,
 )
 from fpstreams.core.streams._terminals.reductions import (
+    _open_frequency_values as _open_frequency_values,
+    _open_terminal_values as _open_terminal_values,
+    _run_mean_only_aggregations as _run_mean_only_aggregations,
+    _run_opened_auto_numeric_mean as _run_opened_auto_numeric_mean,
+    _run_statistics_aggregations as _run_statistics_aggregations,
+    _sum_python_pipeline as _sum_python_pipeline,
     _minmax_python_values as _minmax_python_values,
     _prepend_frequency_boundary as _prepend_frequency_boundary,
+    _try_direct_numeric_iterator_mean as _try_direct_numeric_iterator_mean,
+    _try_native_identity_frequencies as _try_native_identity_frequencies,
+    _try_numpy_frequency_iterator as _try_numpy_frequency_iterator,
     _update_identity_frequency_counts as _update_identity_frequency_counts,
 )
 from fpstreams.data.io_safety import (
@@ -75,7 +75,6 @@ from fpstreams.engine.execution import (
     exact_count,
     execute,
     try_native_aggregate,
-    try_native_materialize,
     try_native_mean,
     try_native_statistics,
     try_native_terminal,
@@ -88,35 +87,19 @@ from fpstreams.engine.planning.backends.native import (
     EngineDecision,
     TerminalName,
 )
-from fpstreams.engine.planning.compilation.compiler import compile_query
 from fpstreams.engine.planning.model.logical import (
     Pipeline,
     Query,
     SourceNode,
     linear_pipeline,
 )
-from fpstreams.engine.planning.model.source import (
-    _CANONICAL_RETAINED_SEQUENCE,
-    _CANONICAL_SOURCE_CLAIM,
-    _CANONICAL_SOURCE_CLAIM_CODE,
-    _CANONICAL_SOURCE_CURRENT_EXACT_SIZE,
-    _CANONICAL_SOURCE_CURRENT_EXACT_SIZE_CODE,
-    _CANONICAL_SOURCE_NATIVE_DATA,
-    _CANONICAL_SOURCE_OPEN,
-    _CANONICAL_SOURCE_OPEN_CODE,
-    _CANONICAL_SOURCE_OPEN_NATIVE,
-    _CANONICAL_SOURCE_OPEN_NATIVE_CODE,
-    Source,
-    _function_code as _function_code_no_audit,
-)
-from fpstreams.engine.planning.model.sync import DropOp, Operation, SortOp, TakeOp
-from fpstreams.engine.runtime import failpoints as _failpoints
+from fpstreams.engine.planning.model.source import Source
+from fpstreams.engine.planning.model.sync import Operation, SortOp
 from fpstreams.engine.runtime._distinct import (
     dict_get,
     dict_set,
     reraise_key_type_error,
 )
-from fpstreams.engine.runtime.failpoints import has_active_failpoints
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.report import (
     ExecutionResult,
@@ -132,166 +115,14 @@ R = TypeVar("R")
 C = TypeVar("C")
 S = TypeVar("S")
 _MISSING = object()
-_BUILTIN_LIST: type[list[Any]] = builtins.list
 _BUILTIN_INT = builtins.int
-_BUILTIN_MAX = builtins.max
-_BUILTIN_MIN = builtins.min
-_BUILTIN_TUPLE: type[tuple[Any, ...]] = builtins.tuple
-_BUILTIN_SET: type[set[Any]] = builtins.set
 _BUILTIN_TYPE = builtins.type
-_BUILTIN_ITER = builtins.iter
-_BUILTIN_SORTED = builtins.sorted
-_LIST_ITERATOR_TYPE: type[Iterator[Any]] = type(iter([]))
-_TUPLE_ITERATOR_TYPE: type[Iterator[Any]] = type(iter(()))
-_RANGE_ITERATOR_TYPE: type[Iterator[Any]] = type(iter(range(0)))
-_LONG_RANGE_ITERATOR_TYPE: type[Iterator[Any]] = type(
-    iter(range(1 << 100, (1 << 100) + 1))
-)
-_LIST_ITERATOR_LENGTH_HINT = cast(
-    Callable[[Iterator[Any]], int],
-    vars(_LIST_ITERATOR_TYPE)["__length_hint__"],
-)
-_TUPLE_ITERATOR_LENGTH_HINT = cast(
-    Callable[[Iterator[Any]], int],
-    vars(_TUPLE_ITERATOR_TYPE)["__length_hint__"],
-)
-_RANGE_ITERATOR_LENGTH_HINT = cast(
-    Callable[[Iterator[Any]], int],
-    vars(_RANGE_ITERATOR_TYPE)["__length_hint__"],
-)
-_LONG_RANGE_ITERATOR_LENGTH_HINT = cast(
-    Callable[[Iterator[Any]], int],
-    vars(_LONG_RANGE_ITERATOR_TYPE)["__length_hint__"],
-)
 
 
-def _resolve_load_global(
-    global_namespace: dict[str, Any],
-    builtin_namespace: dict[str, Any],
-    name: str,
-) -> Any:
-    """Resolve one function global with CPython's globals-before-builtins order."""
-    if name in global_namespace:
-        return global_namespace[name]
-    return builtin_namespace[name]
-
-
-_READ_FUNCTION_CODE = cast(Callable[[Any], Any], _function_code_no_audit)
-_CANONICAL_COMPILE_QUERY = compile_query
-_CANONICAL_COMPILE_QUERY_CODE = compile_query.__code__
-_CANONICAL_FAILPOINT_HIT = _failpoints.hit
-_CANONICAL_FAILPOINT_HIT_CODE = _READ_FUNCTION_CODE(_failpoints.hit)
-_CANONICAL_HAS_ACTIVE_FAILPOINTS = has_active_failpoints
-_CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE = _READ_FUNCTION_CODE(has_active_failpoints)
-_CANONICAL_TRY_NATIVE_TERMINAL = try_native_terminal
-_CANONICAL_TRY_NATIVE_TERMINAL_CODE = try_native_terminal.__code__
-_CANONICAL_COMPENSATED_MEAN = compensated_mean
-_CANONICAL_COMPENSATED_MEAN_CODE = _READ_FUNCTION_CODE(compensated_mean)
-_CANONICAL_CONTINUE_COMPENSATED_MEAN = _continue_compensated_mean
-_CANONICAL_CONTINUE_COMPENSATED_MEAN_CODE = _READ_FUNCTION_CODE(
-    _continue_compensated_mean
-)
-_CANONICAL_RETAINED_SEQUENCE_CODE = _READ_FUNCTION_CODE(_CANONICAL_RETAINED_SEQUENCE)
-_CANONICAL_SOURCE_FACTORY_IS_PRISTINE = Source._factory_is_pristine
-_CANONICAL_SOURCE_FACTORY_IS_PRISTINE_CODE = _READ_FUNCTION_CODE(
-    _CANONICAL_SOURCE_FACTORY_IS_PRISTINE
-)
-_CANONICAL_SOURCE_NATIVE_DATA_GETTER = cast(Any, _CANONICAL_SOURCE_NATIVE_DATA).fget
-_CANONICAL_SOURCE_NATIVE_DATA_GETTER_CODE = _READ_FUNCTION_CODE(
-    _CANONICAL_SOURCE_NATIVE_DATA_GETTER
-)
-_CANONICAL_COMPENSATED_MEAN_GLOBALS = compensated_mean.__globals__
-_CANONICAL_COMPENSATED_MEAN_BUILTINS = cast(Any, compensated_mean).__builtins__
-_CANONICAL_MEAN_LOAD_GLOBAL_NAMES = tuple(
-    dict.fromkeys(
-        cast(str, instruction.argval)
-        for instruction in _dis.get_instructions(_CANONICAL_COMPENSATED_MEAN_CODE)
-        if instruction.opname == "LOAD_GLOBAL"
-    )
-)
-_CANONICAL_MEAN_GLOBAL_BINDINGS = tuple(
-    (
-        name,
-        _resolve_load_global(
-            _CANONICAL_COMPENSATED_MEAN_GLOBALS,
-            _CANONICAL_COMPENSATED_MEAN_BUILTINS,
-            name,
-        ),
-    )
-    for name in _CANONICAL_MEAN_LOAD_GLOBAL_NAMES
-)
-_CANONICAL_MEAN_MATH = cast(
-    Any,
-    dict(_CANONICAL_MEAN_GLOBAL_BINDINGS)["math"],
-)
-_CANONICAL_MEAN_MATH_DICT = cast(dict[str, Any], _CANONICAL_MEAN_MATH.__dict__)
-_CANONICAL_MEAN_ISFINITE = _CANONICAL_MEAN_MATH_DICT["isfinite"]
-_FLOW_TERMINALS_GLOBALS = globals()
-_CANONICAL_MEAN_NATIVE_BINDINGS = (
-    *(
-        (
-            _CANONICAL_COMPENSATED_MEAN_GLOBALS,
-            _CANONICAL_COMPENSATED_MEAN_BUILTINS,
-            name,
-            expected,
-        )
-        for name, expected in _CANONICAL_MEAN_GLOBAL_BINDINGS
-    ),
-    (
-        _CANONICAL_MEAN_MATH_DICT,
-        None,
-        "isfinite",
-        _CANONICAL_MEAN_ISFINITE,
-    ),
-    (
-        _FLOW_TERMINALS_GLOBALS,
-        _CANONICAL_COMPENSATED_MEAN_BUILTINS,
-        "compensated_mean",
-        _CANONICAL_COMPENSATED_MEAN,
-    ),
-    (
-        _FLOW_TERMINALS_GLOBALS,
-        _CANONICAL_COMPENSATED_MEAN_BUILTINS,
-        "_continue_compensated_mean",
-        _CANONICAL_CONTINUE_COMPENSATED_MEAN,
-    ),
-)
-_CANONICAL_MEAN_FUNCTION_BINDINGS = (
-    (
-        "compensated_mean",
-        _CANONICAL_COMPENSATED_MEAN,
-        _CANONICAL_COMPENSATED_MEAN_CODE,
-    ),
-    (
-        "_continue_compensated_mean",
-        _CANONICAL_CONTINUE_COMPENSATED_MEAN,
-        _CANONICAL_CONTINUE_COMPENSATED_MEAN_CODE,
-    ),
-)
-_CANONICAL_MEAN_SOURCE_METHOD_BINDINGS = (
-    ("open", _CANONICAL_SOURCE_OPEN, _CANONICAL_SOURCE_OPEN_CODE),
-    (
-        "open_native",
-        _CANONICAL_SOURCE_OPEN_NATIVE,
-        _CANONICAL_SOURCE_OPEN_NATIVE_CODE,
-    ),
-    ("_claim", _CANONICAL_SOURCE_CLAIM, _CANONICAL_SOURCE_CLAIM_CODE),
-    (
-        "retained_sequence",
-        _CANONICAL_RETAINED_SEQUENCE,
-        _CANONICAL_RETAINED_SEQUENCE_CODE,
-    ),
-    (
-        "_factory_is_pristine",
-        _CANONICAL_SOURCE_FACTORY_IS_PRISTINE,
-        _CANONICAL_SOURCE_FACTORY_IS_PRISTINE_CODE,
-    ),
-)
 _MINMAX_NATIVE_MASK = NativeAggregateMask(
     frozenset({NativeAggregateField.MINIMUM, NativeAggregateField.MAXIMUM})
 ).bits
 _NATIVE_NUMPY_I64_MIN_ROWS = 4_096
-_NATIVE_ITERATOR_MEAN_MIN_ROWS = 128
 _I64_MIN = -(1 << 63)
 _I64_MAX = (1 << 63) - 1
 _REPORTABLE_SYNC_TERMINALS = frozenset(
@@ -350,200 +181,15 @@ def _is_exact_i64(value: object) -> bool:
     return _BUILTIN_TYPE(value) is _BUILTIN_INT and _I64_MIN <= value <= _I64_MAX
 
 
-def _compensated_mean_dependencies_are_live(
-    _mean: Any = _CANONICAL_COMPENSATED_MEAN,
-    _mean_globals: dict[str, Any] = _CANONICAL_COMPENSATED_MEAN_GLOBALS,
-    _mean_builtins: dict[str, Any] = _CANONICAL_COMPENSATED_MEAN_BUILTINS,
-    _bindings: tuple[tuple[str, object], ...] = _CANONICAL_MEAN_GLOBAL_BINDINGS,
-    _math_dict: dict[str, Any] = _CANONICAL_MEAN_MATH_DICT,
-    _isfinite: object = _CANONICAL_MEAN_ISFINITE,
-    _key_error: type[KeyError] = builtins.KeyError,
-) -> bool:
-    """Return whether native code may bypass every live global used by the mean loop."""
-    if (
-        _mean.__globals__ is not _mean_globals
-        or _mean.__builtins__ is not _mean_builtins
-    ):
-        return False
-    try:
-        for name, expected in _bindings:
-            live = (
-                _mean_globals[name] if name in _mean_globals else _mean_builtins[name]
-            )
-            if live is not expected:
-                return False
-    except _key_error:
-        return False
-    return _math_dict.get("isfinite") is _isfinite
-
-
-@contextmanager
-def _open_python_pipeline_values(
-    pipeline: Pipeline,
-) -> Generator[Iterator[Any], None, None]:
-    """Open one linear Python plan inside the canonical generator boundary."""
-    with open_operations(pipeline.source.open(), pipeline.operations) as iterator:
-        yield iterator
-
-
-@contextmanager
-def _open_terminal_values(
-    physical: PhysicalPlan | None, pipeline: Pipeline | None
-) -> Generator[Iterator[Any], None, None]:
-    """Open one iterator selected by a compiled plan or safe identity shortcut.
-
-    A linear query can enter the compatibility Python loop after its scalar native
-    attempt declines. A relational query has no equivalent linear view: it must
-    execute the recursive physical root so joins and aggregates are not bypassed.
-    """
-    if physical is None:
-        if pipeline is None:
-            raise RuntimeError("direct terminal plan is missing its canonical pipeline")
-        with _open_python_pipeline_values(pipeline) as iterator:
-            yield iterator
-        return
-
-    payload = physical.backend_payload
-    if physical.root is not None or (
-        payload is not None and payload.arrow_prefix is not None
-    ):
-        if payload is not None and payload.arrow_prefix is not None:
-            _record_direct_strategy(
-                physical,
-                "arrow_direct",
-                "the planner executed a proven Arrow prefix without Python row iteration",
-            )
-        iterator = execute_physical(physical)
-    elif pipeline is None:
-        raise RuntimeError("linear terminal plan is missing its canonical pipeline")
-    elif pipeline.engine != "native":
-        # The terminal has already attempted its selected native/Arrow route. Enter the
-        # canonical Python operation chain directly instead of forwarding every item through
-        # execute()'s generator frame; this matters for built-in reductions over large lists.
-        with _open_python_pipeline_values(pipeline) as iterator:
-            yield iterator
-        return
-    else:
-        # Forced-native iteration remains an end-to-end contract even when the terminal itself
-        # has an opaque callback that cannot be compiled into the scalar kernel.
-        iterator = execute(pipeline, auto_native=False)
-    with closing_iterators((iterator,)):
-        yield iterator
-
-
-def _canonical_mean_functions_are_live(
-    _flow_globals: dict[str, Any] = _FLOW_TERMINALS_GLOBALS,
-    _bindings: tuple[tuple[str, Any, Any], ...] = _CANONICAL_MEAN_FUNCTION_BINDINGS,
-    _read_code: Callable[[Any], Any] = _READ_FUNCTION_CODE,
-) -> bool:
-    """Check every Python call boundary bypassed or resumed by native mean chunks."""
-    for name, function, code in _bindings:
-        if _flow_globals.get(name) is not function or _read_code(function) is not code:
-            return False
-    return True
-
-
-def _canonical_mean_source_boundaries_are_live(
-    _flow_globals: dict[str, Any] = _FLOW_TERMINALS_GLOBALS,
-    _source_type: type[Source[Any]] = Source,
-    _source_methods: tuple[
-        tuple[str, Any, Any], ...
-    ] = _CANONICAL_MEAN_SOURCE_METHOD_BINDINGS,
-    _source_native_data: Any = _CANONICAL_SOURCE_NATIVE_DATA,
-    _source_native_data_getter: Any = _CANONICAL_SOURCE_NATIVE_DATA_GETTER,
-    _source_native_data_getter_code: Any = _CANONICAL_SOURCE_NATIVE_DATA_GETTER_CODE,
-    _failpoint_module: Any = _failpoints,
-    _failpoint_hit: Any = _CANONICAL_FAILPOINT_HIT,
-    _failpoint_hit_code: Any = _CANONICAL_FAILPOINT_HIT_CODE,
-    _active_failpoints: Any = _CANONICAL_HAS_ACTIVE_FAILPOINTS,
-    _active_failpoints_code: Any = _CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE,
-    _read_code: Callable[[Any], Any] = _READ_FUNCTION_CODE,
-) -> bool:
-    """Check source opening and failpoint boundaries before an automatic native mean."""
-    if (
-        _flow_globals.get("Source") is not _source_type
-        or _flow_globals.get("has_active_failpoints") is not _active_failpoints
-        or _read_code(_active_failpoints) is not _active_failpoints_code
-        or _flow_globals.get("_failpoints") is not _failpoint_module
-        or cast(Any, _failpoint_module).has_active_failpoints is not _active_failpoints
-        or cast(Any, _failpoint_module).hit is not _failpoint_hit
-        or _read_code(_failpoint_hit) is not _failpoint_hit_code
-    ):
-        return False
-    namespace = _source_type.__dict__
-    if (
-        namespace.get("native_data") is not _source_native_data
-        or cast(Any, _source_native_data).fget is not _source_native_data_getter
-        or _read_code(_source_native_data_getter) is not _source_native_data_getter_code
-    ):
-        return False
-    for name, function, code in _source_methods:
-        if namespace.get(name) is not function or _read_code(function) is not code:
-            return False
-    return True
-
-
-def _auto_mean_fastpath_is_safe(
-    _functions_are_live: Callable[[], bool] = _canonical_mean_functions_are_live,
-    _source_boundaries_are_live: Callable[
-        [], bool
-    ] = _canonical_mean_source_boundaries_are_live,
-    _dependencies_are_live: Callable[
-        [], bool
-    ] = _compensated_mean_dependencies_are_live,
-) -> bool:
-    """Protect every automatic mean shortcut with the canonical Python call boundary."""
-    return (
-        _functions_are_live()
-        and _source_boundaries_are_live()
-        and _dependencies_are_live()
-    )
-
-
-def _iterator_mean_continuation_is_safe(
-    _failpoints_active: Callable[[], bool] = _CANONICAL_HAS_ACTIVE_FAILPOINTS,
-    _mean_fastpath_is_safe: Callable[[], bool] = _auto_mean_fastpath_is_safe,
-) -> bool:
-    """Recheck callbacks and instrumentation before every native iterator chunk."""
-    return not _failpoints_active() and _mean_fastpath_is_safe()
-
-
 def _retained_identity_sequence(
     owner: Any,
     terminal: str,
     *arguments: Any,
 ) -> list[Any] | tuple[Any, ...] | range | None:
-    """Return an exact identity sequence only when direct access is unobservable."""
-    from fpstreams.core.streams.flow import (
-        _CANONICAL_FLOW_DROP,
-        _CANONICAL_FLOW_FIRST,
-        _CANONICAL_FLOW_LAST,
-        _CANONICAL_FLOW_TERMINAL_CONTEXT,
-        Flow,
-    )
+    """Return the retained sequence for an identity terminal query."""
+    from fpstreams.core.streams.flow import Flow
 
     if type(owner) is not Flow:
-        return None
-    if (
-        terminal == "last"
-        and Flow._terminal_context is not _CANONICAL_FLOW_TERMINAL_CONTEXT
-    ):
-        return None
-    if terminal == "nth":
-        position = cast(int, arguments[0])
-        if position >= 0 and (
-            Flow.drop is not _CANONICAL_FLOW_DROP
-            or Flow.first is not _CANONICAL_FLOW_FIRST
-        ):
-            return None
-        if position == -1 and Flow.last is not _CANONICAL_FLOW_LAST:
-            return None
-
-    if (
-        has_active_failpoints()
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-    ):
         return None
     pipeline = owner._uncompiled_python_identity_pipeline(
         owner._query(terminal, *arguments)
@@ -562,57 +208,12 @@ def _try_direct_numpy_i64_extreme(
     key: Callable[[Any], Any] | None,
 ) -> tuple[bool, Any | None]:
     """Reduce one exact identity i64 ndarray before constructing a physical plan."""
-    from fpstreams.core.streams.flow import (
-        _CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT,
-        _CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT_CODE,
-        _CANONICAL_FLOW_NATIVE_DECISION,
-        _CANONICAL_FLOW_NATIVE_DECISION_CODE,
-        _CANONICAL_FLOW_QUERY,
-        _CANONICAL_FLOW_QUERY_CODE,
-        _CANONICAL_FLOW_TERMINAL_CONTEXT,
-        _CANONICAL_FLOW_TERMINAL_CONTEXT_CODE,
-        Flow,
-    )
+    from fpstreams.core.streams.flow import Flow
 
     if (
         key is not None
         or terminal not in {"min", "max"}
         or type(owner) is not Flow
-        or Flow._query is not _CANONICAL_FLOW_QUERY
-        or _CANONICAL_FLOW_QUERY.__code__ is not _CANONICAL_FLOW_QUERY_CODE
-        or Flow._terminal_context is not _CANONICAL_FLOW_TERMINAL_CONTEXT
-        or _CANONICAL_FLOW_TERMINAL_CONTEXT.__code__
-        is not _CANONICAL_FLOW_TERMINAL_CONTEXT_CODE
-        or Flow._compiled_terminal_context
-        is not _CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT
-        or _CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT.__code__
-        is not _CANONICAL_FLOW_COMPILED_TERMINAL_CONTEXT_CODE
-        or Flow._native_decision is not _CANONICAL_FLOW_NATIVE_DECISION
-        or _CANONICAL_FLOW_NATIVE_DECISION.__code__
-        is not _CANONICAL_FLOW_NATIVE_DECISION_CODE
-        or globals().get("compile_query") is not _CANONICAL_COMPILE_QUERY
-        or _CANONICAL_COMPILE_QUERY.__code__ is not _CANONICAL_COMPILE_QUERY_CODE
-        or globals().get("has_active_failpoints")
-        is not _CANONICAL_HAS_ACTIVE_FAILPOINTS
-        or globals().get("try_native_terminal") is not _CANONICAL_TRY_NATIVE_TERMINAL
-        or _CANONICAL_TRY_NATIVE_TERMINAL.__code__
-        is not _CANONICAL_TRY_NATIVE_TERMINAL_CODE
-        or (builtins.min if terminal == "min" else builtins.max)
-        is not (_BUILTIN_MIN if terminal == "min" else _BUILTIN_MAX)
-        or _failpoints.hit is not _CANONICAL_FAILPOINT_HIT
-        or _CANONICAL_FAILPOINT_HIT.__code__ is not _CANONICAL_FAILPOINT_HIT_CODE
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or _CANONICAL_SOURCE_OPEN.__code__ is not _CANONICAL_SOURCE_OPEN_CODE
-        or Source.__dict__.get("open_native") is not _CANONICAL_SOURCE_OPEN_NATIVE
-        or _CANONICAL_SOURCE_OPEN_NATIVE.__code__
-        is not _CANONICAL_SOURCE_OPEN_NATIVE_CODE
-        or Source.__dict__.get("_claim") is not _CANONICAL_SOURCE_CLAIM
-        or _CANONICAL_SOURCE_CLAIM.__code__ is not _CANONICAL_SOURCE_CLAIM_CODE
-        or Source.__dict__.get("current_exact_size")
-        is not _CANONICAL_SOURCE_CURRENT_EXACT_SIZE
-        or _CANONICAL_SOURCE_CURRENT_EXACT_SIZE.__code__
-        is not _CANONICAL_SOURCE_CURRENT_EXACT_SIZE_CODE
-        or _CANONICAL_HAS_ACTIVE_FAILPOINTS()
     ):
         return False, None
     logical = owner._logical_plan
@@ -640,16 +241,9 @@ def _try_direct_numpy_i64_extreme(
 
 def _retained_identity_range(owner: Any) -> range | None:
     """Return a canonical Flow range without constructing a discarded query."""
-    from fpstreams.core.streams.flow import _CANONICAL_FLOW_QUERY, Flow
+    from fpstreams.core.streams.flow import Flow
 
-    if (
-        type(owner) is not Flow
-        or Flow._query is not _CANONICAL_FLOW_QUERY
-        or Flow.find_index is not FlowTerminalsMixin.find_index
-        or has_active_failpoints()
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
-    ):
+    if type(owner) is not Flow:
         return None
     logical = owner._logical_plan
     root = logical.root
@@ -663,205 +257,6 @@ def _retained_identity_range(owner: Any) -> range | None:
         return None
     retained = root.source.retained_sequence()
     return retained if type(retained) is range else None
-
-
-def _iterator_starts_at_retained_sequence(
-    iterator: Iterator[Any],
-    source: list[Any] | tuple[Any, ...] | range,
-) -> bool:
-    """Prove an exact built-in iterator was opened over this retained source at offset zero."""
-    source_type = type(source)
-    iterator_type = type(iterator)
-    expected_iterators: tuple[type[Iterator[Any]], ...]
-    if source_type is list:
-        expected_iterators = (_LIST_ITERATOR_TYPE,)
-    elif source_type is tuple:
-        expected_iterators = (_TUPLE_ITERATOR_TYPE,)
-    else:
-        expected_iterators = (_RANGE_ITERATOR_TYPE, _LONG_RANGE_ITERATOR_TYPE)
-    if iterator_type not in expected_iterators:
-        return False
-    reduced = iterator.__reduce__()
-    if type(reduced) is not tuple or len(reduced) != 3:
-        return False
-    constructor, arguments, offset = reduced
-    if (
-        constructor is not _BUILTIN_ITER
-        or type(arguments) is not tuple
-        or len(arguments) != 1
-    ):
-        return False
-    remaining = arguments[0]
-    if source_type is range:
-        range_source = cast(range, source)
-        return (
-            type(remaining) is range
-            and remaining.start == range_source.start
-            and remaining.stop == range_source.stop
-            and remaining.step == range_source.step
-            and offset is None
-        )
-    return remaining is source and type(offset) is int and offset == 0
-
-
-def _sum_python_pipeline(pipeline: Pipeline, start: Any) -> Any:
-    """Reduce through the current Python operation opener under query ownership."""
-    return _flow_reductions._sum_python_pipeline(
-        pipeline,
-        start,
-        hooks=cast(_flow_reductions.NumericHooks, _sys.modules[__name__]),
-    )
-
-
-def _open_direct_python_materialize_values(
-    pipeline: Pipeline, operations: tuple[Operation, ...]
-) -> AbstractContextManager[Iterator[Any]]:
-    """Preserve the live operation opener while a direct materializer owns the input."""
-    return _flow_materialize._open_direct_python_materialize_values(
-        pipeline,
-        operations,
-        hooks=cast(_flow_materialize.MaterializeHooks, _sys.modules[__name__]),
-    )
-
-
-def _materialize_opened_python_sort(
-    source_iterator: Iterator[Any], operation: SortOp
-) -> list[Any]:
-    """Finish an opened sort through the current Python operation boundary."""
-    return _flow_materialize._materialize_opened_python_sort(
-        source_iterator,
-        operation,
-        hooks=cast(_flow_materialize.MaterializeHooks, _sys.modules[__name__]),
-    )
-
-
-def _try_direct_numeric_iterator_mean(
-    pipeline: Pipeline,
-    iterator: Iterator[Any],
-) -> tuple[bool, float | None, bool]:
-    """Consume a callback-free exact prefix, then resume custom values in Python."""
-    return _flow_reductions._try_direct_numeric_iterator_mean(
-        pipeline,
-        iterator,
-        hooks=cast(_flow_reductions.NumericHooks, _sys.modules[__name__]),
-    )
-
-
-def _run_opened_auto_numeric_mean(
-    pipeline: Pipeline,
-    native_decision: EngineDecision | None,
-    arrow_prefix: Any | None = None,
-) -> tuple[float | None, str, str]:
-    """Open the live source once, then use Rust only when that iterator proves retained data."""
-    return _flow_reductions._run_opened_auto_numeric_mean(
-        pipeline,
-        native_decision,
-        arrow_prefix,
-        hooks=cast(_flow_reductions.NumericHooks, _sys.modules[__name__]),
-    )
-
-
-def _run_statistics_aggregations(
-    pipeline: Pipeline,
-    items: AggregationItems,
-    program: AggregationProgram,
-    native_decision: EngineDecision | None,
-) -> dict[str, Any]:
-    """Run one statistics snapshot or enter the canonical collectors once."""
-    return _flow_reductions._run_statistics_aggregations(
-        pipeline,
-        items,
-        program,
-        native_decision,
-        hooks=cast(_flow_reductions.NumericHooks, _sys.modules[__name__]),
-    )
-
-
-def _run_mean_only_aggregations(
-    physical: PhysicalPlan,
-    pipeline: Pipeline,
-    items: AggregationItems,
-    program: AggregationProgram,
-    native_decision: EngineDecision | None,
-) -> dict[str, Any]:
-    """Run repeated mean aggregators without bypassing automatic source-open semantics."""
-    return _flow_reductions._run_mean_only_aggregations(
-        physical,
-        pipeline,
-        items,
-        program,
-        native_decision,
-        hooks=cast(_flow_reductions.NumericHooks, _sys.modules[__name__]),
-    )
-
-
-def _open_frequency_values(
-    physical: PhysicalPlan,
-    pipeline: Pipeline | None,
-    *,
-    direct_range: bool,
-    has_key: bool,
-) -> AbstractContextManager[Iterator[Any]]:
-    """Preserve key callbacks before reading later inputs in automatic linear plans."""
-    return _flow_reductions._open_frequency_values(
-        physical,
-        pipeline,
-        direct_range=direct_range,
-        has_key=has_key,
-        hooks=cast(_flow_reductions.FrequencyHooks, _sys.modules[__name__]),
-    )
-
-
-def _try_native_identity_frequencies(
-    pipeline: Pipeline | None,
-    physical: PhysicalPlan | None = None,
-) -> tuple[bool, dict[Any, int] | None]:
-    """Count retained builtin keys without observing custom key protocols."""
-    return _flow_reductions._try_native_identity_frequencies(
-        pipeline,
-        physical,
-        hooks=cast(_flow_reductions.FrequencyHooks, _sys.modules[__name__]),
-    )
-
-
-def _try_numpy_frequency_iterator(
-    iterator: Iterator[Any], physical: PhysicalPlan, pipeline: Pipeline | None
-) -> dict[Any, int] | None:
-    """Count a selected NumPy stream through its existing runtime-owned generator."""
-    return _flow_reductions._try_numpy_frequency_iterator(
-        iterator,
-        physical,
-        pipeline,
-        hooks=cast(_flow_reductions.FrequencyHooks, _sys.modules[__name__]),
-    )
-
-
-def _try_direct_python_materialize(
-    physical: PhysicalPlan,
-    pipeline: Pipeline | None,
-    target: str,
-    materializer: Callable[[Iterable[Any]], Any],
-) -> tuple[bool, Any | None]:
-    """Drain one selected linear Python plan without executor forwarding."""
-    return _flow_materialize._try_direct_python_materialize(
-        physical,
-        pipeline,
-        target,
-        materializer,
-        hooks=cast(_flow_materialize.MaterializeHooks, _sys.modules[__name__]),
-    )
-
-
-def _try_direct_sort_list(
-    physical: PhysicalPlan,
-    pipeline: Pipeline | None,
-) -> tuple[bool, list[Any] | None]:
-    """Materialize one planner-selected direct Arrow or retained Python sort."""
-    return _flow_materialize._try_direct_sort_list(
-        physical,
-        pipeline,
-        hooks=cast(_flow_materialize.MaterializeHooks, _sys.modules[__name__]),
-    )
 
 
 class FlowTerminalsMixin(Generic[T]):
@@ -907,22 +302,6 @@ class FlowTerminalsMixin(Generic[T]):
         if payload is None:
             return None
         return payload.native_decision
-
-    def _try_native_materialize(
-        self, physical: PhysicalPlan, pipeline: Pipeline | None, target: str
-    ) -> tuple[bool, Any | None]:
-        """Use the compiler's complete native decision only when no other route owns it."""
-        payload = physical.backend_payload
-        if (
-            physical.root is not None
-            or pipeline is None
-            or payload is None
-            or payload.arrow_prefix is not None
-            or payload.native_decision is None
-            or payload.native_decision.engine != "native"
-        ):
-            return False, None
-        return try_native_materialize(pipeline, target, payload.native_decision)
 
     def run_with_report(
         self,
@@ -978,71 +357,15 @@ class FlowTerminalsMixin(Generic[T]):
         """
         physical, pipeline = self._terminal_context("list")
         materializer = list
-        if materializer is not _BUILTIN_LIST:
-            return materializer(execute_physical(physical))
-        if physical.root is not None:
-            from fpstreams.engine.execution.relational import (
-                try_direct_global_list,
-                try_direct_group_list,
-                try_native_record_join,
-                try_retained_arrow_unique_join,
-            )
-
-            arrow_records = try_retained_arrow_unique_join(physical)
-            if arrow_records is not None:
-                _record_direct_strategy(
-                    physical,
-                    "arrow_direct",
-                    "retained Arrow columns materialized the record join",
-                )
-                return cast(list[T], arrow_records)
-            native_records = try_native_record_join(physical)
-            if native_records is not None:
-                _record_direct_strategy(
-                    physical,
-                    "rust_direct",
-                    "guarded native record-join kernel returned the result",
-                )
-                return cast(list[T], native_records)
-            direct_global, physical = try_direct_global_list(physical)
-            if direct_global is not None:
-                return cast(list[T], direct_global)
-            direct_groups, physical = try_direct_group_list(physical)
-            if direct_groups is not None:
-                return cast(list[T], direct_groups)
-        handled, value = _try_direct_sort_list(physical, pipeline)
-        if handled:
-            return cast(list[T], value)
-        from fpstreams.engine.execution.arrays.numpy_prefix import try_numpy_prefix_list
-
-        handled, value = try_numpy_prefix_list(self, physical, pipeline)
-        if handled:
-            return cast(list[T], value)
-        handled, value = _try_direct_numpy_list(self, physical, pipeline)
-        if handled:
-            return cast(list[T], value)
-        handled, value = _try_direct_arrow_list(physical, pipeline)
-        if handled:
-            return cast(list[T], value)
-        handled, value = _flow_structural_list.try_direct_python_structural_list(
-            physical,
-            pipeline,
-        )
-        if handled:
-            return cast("list[T]", value)
-        handled, value = self._try_native_materialize(physical, pipeline, "list")
-        if handled:
-            return cast(list[T], value)
-        handled, value = _try_direct_python_materialize(
-            physical,
-            pipeline,
-            "list",
-            materializer,
-        )
-        return (
-            cast("list[T]", value)
-            if handled
-            else materializer(execute_physical(physical))
+        return cast(
+            list[T],
+            _flow_materialize.materialize_terminal(
+                self,
+                physical,
+                pipeline,
+                "list",
+                materializer,
+            ),
         )
 
     def to_tuple(self) -> tuple[T, ...]:
@@ -1052,33 +375,15 @@ class FlowTerminalsMixin(Generic[T]):
             All emitted items in encounter order as a tuple.
         """
         physical, pipeline = self._terminal_context("tuple")
-        materializer = tuple
-        if (
-            materializer is _BUILTIN_TUPLE
-            and pipeline is not None
-            and pipeline.operations
-            and type(pipeline.operations[0]) in (TakeOp, DropOp)
-        ):
-            handled, value = _flow_structural_list.try_direct_retained_sequence_window(
+        return cast(
+            tuple[T, ...],
+            _flow_materialize.materialize_terminal(
+                self,
                 physical,
                 pipeline,
                 "tuple",
-            )
-            if handled:
-                return cast("tuple[T, ...]", value)
-        handled, value = self._try_native_materialize(physical, pipeline, "tuple")
-        if handled:
-            return cast(tuple[T, ...], value)
-        handled, value = _try_direct_python_materialize(
-            physical,
-            pipeline,
-            "tuple",
-            materializer,
-        )
-        return (
-            cast("tuple[T, ...]", value)
-            if handled
-            else materializer(execute_physical(physical))
+                tuple,
+            ),
         )
 
     def to_set(self) -> set[T]:
@@ -1088,20 +393,15 @@ class FlowTerminalsMixin(Generic[T]):
             The distinct emitted items; every item must be hashable.
         """
         physical, pipeline = self._terminal_context("set")
-        handled, value = self._try_native_materialize(physical, pipeline, "set")
-        if handled:
-            return cast(set[T], value)
-        materializer = set
-        handled, value = _try_direct_python_materialize(
-            physical,
-            pipeline,
-            "set",
-            materializer,
-        )
-        return (
-            cast("set[T]", value)
-            if handled
-            else materializer(execute_physical(physical))
+        return cast(
+            set[T],
+            _flow_materialize.materialize_terminal(
+                self,
+                physical,
+                pipeline,
+                "set",
+                set,
+            ),
         )
 
     def to_pandas(self, columns: Iterable[str] | None = None) -> Any:
@@ -1415,11 +715,6 @@ class FlowTerminalsMixin(Generic[T]):
         mask = program.native_mask
         mean_only = native_mean_only(items)
         terminal: TerminalName | None = None if mask is None else mask.scalar_terminal
-        specialized_allowed = pipeline.engine == "native" or not has_active_failpoints()
-        if not specialized_allowed:
-            return run_collector_program(
-                execute(pipeline, auto_native=False), program.collectors
-            )
         if mean_only:
             return _run_mean_only_aggregations(
                 physical,
@@ -1820,33 +1115,27 @@ class FlowTerminalsMixin(Generic[T]):
         Returns:
             The total number of emitted items.
         """
-        instrumented = has_active_failpoints()
-        if (
-            not instrumented
-            and (known_size := self._uncompiled_exact_count()) is not None
-        ):
+        if (known_size := self._uncompiled_exact_count()) is not None:
             return known_size
         physical, pipeline = self._terminal_context("count")
         if pipeline is not None:
-            specialized_allowed = not instrumented or pipeline.engine == "native"
-            if specialized_allowed:
-                known_size = exact_count(pipeline)
-                if known_size is not None:
-                    return known_size
-                native, result = try_native_terminal(
-                    pipeline, "count", decision=self._native_decision(physical)
-                )
-                if native:
-                    return cast(int, result)
-                payload = physical.backend_payload
-                if payload is not None and payload.arrow_prefix is not None:
-                    from fpstreams.engine.execution.arrow import try_arrow_count
+            known_size = exact_count(pipeline)
+            if known_size is not None:
+                return known_size
+            native, result = try_native_terminal(
+                pipeline, "count", decision=self._native_decision(physical)
+            )
+            if native:
+                return cast(int, result)
+            payload = physical.backend_payload
+            if payload is not None and payload.arrow_prefix is not None:
+                from fpstreams.engine.execution.arrow import try_arrow_count
 
-                    handled, result = try_arrow_count(
-                        pipeline, prefix=payload.arrow_prefix
-                    )
-                    if handled:
-                        return result
+                handled, result = try_arrow_count(
+                    pipeline, prefix=payload.arrow_prefix
+                )
+                if handled:
+                    return result
         with _open_terminal_values(physical, pipeline) as iterator:
             return builtins.sum(1 for _ in iterator)
 
@@ -1864,7 +1153,6 @@ class FlowTerminalsMixin(Generic[T]):
             pipeline is not None
             and type(start) is int
             and start == 0
-            and (pipeline.engine != "auto" or not has_active_failpoints())
         ):
             native, result = try_native_terminal(
                 pipeline, "sum", decision=self._native_decision(physical)
@@ -1872,8 +1160,7 @@ class FlowTerminalsMixin(Generic[T]):
             if native:
                 return result
         # Consuming the selected iterator directly avoids two generator forwarding layers.
-        # open_operations retains source ownership and automatically restores the precise
-        # pull/callback boundaries whenever a failpoint is active.
+        # Open the selected operation chain once under query-scoped iterator ownership.
         if pipeline is not None:
             payload = physical.backend_payload
             arrow_prefix = payload.arrow_prefix if payload is not None else None
@@ -1914,12 +1201,6 @@ class FlowTerminalsMixin(Generic[T]):
         """Compute one-pass numeric statistics, using the native terminal when supported."""
         physical, pipeline = self._terminal_context("statistics")
         if pipeline is not None:
-            native_allowed = (
-                pipeline.engine != "auto" or not _failpoints.has_active_failpoints()
-            )
-        else:
-            native_allowed = False
-        if pipeline is not None and native_allowed:
             native, snapshot = try_native_statistics(
                 pipeline, decision=self._native_decision(physical)
             )
@@ -2033,32 +1314,25 @@ class FlowTerminalsMixin(Generic[T]):
         validate_ddof(ddof)
         return std_from(self._statistics_snapshot(), ddof)
 
-    def min(self, *, key: Callable[[T], Any] | None = None) -> T:
-        """Return the smallest item and raise on an empty flow.
-
-        Args:
-            key: Optional callable whose result is compared instead of the item.
-
-        Returns:
-            The smallest item according to `key`.
-        """
-        direct, direct_result = _try_direct_numpy_i64_extreme(self, "min", key)
+    def _extreme(
+        self,
+        operation: Literal["min", "max"],
+        key: Callable[[T], Any] | None,
+    ) -> T:
+        """Run one min/max terminal through its shared backend order."""
+        direct, direct_result = _try_direct_numpy_i64_extreme(self, operation, key)
         if direct:
             if direct_result is None:
-                raise EmptyFlowError("min() requires at least one item")
+                raise EmptyFlowError(f"{operation}() requires at least one item")
             return cast(T, direct_result)
-        physical, pipeline = self._terminal_context("min", key=key)
-        if (
-            key is None
-            and pipeline is not None
-            and (pipeline.engine != "auto" or not has_active_failpoints())
-        ):
+        physical, pipeline = self._terminal_context(operation, key=key)
+        if key is None and pipeline is not None:
             native, result = try_native_terminal(
-                pipeline, "min", decision=self._native_decision(physical)
+                pipeline, operation, decision=self._native_decision(physical)
             )
             if native:
                 if result is None:
-                    raise EmptyFlowError("min() requires at least one item")
+                    raise EmptyFlowError(f"{operation}() requires at least one item")
                 return cast(T, result)
         payload = physical.backend_payload
         if (
@@ -2070,13 +1344,13 @@ class FlowTerminalsMixin(Generic[T]):
             from fpstreams.engine.execution.arrow import try_arrow_i64_field_reduction
 
             reduction = try_arrow_i64_field_reduction(
-                pipeline, payload.arrow_prefix, "min"
+                pipeline, payload.arrow_prefix, operation
             )
             if reduction is not None:
                 if reduction.source_value_error is not None:
                     raise reduction.source_value_error
                 if not reduction.seen:
-                    raise EmptyFlowError("min() requires at least one item")
+                    raise EmptyFlowError(f"{operation}() requires at least one item")
                 _record_direct_strategy(
                     physical,
                     "arrow_direct",
@@ -2085,10 +1359,25 @@ class FlowTerminalsMixin(Generic[T]):
                 return cast(T, reduction.value)
         missing = object()
         with _open_terminal_values(physical, pipeline) as iterator:
-            extreme = builtins.min(iterator, key=key, default=missing)
+            extreme = (builtins.min if operation == "min" else builtins.max)(
+                iterator,
+                key=key,
+                default=missing,
+            )
         if extreme is missing:
-            raise EmptyFlowError("min() requires at least one item")
+            raise EmptyFlowError(f"{operation}() requires at least one item")
         return cast(T, extreme)
+
+    def min(self, *, key: Callable[[T], Any] | None = None) -> T:
+        """Return the smallest item and raise on an empty flow.
+
+        Args:
+            key: Optional callable whose result is compared instead of the item.
+
+        Returns:
+            The smallest item according to `key`.
+        """
+        return self._extreme("min", key)
 
     def max(self, *, key: Callable[[T], Any] | None = None) -> T:
         """Return the largest item and raise on an empty flow.
@@ -2099,53 +1388,7 @@ class FlowTerminalsMixin(Generic[T]):
         Returns:
             The largest item according to `key`.
         """
-        direct, direct_result = _try_direct_numpy_i64_extreme(self, "max", key)
-        if direct:
-            if direct_result is None:
-                raise EmptyFlowError("max() requires at least one item")
-            return cast(T, direct_result)
-        physical, pipeline = self._terminal_context("max", key=key)
-        if (
-            key is None
-            and pipeline is not None
-            and (pipeline.engine != "auto" or not has_active_failpoints())
-        ):
-            native, result = try_native_terminal(
-                pipeline, "max", decision=self._native_decision(physical)
-            )
-            if native:
-                if result is None:
-                    raise EmptyFlowError("max() requires at least one item")
-                return cast(T, result)
-        payload = physical.backend_payload
-        if (
-            key is None
-            and pipeline is not None
-            and payload is not None
-            and payload.arrow_prefix is not None
-        ):
-            from fpstreams.engine.execution.arrow import try_arrow_i64_field_reduction
-
-            reduction = try_arrow_i64_field_reduction(
-                pipeline, payload.arrow_prefix, "max"
-            )
-            if reduction is not None:
-                if reduction.source_value_error is not None:
-                    raise reduction.source_value_error
-                if not reduction.seen:
-                    raise EmptyFlowError("max() requires at least one item")
-                _record_direct_strategy(
-                    physical,
-                    "arrow_direct",
-                    "an exact int64 Arrow field was reduced by a columnar kernel",
-                )
-                return cast(T, reduction.value)
-        missing = object()
-        with _open_terminal_values(physical, pipeline) as iterator:
-            extreme = builtins.max(iterator, key=key, default=missing)
-        if extreme is missing:
-            raise EmptyFlowError("max() requires at least one item")
-        return cast(T, extreme)
+        return self._extreme("max", key)
 
     def top(self, count: int, *, key: Selector | None = None) -> list[T]:
         """Return up to count largest items without sorting the entire result.
@@ -2221,19 +1464,18 @@ class FlowTerminalsMixin(Generic[T]):
 
         physical, pipeline = self._terminal_context("minmax")
         if pipeline is not None:
-            if pipeline.engine != "auto" or not _failpoints.has_active_failpoints():
-                native, snapshot = try_native_aggregate(
-                    pipeline,
-                    decision=self._native_decision(physical),
-                    mask=_MINMAX_NATIVE_MASK,
-                )
-                if native:
-                    if snapshot is None:
-                        raise RuntimeError("native aggregate result is missing")
-                    minimum, maximum = snapshot[2], snapshot[3]
-                    if minimum is None:
-                        raise EmptyFlowError("minmax() requires at least one item")
-                    return cast(tuple[T, T], (minimum, maximum))
+            native, snapshot = try_native_aggregate(
+                pipeline,
+                decision=self._native_decision(physical),
+                mask=_MINMAX_NATIVE_MASK,
+            )
+            if native:
+                if snapshot is None:
+                    raise RuntimeError("native aggregate result is missing")
+                minimum, maximum = snapshot[2], snapshot[3]
+                if minimum is None:
+                    raise EmptyFlowError("minmax() requires at least one item")
+                return cast(tuple[T, T], (minimum, maximum))
             with open_operations(
                 pipeline.source.open(), pipeline.operations
             ) as iterator:
@@ -2256,7 +1498,6 @@ class FlowTerminalsMixin(Generic[T]):
         if (
             predicate is not bool
             and not isinstance(predicate, (Expr, FExpr))
-            and not has_active_failpoints()
         ):
             direct_pipeline = self._uncompiled_python_identity_pipeline(query)
         if direct_pipeline is not None:
@@ -2456,7 +1697,6 @@ class FlowTerminalsMixin(Generic[T]):
             select is None
             and pipeline is not None
             and not pipeline.operations
-            and not has_active_failpoints()
             # A range proves every key is an exact integer without a full prepass.
             # Retained lists and tuples may contain protocol-bearing custom keys;
             # their stable one-pass dictionary loop also wins on repeated keys.

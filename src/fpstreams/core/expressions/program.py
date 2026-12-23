@@ -26,7 +26,11 @@ from fpstreams.core.expressions.row_ir import (
 )
 from fpstreams.core.expressions.scalar import Expr, FExpr
 from fpstreams.core.expressions.selectors import _call_row_selector, compile_selector
-from fpstreams.core.expressions.typed_ir import Effect, ExpressionSource, TypedExpr
+from fpstreams.core.expressions.lowering import (
+    Effect,
+    ExpressionSource,
+    LoweredExpression,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -162,7 +166,7 @@ def _call(kind: str, arguments: list[Any]) -> Any:
     raise ValueError(f"unknown row call {kind!r}")
 
 
-def compile_expression(expression: TypedExpr) -> ExprProgram:
+def compile_expression(expression: LoweredExpression) -> ExprProgram:
     """Compile a lowered row expression without evaluating a row or user callback."""
     if expression.source in {ExpressionSource.INTEGER, ExpressionSource.FLOAT}:
         scalar = cast(Expr | FExpr, expression.root)

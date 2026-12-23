@@ -10,7 +10,6 @@ from fpstreams.core.collecting.aggregation import (
     native_group_aggregation,
     project_count_aggregation,
 )
-from fpstreams.engine.runtime.failpoints import has_active_failpoints
 
 PairAggregationKind: TypeAlias = Literal["count", "sum", "min", "max"]
 
@@ -27,7 +26,7 @@ class ClosedPairAggregations:
 
     def is_live(self) -> bool:
         """Revalidate public collector lifecycle state after the source has opened."""
-        return not has_active_failpoints() and all(
+        return all(
             _closed_kind(aggregation) == expected
             for (_name, aggregation), expected in zip(
                 self.items, self.kinds, strict=True

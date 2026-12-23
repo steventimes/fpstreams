@@ -25,7 +25,7 @@ from fpstreams.core.expressions.row_ir import (
     Unary,
 )
 from fpstreams.core.expressions.scalar import Expr, FExpr
-from fpstreams.core.expressions.typed_ir import Effect
+from fpstreams.core.expressions.lowering import Effect
 
 
 @dataclass(frozen=True, slots=True)

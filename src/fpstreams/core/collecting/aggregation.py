@@ -345,9 +345,9 @@ def _matches_lifecycle_provenance(
     return True
 
 
-_CANONICAL_ONLINE_ACCEPT_PROVENANCE = _function_provenance(_CANONICAL_ONLINE_ACCEPT)
-_CANONICAL_ONLINE_SNAPSHOT_PROVENANCE = _function_provenance(_CANONICAL_ONLINE_SNAPSHOT)
-_CANONICAL_MEAN_FROM_PROVENANCE = _function_provenance(_CANONICAL_MEAN_FROM)
+_ONLINE_ACCEPT_PROVENANCE = _function_provenance(_CANONICAL_ONLINE_ACCEPT)
+_ONLINE_SNAPSHOT_PROVENANCE = _function_provenance(_CANONICAL_ONLINE_SNAPSHOT)
+_MEAN_FROM_PROVENANCE = _function_provenance(_CANONICAL_MEAN_FROM)
 
 
 _PROJECT_COUNT_LIFECYCLE = (
@@ -399,7 +399,7 @@ def _native_support_is_canonical(native: NativeAggregation) -> bool:
         and _CANONICAL_ONLINE_ACCEPT.__code__ is _CANONICAL_ONLINE_ACCEPT_CODE
         and _matches_function_provenance(
             _CANONICAL_ONLINE_ACCEPT,
-            _CANONICAL_ONLINE_ACCEPT_PROVENANCE,
+            _ONLINE_ACCEPT_PROVENANCE,
         )
         and _BUILTIN_GETATTR(_CANONICAL_ONLINE_MATH, "isfinite", None)
         is _CANONICAL_ONLINE_ISFINITE
@@ -407,13 +407,13 @@ def _native_support_is_canonical(native: NativeAggregation) -> bool:
         and _CANONICAL_ONLINE_SNAPSHOT.__code__ is _CANONICAL_ONLINE_SNAPSHOT_CODE
         and _matches_function_provenance(
             _CANONICAL_ONLINE_SNAPSHOT,
-            _CANONICAL_ONLINE_SNAPSHOT_PROVENANCE,
+            _ONLINE_SNAPSHOT_PROVENANCE,
         )
         and mean_from is _CANONICAL_MEAN_FROM
         and _CANONICAL_MEAN_FROM.__code__ is _CANONICAL_MEAN_FROM_CODE
         and _matches_function_provenance(
             _CANONICAL_MEAN_FROM,
-            _CANONICAL_MEAN_FROM_PROVENANCE,
+            _MEAN_FROM_PROVENANCE,
         )
         and std_from is _CANONICAL_STD_FROM
         and _CANONICAL_STD_FROM.__code__ is _CANONICAL_STD_FROM_CODE

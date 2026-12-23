@@ -116,7 +116,7 @@ pub(crate) fn join_i64_unique_dict_rows_snapshot(
         right_records.try_reserve(right_rows.len()).map_err(join_allocation_error)?;
     }
     let mut right_values = Vec::new();
-    let mut canonical_right_field_objects = true;
+    let mut right_fields_use_schema_objects = true;
     let mut right_index = DictJoinPositions::new(right_rows.len());
     for (right_position, row) in right_rows.iter().enumerate() {
         let key = if compact_right {
@@ -138,7 +138,7 @@ pub(crate) fn join_i64_unique_dict_rows_snapshot(
             }
             key
         } else {
-            let Some((snapshot, key, canonical_field_objects)) = snapshot_exact_join_row(
+            let Some((snapshot, key, fields_use_schema_objects)) = snapshot_exact_join_row(
                 left.py(),
                 row.bind(left.py()).as_ptr(),
                 right_field.as_ptr(),
@@ -146,7 +146,7 @@ pub(crate) fn join_i64_unique_dict_rows_snapshot(
             )? else {
                 return Ok(None);
             };
-            canonical_right_field_objects &= canonical_field_objects;
+            right_fields_use_schema_objects &= fields_use_schema_objects;
             right_records.push(snapshot);
             key
         };
@@ -162,7 +162,7 @@ pub(crate) fn join_i64_unique_dict_rows_snapshot(
         right_field.as_ptr(),
         shared_key
     )?;
-    let bulk_merge_right = !compact_right && canonical_right_field_objects;
+    let bulk_merge_right = !compact_right && right_fields_use_schema_objects;
     let Some(left_rows) = snapshot_exact_join_source(left)? else {
         return Ok(None);
     };
@@ -423,7 +423,7 @@ pub(crate) fn join_i64_many_dict_rows(
     right_codes.try_reserve_exact(right_rows.len()).map_err(join_allocation_error)?;
     let mut group_counts = Vec::new();
     let mut right_groups = DictJoinPositions::new(right_rows.len());
-    let mut canonical_right_field_objects = true;
+    let mut right_fields_use_schema_objects = true;
 
     for (right_position, row) in right_rows.iter().enumerate() {
         let key = if compact_right {
@@ -445,7 +445,7 @@ pub(crate) fn join_i64_many_dict_rows(
             }
             key
         } else {
-            let Some((snapshot, key, canonical_field_objects)) = snapshot_exact_join_row(
+            let Some((snapshot, key, fields_use_schema_objects)) = snapshot_exact_join_row(
                 left.py(),
                 row.bind(left.py()).as_ptr(),
                 right_field.as_ptr(),
@@ -453,7 +453,7 @@ pub(crate) fn join_i64_many_dict_rows(
             )? else {
                 return Ok(None);
             };
-            canonical_right_field_objects &= canonical_field_objects;
+            right_fields_use_schema_objects &= fields_use_schema_objects;
             right_records.push(snapshot);
             key
         };
@@ -480,7 +480,7 @@ pub(crate) fn join_i64_many_dict_rows(
         right_field.as_ptr(),
         shared_key
     )?;
-    let bulk_merge_right = !compact_right && canonical_right_field_objects;
+    let bulk_merge_right = !compact_right && right_fields_use_schema_objects;
 
     let Some(left_rows) = snapshot_exact_join_source(left)? else {
         return Ok(None);

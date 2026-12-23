@@ -36,26 +36,20 @@ class TimerHandle:
 
     async def arm(self, delay: float) -> asyncio.Task[None]:
         """Replace the current timer after draining it, then arm one new delay."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         if not delay >= 0:
             raise ValueError("timer delay cannot be negative")
         await self.cancel()
         task = self._scope.create_task(asyncio.sleep(delay), role=TaskRole.OPERATOR)
         self._task = task
-        hit("timer.arm.after")
         return task
 
     async def take(self) -> None:
         """Wait for the armed timer and make the handle reusable."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         if self._task is None:
             raise RuntimeError("timer is not armed")
         task = self._task
         self._task = None
         await self._scope.take_result(task)
-        hit("timer.fire.before_publish")
 
     async def cancel(self) -> None:
         """Cancel and drain the active timer, if any."""

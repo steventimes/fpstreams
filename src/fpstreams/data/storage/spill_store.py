@@ -48,8 +48,6 @@ class SpillWriter:
         *,
         append: bool = False,
     ) -> None:
-        from fpstreams.engine.runtime.failpoints import hit
-
         self._store = store
         self._generation = generation
         self._partition = partition
@@ -61,7 +59,6 @@ class SpillWriter:
                 BinaryIO,
                 self._store._runtime.files.open(path, "ab" if append else "wb"),
             )
-            hit("spill.open.after")
             if not existing:
                 self._store._codec.write_header(self._handle)
         except BaseException as error:
@@ -83,11 +80,8 @@ class SpillWriter:
 
     def write(self, value: object) -> None:
         """Write one serializable record while accounting its framed bytes."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         if self._handle is None:
             raise RuntimeError("spill writer is closed")
-        hit("spill.write.before")
         written = self._store._codec.write_record(self._handle, value)
         self._rows += 1
         self._bytes += written
@@ -101,13 +95,10 @@ class SpillWriter:
         into a full-run materialization.  Public row and byte accounting remains in
         logical-record and physical-byte units respectively.
         """
-        from fpstreams.engine.runtime.failpoints import hit
-
         if self._handle is None:
             raise RuntimeError("spill writer is closed")
         if not values:
             return
-        hit("spill.write.before")
         written = self._store._codec.write_records(self._handle, values)
         self._rows += len(values)
         self._bytes += written
@@ -121,13 +112,10 @@ class SpillWriter:
         I/O flush and updates the same logical-row/physical-byte accounting. Mutable buffers
         are consumed synchronously; the caller may reuse them after this method returns.
         """
-        from fpstreams.engine.runtime.failpoints import hit
-
         if self._handle is None:
             raise RuntimeError("spill writer is closed")
         if rows < 1:
             raise ValueError("encoded spill writes require at least one logical row")
-        hit("spill.write.before")
         self._handle.write(frame)
         self._rows += rows
         self._bytes += len(frame)
@@ -171,13 +159,10 @@ class SpillStore:
         durable: bool = True,
     ) -> None:
         """Create a query-owned store, syncing closed runs when durability is requested."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         self._runtime = runtime
         self._durable = durable
         self.operation = operation
         self.directory = runtime.spills.create_directory(parent)
-        hit("spill.mkdir.after")
         self._codec = SpillCodec()
         self._generations: dict[int, SpillGeneration] = {}
         self._next = 0
@@ -256,8 +241,6 @@ class SpillStore:
         self, previous: SpillGeneration, replacement: SpillGeneration
     ) -> None:
         """Publish completed replacement runs before deleting the superseded owned generation."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         if self._generations.get(previous.number) != previous:
             raise ValueError(
                 "previous generation is not the currently committed generation"
@@ -265,16 +248,8 @@ class SpillStore:
         if replacement.number == previous.number:
             raise ValueError("replacement generation must have a different number")
         self.commit_generation(replacement)
-        try:
-            hit("spill.generation.replace.before")
-            for run in previous.runs:
-                hit("spill.unlink.before")
-                run.path.unlink(missing_ok=True)
-        except BaseException:
-            # A partially completed unlink cannot be rolled back.  Keep both
-            # metadata records so the fully durable replacement remains
-            # reachable and a later cleanup can still identify the old runs.
-            raise
+        for run in previous.runs:
+            run.path.unlink(missing_ok=True)
         self._generations.pop(previous.number, None)
 
     def read(self, run: SpillRun) -> Iterator[object]:
@@ -287,13 +262,11 @@ class SpillStore:
         Callers supply paths produced by this store. This reader does not validate
         registration or make pickle safe for externally supplied files.
         """
-        from fpstreams.engine.runtime.failpoints import hit
         from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 
         handle = self._runtime.files.open(path, "rb")
         active_error: BaseException | None = None
         try:
-            hit("spill.read.before")
             yield from self._codec.read_records(cast(BinaryIO, handle))
         except BaseException as error:
             active_error = error

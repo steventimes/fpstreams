@@ -392,8 +392,6 @@ def merge_ordered(
     current = [path for path in paths if path.exists()]
     if not current:
         return
-    from fpstreams.engine.runtime.failpoints import hit
-
     available = store._runtime.limits.max_open_files - store._runtime.metrics.open_files
     # A streaming consumer may need one descriptor while this merge is still
     # yielding. Keeping that slot free makes nested spill pipelines composable.
@@ -419,7 +417,6 @@ def merge_ordered(
             )
             replacement.append(run.path)
             for path in batch:
-                hit("spill.unlink.before")
                 path.unlink(missing_ok=True)
         current = replacement
         generation += 1

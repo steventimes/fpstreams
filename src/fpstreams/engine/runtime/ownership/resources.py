@@ -82,8 +82,6 @@ class ResourceRegistry:
         close: Callable[[T], None] | None = None,
     ) -> T:
         """Register a synchronous closer or the resource's callable ``close`` method."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         closer = cast(Callable[[object], None] | None, close)
         if closer is None:
             candidate = getattr(resource, "close", None)
@@ -97,7 +95,6 @@ class ResourceRegistry:
             if self._closed:
                 raise RuntimeError("query resource registry is closed")
             self._records.append(_ResourceRecord(resource, closer, None))
-        hit("resource.register.after")
         return resource
 
     async def aown(
@@ -127,33 +124,23 @@ class ResourceRegistry:
         self,
         resource: object,
         active_error: BaseException | None = None,
-        *,
-        cleanup_boundary: bool = True,
     ) -> None:
         """Close a sync owner early; async owners require ``arelease``."""
         selected = self._take_record(
             resource, synchronous=True, active_error=active_error
         )
         if selected is not None:
-            self._close_record(
-                selected, active_error, cleanup_boundary=cleanup_boundary
-            )
+            self._close_record(selected, active_error)
 
     async def arelease(
         self,
         resource: object,
         active_error: BaseException | None = None,
-        *,
-        cleanup_boundary: bool = True,
     ) -> None:
         """Asynchronously close and forget one exact owner, preserving an active error."""
         selected = self._take_record(resource)
         if selected is not None:
-            await self._aclose_record(
-                selected,
-                active_error,
-                cleanup_boundary=cleanup_boundary,
-            )
+            await self._aclose_record(selected, active_error)
 
     def _take_record(
         self,
@@ -184,17 +171,11 @@ class ResourceRegistry:
         self,
         record: _ResourceRecord,
         active: BaseException | None,
-        *,
-        cleanup_boundary: bool,
     ) -> None:
         """Release one record once and attach cleanup failure to any active exception."""
         if record.close is None:
             return
         try:
-            if cleanup_boundary:
-                from fpstreams.engine.runtime.failpoints import hit
-
-                hit("resource.close.before")
             record.close(record.resource)
         except BaseException as error:
             _add_cleanup_failure(active, [error])
@@ -203,15 +184,9 @@ class ResourceRegistry:
         self,
         record: _ResourceRecord,
         active: BaseException | None,
-        *,
-        cleanup_boundary: bool,
     ) -> None:
         """Release one async-capable record once, including synchronous fallbacks."""
         try:
-            if cleanup_boundary:
-                from fpstreams.engine.runtime.failpoints import hit
-
-                hit("resource.close.before")
             if record.aclose is not None:
                 await record.aclose(record.resource)
             elif record.close is not None:
@@ -239,9 +214,6 @@ class ResourceRegistry:
         errors: list[BaseException] = []
         for resource, closer in records:
             try:
-                from fpstreams.engine.runtime.failpoints import hit
-
-                hit("resource.close.before")
                 closer(resource)
             except BaseException as error:
                 errors.append(error)
@@ -258,9 +230,6 @@ class ResourceRegistry:
         errors: list[BaseException] = []
         for record in records:
             try:
-                from fpstreams.engine.runtime.failpoints import hit
-
-                hit("resource.close.before")
                 if record.aclose is not None:
                     await record.aclose(record.resource)
                 elif record.close is not None:

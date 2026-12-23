@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from collections.abc import Iterator
+from importlib import import_module
 from typing import Any
 
 from fpstreams.core.collecting.aggregation import _MISSING
@@ -15,7 +15,11 @@ from fpstreams.core.collecting.program import (
     finish_collector_program,
     run_collector_program,
 )
-from fpstreams.engine.physical.plan import PhysicalNode, PhysicalPlan
+from fpstreams.engine.execution.relational.arrow_source import (
+    planning_operations,
+    table_from_source,
+)
+from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.physical.relational import (
     ArrowGlobalAggregateSpec,
     ArrowGlobalSumSpec,
@@ -26,6 +30,7 @@ from fpstreams.engine.physical.relational import (
 from fpstreams.engine.planning.backends.arrow import (
     ArrowPrefixPlan,
     plan_arrow_table_prefix,
+    source_arrow_field,
 )
 from fpstreams.engine.planning.backends.arrow.source import (
     ArrowBatchSource,
@@ -34,56 +39,9 @@ from fpstreams.engine.planning.backends.arrow.source import (
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.runtime.ownership.iterators import close_iterators
 
-ModuleImporter = Callable[[str], Any]
-ArrowPlanningOperations = Callable[[tuple[PhysicalNode, ...]], tuple[Any, ...] | None]
-ArrowGroupTable = Callable[[Any, ArrowBatchSource], Any | None]
-ArrowTableReducer = Callable[[Any, ArrowGlobalSumSpec, Any, Any], dict[str, Any] | None]
-
-
-@dataclass(frozen=True, slots=True)
-class ArrowGlobalHooks:
-    """Live owner-module dependencies whose replacement must remain observable."""
-
-    import_module: ModuleImporter
-    arrow_planning_operations: ArrowPlanningOperations
-    arrow_group_table: ArrowGroupTable
-    reduce_arrow_table: ArrowTableReducer
-
-
-def _arrow_group_table(pa: Any, descriptor: ArrowBatchSource) -> Any | None:
-    """Open one reusable columnar aggregate input without adapter batch slicing."""
-    retained = descriptor.materialized_data
-    if descriptor.kind == "table" and isinstance(retained, pa.Table):
-        return retained
-    if descriptor.kind == "record_batch" and isinstance(retained, pa.RecordBatch):
-        try:
-            return pa.Table.from_batches([retained], schema=descriptor.schema_hint)
-        except (TypeError, ValueError):
-            return None
-    if descriptor.columnar_opener is not None:
-        table = descriptor.columnar_opener()
-        return table if isinstance(table, pa.Table) else None
-
-    batches = descriptor.open_batches()
-    active_error: BaseException | None = None
-    try:
-        materialized_batches = list(batches)
-    except BaseException as error:
-        active_error = error
-        raise
-    finally:
-        close_iterators((batches,), active_error=active_error)
-    try:
-        return pa.Table.from_batches(
-            materialized_batches, schema=descriptor.schema_hint
-        )
-    except (TypeError, ValueError):
-        return None
-
 
 def _try_arrow_global_count_impl(
     node: GlobalAggregatePhysicalNode,
-    hooks: ArrowGlobalHooks,
 ) -> dict[str, Any] | None:
     """Count one direct Arrow source or a complete table-safe Arrow prefix."""
     name = node.arrow_count_name
@@ -102,7 +60,7 @@ def _try_arrow_global_count_impl(
             or native_data.materialized_data is None
         ):
             return None
-        operations = hooks.arrow_planning_operations(pipeline_input.stages)
+        operations = planning_operations(pipeline_input.stages)
         if operations is None:
             return None
         pipeline = Pipeline(
@@ -120,8 +78,8 @@ def _try_arrow_global_count_impl(
             try_validated_retained_arrow_table,
         )
 
-        pa = hooks.import_module("pyarrow")
-        raw_table = hooks.arrow_group_table(pa, native_data)
+        pa = import_module("pyarrow")
+        raw_table = table_from_source(pa, native_data)
         if raw_table is None or not retained_table_rows_are_canonical(raw_table):
             return None
         whole_handled, whole_table = try_validated_retained_arrow_table(
@@ -163,13 +121,6 @@ def _try_arrow_global_count_impl(
     return finish_collector_program(source.open(), program, state)
 
 
-def _observe_arrow_batch_rows(batch: Any) -> None:
-    """Preserve the source's canonical row-conversion boundary for a consumed batch."""
-    from fpstreams.engine.execution.arrow import observe_arrow_batch_rows
-
-    observe_arrow_batch_rows(batch)
-
-
 def _consume_claimed_arrow_batches(
     batches: Iterator[Any],
     program: Any,
@@ -193,8 +144,10 @@ def _consume_claimed_arrow_batches(
 
 def _arrow_batches_first(batches: Iterator[Any], field_index: int) -> Any:
     """Return the first selected scalar, stopping before any later batch pull."""
+    from fpstreams.engine.execution.arrow import observe_arrow_batch_rows
+
     for batch in batches:
-        _observe_arrow_batch_rows(batch)
+        observe_arrow_batch_rows(batch)
         if batch.num_rows:
             return batch.column(field_index)[0].as_py()
     return None
@@ -202,9 +155,11 @@ def _arrow_batches_first(batches: Iterator[Any], field_index: int) -> Any:
 
 def _arrow_batches_last(batches: Iterator[Any], field_index: int) -> Any:
     """Return the final selected scalar after exhausting all batches."""
+    from fpstreams.engine.execution.arrow import observe_arrow_batch_rows
+
     result: Any = _MISSING
     for batch in batches:
-        _observe_arrow_batch_rows(batch)
+        observe_arrow_batch_rows(batch)
         if batch.num_rows:
             result = batch.column(field_index)[batch.num_rows - 1].as_py()
     return None if result is _MISSING else result
@@ -323,7 +278,7 @@ def _try_arrow_reader_global_reduction(  # noqa: C901 - claimed-reader lifecycle
     return {spec.output_name: result}
 
 
-def _reduce_arrow_table_impl(
+def _reduce_arrow_table(
     table: Any,
     spec: ArrowGlobalSumSpec,
     pa: Any,
@@ -653,7 +608,6 @@ def _try_arrow_global_multi_aggregate_impl(
     node: GlobalAggregatePhysicalNode,
     spec: ArrowGlobalAggregateSpec,
     outer_plan: PhysicalPlan | None,
-    hooks: ArrowGlobalHooks,
 ) -> dict[str, Any] | None:
     """Open one reusable table or one-shot reader and reduce all closed global lanes."""
     if not isinstance(node.input, SourcePhysicalNode):
@@ -661,8 +615,8 @@ def _try_arrow_global_multi_aggregate_impl(
     native_data = node.input.source.native_data
     if not isinstance(native_data, ArrowBatchSource):
         return None
-    pa = hooks.import_module("pyarrow")
-    pc = hooks.import_module("pyarrow.compute")
+    pa = import_module("pyarrow")
+    pc = import_module("pyarrow.compute")
     if native_data.kind == "reader":
         return _try_arrow_reader_global_multi_aggregate(
             node,
@@ -685,7 +639,7 @@ def _try_arrow_global_multi_aggregate_impl(
     state = program.initialize() if reopened_columnar else None
     revisions = collector_lifecycle_revisions(program) if state is not None else None
     descriptor = node.input.source.open_native(ArrowBatchSource)
-    table = hooks.arrow_group_table(pa, descriptor)
+    table = table_from_source(pa, descriptor)
     if table is None:
         return None
     if (
@@ -802,17 +756,6 @@ def _reduce_eager_selected_table(
     )
 
 
-def _source_arrow_field(field: str, prefix: ArrowPrefixPlan) -> str | None:
-    """Map one projected output field back to its retained source column."""
-    projection = prefix.projection
-    if projection is None:
-        return field
-    return next(
-        (source for output, source in projection.selectors if output == field),
-        None,
-    )
-
-
 def _arrow_pipeline_reduction_is_total(
     table: Any,
     spec: ArrowGlobalSumSpec,
@@ -822,7 +765,7 @@ def _arrow_pipeline_reduction_is_total(
     """Prove a full prefix cannot overtake an earlier scalar-reduction error."""
     if table.num_rows == 0:
         return True
-    source_field = _source_arrow_field(spec.value_field, prefix)
+    source_field = source_arrow_field(spec.value_field, prefix)
     if source_field is None:
         return False
     names = tuple(table.schema.names)
@@ -835,14 +778,13 @@ def _arrow_pipeline_reduction_is_total(
 def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dispatch
     node: GlobalAggregatePhysicalNode,
     outer_plan: PhysicalPlan | None,
-    hooks: ArrowGlobalHooks,
 ) -> dict[str, Any] | None:
     """Reduce proven Arrow lanes without materializing their input rows."""
     spec = node.arrow_i64_sum
     if spec is None:
         return None
     if isinstance(spec, ArrowGlobalAggregateSpec):
-        return _try_arrow_global_multi_aggregate_impl(node, spec, outer_plan, hooks)
+        return _try_arrow_global_multi_aggregate_impl(node, spec, outer_plan)
     if isinstance(node.input, PipelinePhysicalNode):
         pipeline_input = node.input
         if spec.kind == "first" or not isinstance(
@@ -858,7 +800,7 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
             or native_data.materialized_data is None
         ):
             return None
-        operations = hooks.arrow_planning_operations(pipeline_input.stages)
+        operations = planning_operations(pipeline_input.stages)
         if operations is None:
             return None
         pipeline = Pipeline(
@@ -870,9 +812,9 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
         prefix = plan_arrow_table_prefix(pipeline)
         if prefix is None:
             return None
-        pa = hooks.import_module("pyarrow")
-        pc = hooks.import_module("pyarrow.compute")
-        raw_table = hooks.arrow_group_table(pa, native_data)
+        pa = import_module("pyarrow")
+        pc = import_module("pyarrow.compute")
+        raw_table = table_from_source(pa, native_data)
         if raw_table is None or not _arrow_pipeline_reduction_is_total(
             raw_table, spec, prefix, pa
         ):
@@ -899,7 +841,7 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
             return None
         if table is None:
             raise RuntimeError("handled Arrow table materialization returned no table")
-        reduced = hooks.reduce_arrow_table(table, spec, pa, pc)
+        reduced = _reduce_arrow_table(table, spec, pa, pc)
         if reduced is not None:
             return reduced
         return run_collector_program(
@@ -917,8 +859,8 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
     }:
         return None
 
-    pa = hooks.import_module("pyarrow")
-    pc = hooks.import_module("pyarrow.compute")
+    pa = import_module("pyarrow")
+    pc = import_module("pyarrow.compute")
     if native_data.kind == "reader":
         return _try_arrow_reader_global_reduction(node, native_data, pa, pc)
     if not node.input.source.capabilities.reiterable:
@@ -930,7 +872,7 @@ def _try_arrow_global_reduction_impl(  # noqa: C901 - guarded source/backend dis
     state = program.initialize() if reopened_columnar else None
     revisions = collector_lifecycle_revisions(program) if state is not None else None
     descriptor = node.input.source.open_native(ArrowBatchSource)
-    table = hooks.arrow_group_table(pa, descriptor)
+    table = table_from_source(pa, descriptor)
     if table is None:
         return None
     if (

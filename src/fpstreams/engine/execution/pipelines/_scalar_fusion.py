@@ -17,7 +17,7 @@ from fpstreams.core.expressions.scalar import (
     FExpr,
     _ast_binary,
 )
-from fpstreams.core.expressions.typed_ir import ExpressionSource
+from fpstreams.core.expressions.lowering import ExpressionSource
 from fpstreams.engine.physical.plan import CompiledExpressionPhysicalNode, PhysicalNode
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp
 

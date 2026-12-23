@@ -2,20 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any, cast
 
 from fpstreams.engine.physical.relational import ArrowGroupAggregateSpec
 
-LaneArrays = Callable[[Any, tuple[str, ...], list[str], Any, Any], list[Any]]
-LaneLists = Callable[
-    [Any, tuple[str, ...], list[str], Any, Any | None],
-    list[list[Any]],
-]
-OrderedRows = Callable[
-    [list[Any], list[list[Any]], ArrowGroupAggregateSpec, str, list[bool]],
-    list[dict[str, Any]],
-]
+_TABLE_MIN_GROUPS = 4_096
+_TAKE_MIN_GROUPS = 131_072
 
 
 def _arrow_group_lane_columns(
@@ -110,18 +102,12 @@ def _materialize_arrow_group_rows(
     pa: Any,
     types: Any,
     pc: Any,
-    *,
-    table_min_groups: int,
-    take_min_groups: int,
-    lane_arrays: LaneArrays,
-    lane_lists: LaneLists,
-    ordered_rows: OrderedRows,
 ) -> list[dict[str, Any]] | None:
     """Restore first-seen order and batch-box sufficiently large grouped outputs."""
     key_field = "__fpstreams_group_key"
     grouped_key_values = grouped.column(grouped_names.index(key_field))
     if (
-        grouped.num_rows >= table_min_groups
+        grouped.num_rows >= _TABLE_MIN_GROUPS
         and not types.is_dictionary(grouped_key_values.type)
         and not any(wide_sums)
         and type(key_name) is str
@@ -130,7 +116,7 @@ def _materialize_arrow_group_rows(
         order = pc.index_in(encounter_order, value_set=grouped_key_values)
         if order.null_count:
             return None
-        lanes = lane_arrays(
+        lanes = _arrow_group_lane_arrays(
             grouped,
             grouped_names,
             aggregate_fields,
@@ -146,24 +132,24 @@ def _materialize_arrow_group_rows(
         )
         return rows
 
-    if grouped.num_rows >= take_min_groups and not types.is_dictionary(
+    if grouped.num_rows >= _TAKE_MIN_GROUPS and not types.is_dictionary(
         grouped_key_values.type
     ):
         order = pc.index_in(encounter_order, value_set=grouped_key_values)
         if order.null_count:
             return None
         keys = encounter_order.to_pylist()
-        lanes = lane_lists(
+        lanes = _arrow_group_lane_lists(
             grouped,
             grouped_names,
             aggregate_fields,
             pc,
             order,
         )
-        return ordered_rows(keys, lanes, spec, key_name, wide_sums)
+        return _ordered_arrow_group_rows(keys, lanes, spec, key_name, wide_sums)
 
     grouped_keys = grouped_key_values.to_pylist()
-    grouped_lanes = lane_lists(
+    grouped_lanes = _arrow_group_lane_lists(
         grouped,
         grouped_names,
         aggregate_fields,

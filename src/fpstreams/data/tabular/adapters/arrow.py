@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 import tempfile
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from importlib import import_module
 from itertools import islice
@@ -23,7 +23,6 @@ from fpstreams.engine.planning.model.semantics import facts_from_capabilities
 from fpstreams.engine.planning.model.source import (
     Source,
     SourceCapabilities,
-    _function_code,
 )
 from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 from fpstreams.errors import DuplicateKeyError
@@ -70,7 +69,7 @@ def _close_resources(
 
 
 @contextmanager
-def _closing(*resources: Any) -> Iterator[None]:
+def _closing(*resources: Any) -> Generator[None, None, None]:
     """Attempt every owned close, distinguishing a local failure from ambient errors."""
     active: BaseException | None = None
     try:
@@ -80,14 +79,6 @@ def _closing(*resources: Any) -> Iterator[None]:
         raise
     finally:
         _close_resources(resources, active)
-
-
-_CANONICAL_ARROW_BATCH_TO_ROWS = cast(FunctionType, batch_to_rows)
-_CANONICAL_ARROW_BATCH_TO_ROWS_CODE = _function_code(_CANONICAL_ARROW_BATCH_TO_ROWS)
-_CANONICAL_ARROW_CLOSE = cast(FunctionType, _close)
-_CANONICAL_ARROW_CLOSE_CODE = _function_code(_CANONICAL_ARROW_CLOSE)
-_CANONICAL_ARROW_OPEN_BATCHES = cast(FunctionType, ArrowBatchSource.open_batches)
-_CANONICAL_ARROW_OPEN_BATCHES_CODE = _function_code(_CANONICAL_ARROW_OPEN_BATCHES)
 
 
 class _OwnedReaderRows(Iterator[dict[str, Any]]):
@@ -315,17 +306,10 @@ def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, A
 
     def rows() -> Iterator[dict[str, Any]]:
         """Open planned Arrow batches, convert them to rows, and close one-shot readers."""
-        from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
-        instrumented = has_active_failpoints()
         batches = descriptor.open_batches()
         with _closing(batches, *((source,) if descriptor.kind == "reader" else ())):
-            if instrumented:
-                hit("arrow.reader.after")
             for batch in batches:
                 for row in batch_to_rows(batch):
-                    if instrumented:
-                        hit("arrow.batch.after")
                     yield row
 
     def open_rows() -> Iterator[dict[str, Any]]:
@@ -349,16 +333,6 @@ def guarded_arrow_mean_source(source: object) -> ArrowBatchSource | None:
     if (
         type(source) is not Source
         or not source.capabilities.reiterable
-        or not source._factory_is_pristine()
-        or globals().get("batch_to_rows") is not _CANONICAL_ARROW_BATCH_TO_ROWS
-        or _function_code(_CANONICAL_ARROW_BATCH_TO_ROWS)
-        is not _CANONICAL_ARROW_BATCH_TO_ROWS_CODE
-        or globals().get("_close") is not _CANONICAL_ARROW_CLOSE
-        or _function_code(_CANONICAL_ARROW_CLOSE) is not _CANONICAL_ARROW_CLOSE_CODE
-        or ArrowBatchSource.__dict__.get("open_batches")
-        is not _CANONICAL_ARROW_OPEN_BATCHES
-        or _function_code(_CANONICAL_ARROW_OPEN_BATCHES)
-        is not _CANONICAL_ARROW_OPEN_BATCHES_CODE
     ):
         return None
     descriptor = source.native_data
@@ -368,15 +342,12 @@ def guarded_arrow_mean_source(source: object) -> ArrowBatchSource | None:
         or descriptor.materialized_data is None
     ):
         return None
-    for captured in source._initial_factory_closure:
-        if captured is descriptor:
-            return cast(ArrowBatchSource, descriptor)
-    return None
+    return cast(ArrowBatchSource, descriptor)
 
 
 def guarded_parquet_count_opener(source: object) -> Callable[[], int | None] | None:
     """Return a local metadata counter still bound to its canonical row source."""
-    if type(source) is not Source or not source._factory_is_pristine():
+    if type(source) is not Source:
         return None
     descriptor = source.native_data
     if type(descriptor) is not ArrowBatchSource or descriptor.kind != "parquet":
@@ -385,15 +356,13 @@ def guarded_parquet_count_opener(source: object) -> Callable[[], int | None] | N
     if type(count_opener) is not FunctionType:
         return None
     marker = getattr(count_opener, _PARQUET_METADATA_COUNT_MARKER, None)
-    if type(marker) is not tuple or len(marker) != 5:
+    if type(marker) is not tuple or len(marker) != 3:
         return None
-    token, batches, dataset_module, dataset_factory, metadata_guarded = marker
+    token, batches, metadata_guarded = marker
     if (
         token is not _PARQUET_METADATA_COUNT_TOKEN
         or metadata_guarded is not True
         or descriptor.opener is not batches
-        or getattr(dataset_module, "dataset", None) is not dataset_factory
-        or not any(captured is batches for captured in source._initial_factory_closure)
     ):
         return None
     return count_opener
@@ -768,19 +737,11 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
         if columns is None
         else list(_column_names(columns, operation="Parquet scan"))
     )
-    dataset_factory = getattr(dataset_module, "dataset", None)
-    dataset_factory_code = (
-        _function_code(dataset_factory)
-        if type(dataset_factory) is FunctionType
-        else None
-    )
-    metadata_count_is_guarded = bool(
-        dataset_factory is not None
-        and _guarded_local_parquet_metadata_count(
-            source,
-            filesystem,
-            partitioning,
-        )
+    dataset_factory = dataset_module.dataset
+    metadata_count_is_guarded = _guarded_local_parquet_metadata_count(
+        source,
+        filesystem,
+        partitioning,
     )
     adaptive_pruning = filesystem is None and (
         (type(source) is str and "://" not in source) or isinstance(source, Path)
@@ -795,7 +756,7 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
             options["filesystem"] = filesystem
         if partitioning is not None:
             options["partitioning"] = partitioning
-        return dataset_module.dataset(source, **options)
+        return dataset_factory(source, **options)
 
     def scan(
         requested: tuple[str, ...] | None,
@@ -806,15 +767,6 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
         projection_check: Callable[[], bool] | None = None,
     ) -> Iterator[Any]:
         """Yield batches, narrowing only within the caller-visible source schema."""
-        if getattr(dataset_module, "dataset", None) is not dataset_factory or (
-            type(dataset_factory) is FunctionType
-            and _function_code(dataset_factory) is not dataset_factory_code
-        ):
-            # A replaced opener can change the live selector. Keep the public source
-            # columns available when the opened batch falls back to Python.
-            requested = None
-            equality = None
-            range_predicate = None
         dataset = open_dataset()
         dataset_schema = dataset.schema
         scan_columns = projected
@@ -971,10 +923,7 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
 
     def count_rows() -> int | None:
         """Count the public scan through Arrow's metadata-aware scanner terminal."""
-        if (
-            not metadata_count_is_guarded
-            or getattr(dataset_module, "dataset", None) is not dataset_factory
-        ):
+        if not metadata_count_is_guarded:
             return None
         dataset = open_dataset()
         _schema_names(dataset.schema)
@@ -997,8 +946,6 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
         (
             _PARQUET_METADATA_COUNT_TOKEN,
             batches,
-            dataset_module,
-            dataset_factory,
             metadata_count_is_guarded,
         ),
     )

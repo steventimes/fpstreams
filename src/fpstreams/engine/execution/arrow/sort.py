@@ -2,35 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from typing import Any, Protocol
+from collections.abc import Iterator
+from typing import Any
 
 from fpstreams.engine.planning.backends.arrow.source import (
     ArrowBatchSource as _ArrowBatchSource,
 )
+from fpstreams.engine.execution.arrow import (
+    ArrowBatchSource,
+    _EXPECTED_ARROW_ERRORS,
+    _arrow_modules,
+    _has_primitive_builtin_schema,
+    batch_to_rows,
+)
 
 
-class ArrowSortHooks(Protocol):
-    """Keep retained sorting on the facade's current guards and row conversion."""
-
-    ArrowBatchSource: type[_ArrowBatchSource]
-    _EXPECTED_ARROW_ERRORS: tuple[type[Exception], ...]
-    _arrow_modules: Callable[[], tuple[Any, Any]]
-    _has_primitive_builtin_schema: Callable[[Any, Any], bool]
-    _retained_arrow_stable_sort_result: Callable[
-        [Any], tuple[Any, _ArrowBatchSource] | None
-    ]
-    _retained_arrow_sorted_batches: Callable[[Any, _ArrowBatchSource], Iterator[Any]]
-    batch_to_rows: Callable[[Any], list[dict[str, Any]]]
-
-
-def _retained_arrow_stable_sort_result(
-    plan: Any, *, hooks: ArrowSortHooks
-) -> tuple[Any, _ArrowBatchSource] | None:
+def _retained_stable_sort_result(plan: Any) -> tuple[Any, _ArrowBatchSource] | None:
     """Return one guarded stable Arrow sort result before Python row conversion."""
     from fpstreams.core.expressions.selectors import _direct_field
     from fpstreams.engine.physical.plan import SortPhysicalNode, SortStrategy
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
 
     if (
         plan.root is not None
@@ -42,19 +32,18 @@ def _retained_arrow_stable_sort_result(
         or node.operation.buffer_size is not None
         or type(node.operation.reverse) is not bool
         or (field := _direct_field(node.operation.key)) is None
-        or has_active_failpoints()
         or not plan.source.capabilities.reiterable
     ):
         return None
     descriptor = plan.source.native_data
     if (
-        not isinstance(descriptor, hooks.ArrowBatchSource)
+        not isinstance(descriptor, ArrowBatchSource)
         or descriptor.kind not in {"table", "record_batch"}
         or descriptor.materialized_data is None
     ):
         return None
 
-    pa, pc = hooks._arrow_modules()
+    pa, pc = _arrow_modules()
     retained = descriptor.materialized_data
     if descriptor.kind == "table":
         if not isinstance(retained, pa.Table):
@@ -63,7 +52,7 @@ def _retained_arrow_stable_sort_result(
         return None
     schema = retained.schema
     names = tuple(schema.names)
-    if names.count(field) != 1 or not hooks._has_primitive_builtin_schema(pa, schema):
+    if names.count(field) != 1 or not _has_primitive_builtin_schema(pa, schema):
         return None
     field_index = names.index(field)
     key_values = retained.column(field_index)
@@ -81,22 +70,21 @@ def _retained_arrow_stable_sort_result(
 
     try:
         retained.validate(full=True)
-    except hooks._EXPECTED_ARROW_ERRORS:
+    except _EXPECTED_ARROW_ERRORS:
         return None
 
-    plan.source.open_native(hooks.ArrowBatchSource)
-    hit("source.open.after")
+    plan.source.open_native(ArrowBatchSource)
     order = "descending" if node.operation.reverse else "ascending"
     try:
         indices = pc.sort_indices(retained, sort_keys=[(field, order)])
         ordered = pc.take(retained, indices)
-    except hooks._EXPECTED_ARROW_ERRORS:
+    except _EXPECTED_ARROW_ERRORS:
         return None
     return ordered, descriptor
 
 
-def _retained_arrow_sorted_batches(
-    ordered: Any, descriptor: _ArrowBatchSource, *, hooks: ArrowSortHooks
+def _retained_sorted_batches(
+    ordered: Any, descriptor: _ArrowBatchSource
 ) -> Iterator[Any]:
     """Yield one ordered retained result in the adapter's canonical batch bounds."""
     if descriptor.kind == "table":
@@ -106,32 +94,32 @@ def _retained_arrow_sorted_batches(
         yield ordered.slice(offset, descriptor.batch_size)
 
 
-def materialize_retained_arrow_stable_sort(
-    plan: Any, *, hooks: ArrowSortHooks
+def materialize_retained_stable_sort(
+    plan: Any,
 ) -> list[Any] | None:
     """Collect a guarded retained Arrow sort without per-row generator forwarding."""
-    result = hooks._retained_arrow_stable_sort_result(plan)
+    result = _retained_stable_sort_result(plan)
     if result is None:
         return None
     ordered, descriptor = result
     rows: list[Any] = []
-    for batch in hooks._retained_arrow_sorted_batches(ordered, descriptor):
-        rows.extend(hooks.batch_to_rows(batch))
+    for batch in _retained_sorted_batches(ordered, descriptor):
+        rows.extend(batch_to_rows(batch))
     return rows
 
 
-def try_retained_arrow_stable_sort(
-    plan: Any, *, hooks: ArrowSortHooks
+def try_retained_stable_sort(
+    plan: Any,
 ) -> Iterator[Any] | None:
     """Sort one proven retained Arrow source without first constructing row dictionaries."""
-    result = hooks._retained_arrow_stable_sort_result(plan)
+    result = _retained_stable_sort_result(plan)
     if result is None:
         return None
     ordered, descriptor = result
 
     def rows() -> Iterator[Any]:
         """Convert the already ordered primitive Arrow values in canonical batch bounds."""
-        for batch in hooks._retained_arrow_sorted_batches(ordered, descriptor):
-            yield from hooks.batch_to_rows(batch)
+        for batch in _retained_sorted_batches(ordered, descriptor):
+            yield from batch_to_rows(batch)
 
     return rows()

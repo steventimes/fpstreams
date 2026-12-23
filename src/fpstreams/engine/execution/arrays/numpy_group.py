@@ -5,10 +5,6 @@ from __future__ import annotations
 from types import BuiltinFunctionType
 from typing import Any
 
-from fpstreams.core.provenance import (
-    builtin_endpoints_are_live,
-    capture_builtin_endpoints,
-)
 from fpstreams.data.tabular.adapters.numpy import _validate_retained_numpy_iteration
 from fpstreams.engine.physical.plan import (
     CompiledExpressionPhysicalNode,
@@ -44,7 +40,6 @@ from fpstreams.engine.planning.backends.numpy import (
     NumpyConjunctionSpec,
     NumpyFilterSpec,
 )
-from fpstreams.engine.runtime import failpoints as _failpoint_module
 
 _BUILTIN_ALL = all
 _MISSING = _BUILTIN_OBJECT()
@@ -56,66 +51,6 @@ _MAX_EXACT_LIMB_ROWS = _FLOAT64_EXACT_INTEGER // (_EXACT_LIMB_BASE - 1)
 _LIMB_GROUP_ROW_RATIO = 8
 _DENSE_KEY_MIN_SLOTS = 64
 _DENSE_KEY_ROW_RATIO = 16
-_MODULE_GLOBALS = globals()
-_CANONICAL_BUILTIN_ENDPOINTS_ARE_LIVE = builtin_endpoints_are_live
-_NUMPY_GROUP_BUILTINS = capture_builtin_endpoints(
-    ("_BUILTIN_ABS", _BUILTIN_ABS, "abs"),
-    ("_BUILTIN_ALL", _BUILTIN_ALL, "all"),
-    ("_BUILTIN_ANY", _BUILTIN_ANY, "any"),
-    ("_BUILTIN_ENUMERATE", _BUILTIN_ENUMERATE, "enumerate"),
-    ("_BUILTIN_GETATTR", _BUILTIN_GETATTR, "getattr"),
-    ("_BUILTIN_INT", _BUILTIN_INT, "int"),
-    ("_BUILTIN_ISINSTANCE", _BUILTIN_ISINSTANCE, "isinstance"),
-    ("_BUILTIN_LEN", _BUILTIN_LEN, "len"),
-    ("_BUILTIN_LIST", _BUILTIN_LIST, "list"),
-    ("_BUILTIN_MAX", _BUILTIN_MAX, "max"),
-    ("_BUILTIN_MIN", _BUILTIN_MIN, "min"),
-    ("_BUILTIN_OBJECT", _BUILTIN_OBJECT, "object"),
-    ("_BUILTIN_RANGE", _BUILTIN_RANGE, "range"),
-    ("_BUILTIN_TUPLE", _BUILTIN_TUPLE, "tuple"),
-    ("_BUILTIN_TYPE", _BUILTIN_TYPE, "type"),
-    ("_BUILTIN_ZIP", _BUILTIN_ZIP, "zip"),
-    ("_CANONICAL_BOOL", _CANONICAL_BOOL, "bool"),
-)
-_CANONICAL_NUMPY_GROUP_BUILTINS = _NUMPY_GROUP_BUILTINS
-_CANONICAL_FAILPOINT_MODULE = _failpoint_module
-_CANONICAL_HAS_ACTIVE_FAILPOINTS = _failpoint_module._CANONICAL_HAS_ACTIVE_FAILPOINTS
-_CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE = (
-    _failpoint_module._CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE
-)
-_CANONICAL_FAILPOINT_HIT = _failpoint_module._CANONICAL_HIT
-_CANONICAL_FAILPOINT_HIT_CODE = _failpoint_module._CANONICAL_HIT_CODE
-
-
-def _numpy_group_builtins_are_live() -> bool:
-    """Reject direct aggregation when an implementation primitive was polluted."""
-    return (
-        _CANONICAL_BUILTIN_ENDPOINTS_ARE_LIVE(
-            _MODULE_GLOBALS,
-            "_NUMPY_GROUP_BUILTINS",
-            _CANONICAL_NUMPY_GROUP_BUILTINS,
-        )
-        is True
-    )
-
-
-_CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE = _numpy_group_builtins_are_live
-_CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE_CODE = _numpy_group_builtins_are_live.__code__
-
-
-def _failpoint_boundaries_are_live() -> bool:
-    """Require the exact transition hooks before bypassing ``Source.open``."""
-    return (
-        _MODULE_GLOBALS.get("_failpoint_module") is _CANONICAL_FAILPOINT_MODULE
-        and _CANONICAL_FAILPOINT_MODULE.__dict__.get("has_active_failpoints")
-        is _CANONICAL_HAS_ACTIVE_FAILPOINTS
-        and _CANONICAL_HAS_ACTIVE_FAILPOINTS.__code__
-        is _CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE
-        and _CANONICAL_FAILPOINT_MODULE.__dict__.get("hit") is _CANONICAL_FAILPOINT_HIT
-        and _CANONICAL_FAILPOINT_HIT.__code__ is _CANONICAL_FAILPOINT_HIT_CODE
-    )
-
-
 def _native_stateful_endpoint(endpoint: Any, name: str) -> Any | None:
     """Accept only the named Rust builtin, never an injected Python callback."""
     return (
@@ -1275,14 +1210,6 @@ def try_numpy_global_aggregate(
     aggregations_validated: bool = False,
 ) -> dict[str, Any] | None:
     """Open and reduce only a canonical replayable direct NumPy row source."""
-    if (
-        _MODULE_GLOBALS.get("_numpy_group_builtins_are_live")
-        is not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE
-        or _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE.__code__
-        is not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE_CODE
-        or not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE()
-    ):
-        return None
     from fpstreams.data.tabular.adapters.numpy import (
         NumpyRowSource,
         guarded_numpy_identity_source,
@@ -1295,8 +1222,6 @@ def try_numpy_global_aggregate(
         source_node = node.input  # type: ignore[assignment]
     if (
         spec is None
-        or not _failpoint_boundaries_are_live()
-        or _CANONICAL_HAS_ACTIVE_FAILPOINTS()
         or source_node is None
     ):
         return None
@@ -1312,7 +1237,6 @@ def try_numpy_global_aggregate(
     if endpoints is None:
         return None
     opened = source_node.source.open_native(NumpyRowSource)
-    _CANONICAL_FAILPOINT_HIT("source.open.after")
     return _numpy_global_aggregate(opened, spec, endpoints, chunk_rows=chunk_rows)
 
 
@@ -1323,23 +1247,12 @@ def try_numpy_group_aggregate(
     aggregations_validated: bool = False,
 ) -> list[dict[str, Any]] | None:
     """Open and aggregate only a canonical replayable direct NumPy group source."""
-    if (
-        _MODULE_GLOBALS.get("_numpy_group_builtins_are_live")
-        is not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE
-        or _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE.__code__
-        is not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE_CODE
-        or not _CANONICAL_NUMPY_GROUP_BUILTINS_ARE_LIVE()
-    ):
-        return None
     from fpstreams.data.tabular.adapters.numpy import (
         NumpyRowSource,
         guarded_numpy_identity_source,
     )
     from fpstreams.engine.execution.arrays.numpy_prefix import _numpy_prefix_is_live
-    from fpstreams.engine.execution.relational import (
-        _group_hash_replaced,
-        _retained_aggregations_are_live,
-    )
+    from fpstreams.engine.execution.relational import _retained_aggregations_are_live
 
     spec = node.numpy_group
     input_node = node.input
@@ -1365,10 +1278,7 @@ def try_numpy_group_aggregate(
         source_node = None
     if (
         spec is None
-        or not _failpoint_boundaries_are_live()
-        or _CANONICAL_HAS_ACTIVE_FAILPOINTS()
         or source_node is None
-        or _group_hash_replaced()
     ):
         return None
     collectors = node.aggregations.collectors.layout.collectors
@@ -1404,7 +1314,6 @@ def try_numpy_group_aggregate(
     if descriptor is None:
         return None
     opened = source_node.source.open_native(NumpyRowSource)
-    _CANONICAL_FAILPOINT_HIT("source.open.after")
     return _numpy_group_aggregate(
         opened,
         spec,

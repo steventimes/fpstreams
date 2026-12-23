@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Any
 
 from fpstreams.core.expressions.program import ExprProgram
-from fpstreams.core.expressions.typed_ir import TypedExpr
+from fpstreams.core.expressions.lowering import LoweredExpression
 from fpstreams.engine.physical.compiled import ProgramFingerprint
 from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan
 from fpstreams.engine.planning.backends.native import EngineDecision
@@ -42,7 +42,7 @@ class CompiledExpressionPhysicalNode(PhysicalNode):
     """A map/filter whose analyzable expression was compiled once per physical plan."""
 
     operation: Operation
-    expression: TypedExpr
+    expression: LoweredExpression
     program: ExprProgram
     fingerprint: ProgramFingerprint | None = None
 

@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from threading import RLock
-from types import CodeType, FunctionType
+from types import FunctionType
 from typing import Any, Literal, TypeVar, cast
 from weakref import ReferenceType, ref
 
@@ -51,6 +51,17 @@ class ArrowPrefixPlan:
     first_only: bool = False
 
 
+def source_arrow_field(field: str, prefix: ArrowPrefixPlan) -> str | None:
+    """Map a projected output field to the source column retained by its prefix."""
+    projection = prefix.projection
+    if projection is None:
+        return field
+    return next(
+        (source for output, source in projection.selectors if output == field),
+        None,
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class RowStageDescriptor:
     """Retain query-bound structure for an exact Rows transformation.
@@ -68,11 +79,9 @@ class RowStageDescriptor:
 
 @dataclass(frozen=True, slots=True)
 class _RowStageMetadata:
-    """Bind one trusted function identity to its query-local structural descriptor."""
+    """Bind one live function identity to its query-local structural descriptor."""
 
-    token: object
     owner: ReferenceType[FunctionType]
-    code: CodeType
     descriptor: RowStageDescriptor
 
 
@@ -84,7 +93,6 @@ def _row_stage_registry() -> tuple[
     Callable[[object], RowStageDescriptor | None],
 ]:
     """Create private identity metadata helpers without exposing the registry token."""
-    token = object()
     metadata: dict[int, _RowStageMetadata] = {}
     lock = RLock()
 
@@ -104,9 +112,7 @@ def _row_stage_registry() -> tuple[
 
         with lock:
             metadata[identity] = _RowStageMetadata(
-                token,
                 ref(cast(FunctionType, function), discard),
-                cast(FunctionType, function).__code__,
                 descriptor,
             )
         return function
@@ -120,9 +126,7 @@ def _row_stage_registry() -> tuple[
         registered = metadata.get(id(function))
         if (
             registered is None
-            or registered.token is not token
             or registered.owner() is not function
-            or function.__code__ is not registered.code
         ):
             return None
         return registered.descriptor

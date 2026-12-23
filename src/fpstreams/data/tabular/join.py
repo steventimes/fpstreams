@@ -443,9 +443,6 @@ def _join_record_index(
     canonical hash/equality callback trace while avoiding both a list allocation
     for every unique key and a cardinality-sensitive switch to a hash index.
     """
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
-    instrumented = has_active_failpoints()
     columns: list[str] = []
     seen_columns: set[str] = set()
     index: dict[Any, int] = {}
@@ -488,8 +485,6 @@ def _join_record_index(
             if position is None:
                 dict_set(index, key, len(slots))
                 slots.append(record)
-                if instrumented:
-                    hit("join.build.insert.after")
             elif unique:
                 raise ValueError(
                     f"join validate={validate!r} requires unique right keys; "
@@ -501,8 +496,6 @@ def _join_record_index(
                     bucket.append(record)
                 else:
                     slots[position] = [bucket, record]
-                if instrumented:
-                    hit("join.build.insert.after")
     except BaseException as error:
         active_error = error
         raise
@@ -771,9 +764,6 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
     right_field: str | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Execute an inner/left join using a right index and a streaming left side."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
-    instrumented = has_active_failpoints()
     right_columns, record_index, record_slots = _join_record_index(
         right_source,
         right_key,
@@ -852,19 +842,13 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
                 else:
                     targets = _JoinTargetCache._targets(plan, suffix)
                 for right in record_match:
-                    if instrumented:
-                        hit("join.probe.match.after")
                     yield _merge_join_records(left, right, targets, shared_names)
             elif plan is None:
                 targets = _join_targets(
                     left, right_columns, shared_names=shared_names, suffix=suffix
                 )
-                if instrumented:
-                    hit("join.probe.match.after")
                 yield _merge_join_snapshot(left, record_match, targets, shared_names)
             else:
-                if instrumented:
-                    hit("join.probe.match.after")
                 yield _merge_join_plan_snapshot(
                     left, record_match, plan, shared_names, suffix
                 )
@@ -887,9 +871,6 @@ def execute_right_or_full_join(
     validate: str,
 ) -> Iterator[dict[str, Any]]:
     """Execute a stable right/full join after validating both materialized sides."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
-    instrumented = has_active_failpoints()
     right_records, right_columns, position_index = _join_position_index(
         right_source,
         right_key,
@@ -912,8 +893,6 @@ def execute_right_or_full_join(
         if position_matches:
             for right_position in position_matches:
                 matched_right[right_position] = 1
-                if instrumented:
-                    hit("join.probe.match.after")
                 yield _merge_join_records(
                     left,
                     right_records[right_position],

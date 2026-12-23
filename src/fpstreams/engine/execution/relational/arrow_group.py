@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass, replace
+from collections.abc import Iterator
+from dataclasses import replace
+from importlib import import_module
 from itertools import chain
 from typing import Any
 
 from fpstreams.core.collecting.aggregation import _MISSING
-from fpstreams.engine.execution.relational.arrow_global import _source_arrow_field
+from fpstreams.engine.execution.relational.arrow_source import (
+    planning_operations,
+    table_from_source,
+)
 from fpstreams.engine.execution.relational.arrow_group_rows import (
     _arrow_group_lane_columns,
+    _materialize_arrow_group_rows,
 )
-from fpstreams.engine.physical.plan import PhysicalNode
 from fpstreams.engine.physical.relational import (
     ArrowGroupAggregateSpec,
     ArrowGroupSumSpec,
@@ -23,6 +27,7 @@ from fpstreams.engine.physical.relational import (
 from fpstreams.engine.planning.backends.arrow import (
     ArrowPrefixPlan,
     plan_arrow_table_prefix,
+    source_arrow_field,
 )
 from fpstreams.engine.planning.backends.arrow.source import (
     ArrowBatchSource,
@@ -30,45 +35,12 @@ from fpstreams.engine.planning.backends.arrow.source import (
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.runtime._distinct import reraise_key_type_error
-from fpstreams.engine.runtime.ownership.iterators import close_iterators
-
-ModuleImporter = Callable[[str], Any]
-ArrowPlanningOperations = Callable[[tuple[PhysicalNode, ...]], tuple[Any, ...] | None]
-ArrowGroupTable = Callable[[Any, ArrowBatchSource], Any | None]
-AuthoritativeGroup = Callable[
-    [Iterator[Any], GroupAggregatePhysicalNode], Iterator[dict[str, Any]]
-]
-ObserveBatch = Callable[[Any], None]
-BatchTotals = Callable[[Any, Any, int, Any, Any], tuple[list[Any], list[Any]]]
-TryFileGroup = Callable[
-    [GroupAggregatePhysicalNode, ArrowBatchSource, Any, Any],
-    list[dict[str, Any]] | None,
-]
-TryRetainedGroup = Callable[
-    [Any, ArrowGroupAggregateSpec, str, Any, Any], list[dict[str, Any]] | None
-]
-MaterializeGroup = Callable[..., list[dict[str, Any]] | None]
-
-
-@dataclass(frozen=True, slots=True)
-class ArrowGroupHooks:
-    """Live owner seams captured once before Arrow group dispatch."""
-
-    import_module: ModuleImporter
-    arrow_planning_operations: ArrowPlanningOperations
-    arrow_group_table: ArrowGroupTable
-    execute_authoritative_group: AuthoritativeGroup
-    observe_arrow_batch_rows: ObserveBatch
-    arrow_group_batch_totals: BatchTotals
-    try_arrow_file_group_sum: TryFileGroup
-    try_arrow_retained_group_aggregate: TryRetainedGroup
-    materialize_arrow_group_rows: MaterializeGroup
-    batch_scalar_max_rows: int
-    file_min_rows: int
-    reader_multi_min_rows: int
-    reader_cardinality_sample_rows: int
-    reader_max_distinct_ratio: float
-    csv_min_bytes: int
+_BATCH_SCALAR_MAX_ROWS = 128
+_FILE_MIN_ROWS = 1_024
+_READER_MULTI_MIN_ROWS = 384
+_CARDINALITY_SAMPLE_ROWS = 384
+_READER_MAX_DISTINCT_RATIO = 0.5
+_CSV_MIN_BYTES = 32 * 1_024
 
 
 def _is_supported_arrow_group_key_type(types: Any, key_type: Any) -> bool:
@@ -176,29 +148,30 @@ def _consume_arrow_group_batches(
     value_index: int,
     pa: Any,
     pc: Any,
-    hooks: ArrowGroupHooks,
     groups: dict[Any, int] | None = None,
 ) -> dict[Any, int]:
     """Merge stable Arrow partials, switching a claimed stream to scalar folding on decline."""
+    from fpstreams.engine.execution.arrow import observe_arrow_batch_rows
+
     if groups is None:
         groups = {}
     use_arrow = True
     for batch in batches:
-        hooks.observe_arrow_batch_rows(batch)
+        observe_arrow_batch_rows(batch)
         row_count = int(batch.num_rows)
         if row_count == 0:
             continue
         key_values = batch.column(key_index)
         sum_values = batch.column(value_index)
         if (
-            row_count <= hooks.batch_scalar_max_rows
+            row_count <= _BATCH_SCALAR_MAX_ROWS
             or sum_values.null_count
             or not use_arrow
         ):
             _consume_arrow_group_batch_as_scalars(groups, key_values, sum_values)
             continue
         try:
-            keys, totals = hooks.arrow_group_batch_totals(
+            keys, totals = _arrow_group_batch_totals(
                 key_values,
                 sum_values,
                 row_count,
@@ -221,11 +194,10 @@ def _consume_arrow_file_group_batches(
     value_index: int,
     pa: Any,
     pc: Any,
-    hooks: ArrowGroupHooks,
 ) -> dict[Any, int]:
     """Fold a measured small-file prefix scalarly, then switch the same stream to Arrow."""
     groups: dict[Any, int] = {}
-    scalar_rows_left = hooks.file_min_rows
+    scalar_rows_left = _FILE_MIN_ROWS
     current = first
     while True:
         row_count = int(current.num_rows)
@@ -245,7 +217,6 @@ def _consume_arrow_file_group_batches(
                 value_index=value_index,
                 pa=pa,
                 pc=pc,
-                hooks=hooks,
                 groups=groups,
             )
         try:
@@ -261,7 +232,6 @@ def _try_arrow_reader_group_sum(
     descriptor: ArrowBatchSource,
     pa: Any,
     pc: Any,
-    hooks: ArrowGroupHooks,
 ) -> list[dict[str, Any]] | None:
     """Incrementally aggregate one proven one-shot reader without row dictionaries."""
     spec = node.arrow_i64_sum
@@ -306,7 +276,6 @@ def _try_arrow_reader_group_sum(
             value_index=value_index,
             pa=pa,
             pc=pc,
-            hooks=hooks,
         )
     except BaseException as error:
         active_error = error
@@ -445,10 +414,9 @@ def _arrow_reader_group_prefers_rows(
     key_values: Any,
     row_count: int,
     pc: Any,
-    hooks: ArrowGroupHooks,
 ) -> bool:
     """Reject batch partials when their merge cardinality is predictably more expensive."""
-    if row_count < hooks.reader_cardinality_sample_rows:
+    if row_count < _CARDINALITY_SAMPLE_ROWS:
         return False
     try:
         distinct = int(pc.count_distinct(key_values, mode="all").as_py())
@@ -456,14 +424,13 @@ def _arrow_reader_group_prefers_rows(
         raise
     except (ArithmeticError, NotImplementedError, TypeError, ValueError):
         return True
-    return distinct > row_count * hooks.reader_max_distinct_ratio
+    return distinct > row_count * _READER_MAX_DISTINCT_RATIO
 
 
 def _execute_claimed_arrow_reader_group_rows(
     first: Any,
     batches: Iterator[Any],
     node: GroupAggregatePhysicalNode,
-    hooks: ArrowGroupHooks,
 ) -> list[dict[str, Any]]:
     """Resume canonical grouping from a reader batch already claimed for cardinality probing."""
     spec = node.closed_group
@@ -480,7 +447,9 @@ def _execute_claimed_arrow_reader_group_rows(
         for later in batches:
             yield from canonical_batch_to_rows(later)
 
-    return list(hooks.execute_authoritative_group(rows(), node))
+    from fpstreams.engine.execution.relational import _execute_authoritative_group
+
+    return list(_execute_authoritative_group(rows(), node))
 
 
 def _try_arrow_reader_group_aggregate(
@@ -489,9 +458,10 @@ def _try_arrow_reader_group_aggregate(
     spec: ArrowGroupAggregateSpec,
     pa: Any,
     pc: Any,
-    hooks: ArrowGroupHooks,
 ) -> list[dict[str, Any]] | None:
     """Incrementally reduce closed lanes from one proven one-shot Arrow reader."""
+    from fpstreams.engine.execution.arrow import observe_arrow_batch_rows
+
     if (
         not isinstance(node.input, SourcePhysicalNode)
         or descriptor.kind != "reader"
@@ -517,29 +487,26 @@ def _try_arrow_reader_group_aggregate(
     active_error: BaseException | None = None
     try:
         for batch in batches:
-            hooks.observe_arrow_batch_rows(batch)
+            observe_arrow_batch_rows(batch)
             row_count = int(batch.num_rows)
             if row_count == 0:
                 continue
             if not groups:
-                if row_count <= hooks.reader_multi_min_rows:
+                if row_count <= _READER_MULTI_MIN_ROWS:
                     return _execute_claimed_arrow_reader_group_rows(
                         batch,
                         batches,
                         node,
-                        hooks,
                     )
                 if _arrow_reader_group_prefers_rows(
                     batch.column(key_index),
                     row_count,
                     pc,
-                    hooks,
                 ):
                     return _execute_claimed_arrow_reader_group_rows(
                         batch,
                         batches,
                         node,
-                        hooks,
                     )
             nullable = any(
                 field_index is not None and batch.column(field_index).null_count
@@ -554,7 +521,7 @@ def _try_arrow_reader_group_aggregate(
                     spec,
                 )
                 continue
-            partials = hooks.try_arrow_retained_group_aggregate(
+            partials = _try_arrow_retained_group_aggregate(
                 batch,
                 spec,
                 key_name,
@@ -587,12 +554,11 @@ def _try_arrow_reader_group_aggregate(
     return result
 
 
-def _try_arrow_file_group_sum_impl(
+def _try_arrow_file_group_sum(
     node: GroupAggregatePhysicalNode,
     descriptor: ArrowBatchSource,
     pa: Any,
     pc: Any,
-    hooks: ArrowGroupHooks,
 ) -> list[dict[str, Any]] | None:
     """Incrementally aggregate direct CSV/Parquet fields without retaining a whole table."""
     spec = node.arrow_i64_sum
@@ -625,7 +591,9 @@ def _try_arrow_file_group_sum_impl(
             for later in batches:
                 yield from later.to_pylist()
 
-        return list(hooks.execute_authoritative_group(rows(), node))
+        from fpstreams.engine.execution.relational import _execute_authoritative_group
+
+        return list(_execute_authoritative_group(rows(), node))
 
     active_error: BaseException | None = None
     try:
@@ -652,7 +620,6 @@ def _try_arrow_file_group_sum_impl(
                 value_index=value_index,
                 pa=pa,
                 pc=pc,
-                hooks=hooks,
             )
             key_name = node.key_names[0]
             return [
@@ -667,13 +634,12 @@ def _try_arrow_file_group_sum_impl(
         close_iterators((batches,), active_error=active_error)
 
 
-def _try_arrow_retained_group_aggregate_impl(
+def _try_arrow_retained_group_aggregate(
     table: Any,
     spec: ArrowGroupAggregateSpec,
     key_name: str,
     pa: Any,
     pc: Any,
-    hooks: ArrowGroupHooks,
 ) -> list[dict[str, Any]] | None:
     """Run closed int64 lanes on one reusable Arrow table without boxing input rows."""
     # Empty Python grouping never evaluates selectors, even when their fields are absent.
@@ -735,7 +701,7 @@ def _try_arrow_retained_group_aggregate_impl(
             grouped_names.count(field) != 1 for field in aggregate_fields
         ):
             return None
-        return hooks.materialize_arrow_group_rows(
+        return _materialize_arrow_group_rows(
             grouped,
             grouped_names,
             aggregate_fields,
@@ -756,7 +722,7 @@ def _source_arrow_group_spec(
     prefix: ArrowPrefixPlan,
 ) -> ArrowGroupAggregateSpec | None:
     """Map projected group fields back to the retained source table."""
-    key_field = _source_arrow_field(spec.key_field, prefix)
+    key_field = source_arrow_field(spec.key_field, prefix)
     if key_field is None:
         return None
     lanes: list[Any] = []
@@ -764,7 +730,7 @@ def _source_arrow_group_spec(
         if lane.value_field is None:
             lanes.append(lane)
             continue
-        value_field = _source_arrow_field(lane.value_field, prefix)
+        value_field = source_arrow_field(lane.value_field, prefix)
         if value_field is None:
             return None
         lanes.append(replace(lane, value_field=value_field))
@@ -796,7 +762,6 @@ def _reuse_eager_pandas_group_table(
     table: Any,
     node: GroupAggregatePhysicalNode,
     descriptor: ArrowBatchSource,
-    hooks: ArrowGroupHooks,
 ) -> list[dict[str, Any]] | None:
     """Continue a pandas group decline from its already-converted table snapshot."""
     if descriptor.kind != "dataframe" or descriptor.columnar_opener is None:
@@ -811,13 +776,14 @@ def _reuse_eager_pandas_group_table(
 
     values = rows()
     if node.simple_sum is not None or node.closed_group is not None:
-        return list(hooks.execute_authoritative_group(values, node))
+        from fpstreams.engine.execution.relational import _execute_authoritative_group
+
+        return list(_execute_authoritative_group(values, node))
     return None
 
 
-def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
+def _try_arrow_group_sum(  # noqa: C901 - guarded source/backend dispatch
     node: GroupAggregatePhysicalNode,
-    hooks: ArrowGroupHooks,
 ) -> list[dict[str, Any]] | None:
     """Aggregate a proven direct Arrow i64 field sum without boxing its input rows."""
     spec = node.arrow_i64_sum
@@ -839,7 +805,7 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
             try_validated_retained_arrow_table,
         )
 
-        operations = hooks.arrow_planning_operations(pipeline_input.stages)
+        operations = planning_operations(pipeline_input.stages)
         if operations is None:
             return None
         pipeline = Pipeline(
@@ -851,9 +817,9 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
         prefix = plan_arrow_table_prefix(pipeline)
         if prefix is None:
             return None
-        pa = hooks.import_module("pyarrow")
-        pc = hooks.import_module("pyarrow.compute")
-        raw_table = hooks.arrow_group_table(pa, native_data)
+        pa = import_module("pyarrow")
+        pc = import_module("pyarrow.compute")
+        raw_table = table_from_source(pa, native_data)
         if (
             raw_table is None
             or not retained_table_rows_are_canonical(raw_table)
@@ -875,7 +841,7 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
         if table is None:
             raise RuntimeError("handled Arrow table materialization returned no table")
 
-        group_rows = hooks.try_arrow_retained_group_aggregate(
+        group_rows = _try_arrow_retained_group_aggregate(
             table,
             spec,
             node.key_names[0],
@@ -887,7 +853,9 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
 
         values = iter(batch_to_rows(table))
         if node.simple_sum is not None or node.closed_group is not None:
-            return list(hooks.execute_authoritative_group(values, node))
+            from fpstreams.engine.execution.relational import _execute_authoritative_group
+
+            return list(_execute_authoritative_group(values, node))
         raise RuntimeError(
             "claimed Arrow group input has no canonical aggregate fallback"
         )
@@ -898,8 +866,8 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
     if not isinstance(native_data, ArrowBatchSource):
         return None
 
-    pa = hooks.import_module("pyarrow")
-    pc = hooks.import_module("pyarrow.compute")
+    pa = import_module("pyarrow")
+    pc = import_module("pyarrow.compute")
     if isinstance(spec, ArrowGroupAggregateSpec):
         if native_data.kind == "reader":
             return _try_arrow_reader_group_aggregate(
@@ -908,7 +876,6 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
                 spec,
                 pa,
                 pc,
-                hooks,
             )
         if not node.input.source.capabilities.reiterable or native_data.kind not in {
             "table",
@@ -918,14 +885,14 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
         }:
             return None
         descriptor = node.input.source.open_native(ArrowBatchSource)
-        table = hooks.arrow_group_table(pa, descriptor)
+        table = table_from_source(pa, descriptor)
         if table is None:
             return None
         from fpstreams.engine.execution import arrow as arrow_execution
 
         if not arrow_execution.retained_table_rows_are_valid(table):
-            return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
-        group_rows = hooks.try_arrow_retained_group_aggregate(
+            return _reuse_eager_pandas_group_table(table, node, native_data)
+        group_rows = _try_arrow_retained_group_aggregate(
             table,
             spec,
             node.key_names[0],
@@ -938,17 +905,14 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
             not arrow_execution.retained_table_rows_are_canonical(table)
             or node.closed_group is None
         ):
-            return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+            return _reuse_eager_pandas_group_table(table, node, native_data)
         from fpstreams.data.tabular.adapters.arrow import (
             batch_to_rows as canonical_batch_to_rows,
         )
 
-        return list(
-            hooks.execute_authoritative_group(
-                iter(canonical_batch_to_rows(table)),
-                node,
-            )
-        )
+        from fpstreams.engine.execution.relational import _execute_authoritative_group
+
+        return list(_execute_authoritative_group(iter(canonical_batch_to_rows(table)), node))
     if native_data.kind == "csv" and (
         native_data.projection_opener is not None or native_data.projection_safe
     ):
@@ -956,13 +920,13 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
         if size_opener is None:
             return None
         size_bytes = size_opener()
-        if type(size_bytes) is not int or size_bytes < hooks.csv_min_bytes:
+        if type(size_bytes) is not int or size_bytes < _CSV_MIN_BYTES:
             return None
 
     if native_data.kind == "reader":
-        return _try_arrow_reader_group_sum(node, native_data, pa, pc, hooks)
+        return _try_arrow_reader_group_sum(node, native_data, pa, pc)
     if native_data.kind in {"csv", "parquet"}:
-        return hooks.try_arrow_file_group_sum(node, native_data, pa, pc)
+        return _try_arrow_file_group_sum(node, native_data, pa, pc)
     if not node.input.source.capabilities.reiterable or native_data.kind not in {
         "table",
         "record_batch",
@@ -971,7 +935,7 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
     }:
         return None
     descriptor = node.input.source.open_native(ArrowBatchSource)
-    table = hooks.arrow_group_table(pa, descriptor)
+    table = table_from_source(pa, descriptor)
     if table is None:
         return None
 
@@ -982,22 +946,22 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
     from fpstreams.engine.execution import arrow as arrow_execution
 
     if not arrow_execution.retained_table_rows_are_valid(table):
-        return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+        return _reuse_eager_pandas_group_table(table, node, native_data)
     names = table.schema.names
     if names.count(spec.key_field) != 1 or names.count(spec.value_field) != 1:
-        return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+        return _reuse_eager_pandas_group_table(table, node, native_data)
     key_values = table.column(names.index(spec.key_field))
     sum_values = table.column(names.index(spec.value_field))
     types = pa.types
     if not _is_supported_arrow_group_key_type(types, key_values.type):
-        return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+        return _reuse_eager_pandas_group_table(table, node, native_data)
     if not types.is_int64(sum_values.type) or sum_values.null_count:
-        return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+        return _reuse_eager_pandas_group_table(table, node, native_data)
 
     try:
         prepared_keys = _prepare_arrow_group_keys(key_values, types, pc)
         if prepared_keys is None:
-            return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+            return _reuse_eager_pandas_group_table(table, node, native_data)
         key_values, encounter_order_values = prepared_keys
         bounds = pc.min_max(sum_values).as_py()
         maximum_absolute = max(abs(bounds["min"]), abs(bounds["max"]))
@@ -1017,12 +981,12 @@ def _try_arrow_group_sum_impl(  # noqa: C901 - guarded source/backend dispatch
         key_field = "__fpstreams_group_key"
         total_field = "__fpstreams_group_value_sum"
         if grouped_names.count(key_field) != 1 or grouped_names.count(total_field) != 1:
-            return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+            return _reuse_eager_pandas_group_table(table, node, native_data)
         keys = grouped.column(grouped_names.index(key_field)).to_pylist()
         totals = grouped.column(grouped_names.index(total_field)).to_pylist()
         encounter_order = encounter_order_values.to_pylist()
     except (ArithmeticError, NotImplementedError, TypeError, ValueError):
-        return _reuse_eager_pandas_group_table(table, node, native_data, hooks)
+        return _reuse_eager_pandas_group_table(table, node, native_data)
 
     totals_by_key = dict(zip(keys, totals, strict=True))
     keys = encounter_order

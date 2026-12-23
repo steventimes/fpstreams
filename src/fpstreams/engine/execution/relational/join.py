@@ -124,34 +124,18 @@ def _execute_join(
             runtime=runtime,
         )
     elif node.strategy is JoinStrategy.UNIQUE_RIGHT:
-        from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-        if has_active_failpoints():
-            yield from execute_left_join(
-                left,
-                right,
-                left_key=spec.left_key,
-                right_key=spec.right_key,
-                how=logical.how,
-                shared_names=set(spec.shared_names),
-                suffix=logical.suffix,
-                validate=logical.validate,
-                left_field=left_field,
-                right_field=right_field,
-            )
-        else:
-            yield from _unique_right_join(
-                left,
-                right,
-                left_key=spec.left_key,
-                right_key=spec.right_key,
-                how=logical.how,
-                shared_names=set(spec.shared_names),
-                suffix=logical.suffix,
-                validate=logical.validate,
-                left_field=left_field,
-                right_field=right_field,
-            )
+        yield from _unique_right_join(
+            left,
+            right,
+            left_key=spec.left_key,
+            right_key=spec.right_key,
+            how=logical.how,
+            shared_names=set(spec.shared_names),
+            suffix=logical.suffix,
+            validate=logical.validate,
+            left_field=left_field,
+            right_field=right_field,
+        )
     elif logical.how in {"semi", "anti"}:
         yield from _semi_or_anti_join(
             left,
@@ -415,14 +399,11 @@ def _try_retained_arrow_unique_join(
     import_module: Callable[[str], Any],
 ) -> list[dict[str, Any]] | None:
     """Materialize one guarded top-level retained Arrow m:1 join by column position."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
     root = plan.root
     if (
         plan.terminal.name != "list"
         or plan.engine != "auto"
         or plan.parallel is not None
-        or has_active_failpoints()
         or not isinstance(root, JoinPhysicalNode)
         or root.arrow_unique is None
         or not isinstance(root.left, SourcePhysicalNode)
@@ -514,9 +495,7 @@ def _try_retained_arrow_unique_join(
     )
 
     root.right.source.open_native(ArrowBatchSource)
-    hit("source.open.after")
     root.left.source.open_native(ArrowBatchSource)
-    hit("source.open.after")
     rows: list[dict[str, Any]] = []
     left_offset = 0
     try:

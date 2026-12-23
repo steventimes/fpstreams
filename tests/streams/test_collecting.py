@@ -2810,7 +2810,7 @@ def test_pair_value_filter_native_signal_mutation_is_seen_by_the_opened_list_ite
     """Signal handling can append a row that the already-open native iterator then consumes."""
     import signal
 
-    from fpstreams.engine.execution.pairs.dictionary import try_consume_pair_value_filter_to_dict
+    from fpstreams.engine.execution.pairs.dictionary import try_consume_value_filter_to_dict
 
     values: list[tuple[object, int]] = [(index % 8, 0) for index in range(500_000)]
     late = ("late", 2)
@@ -2821,7 +2821,7 @@ def test_pair_value_filter_native_signal_mutation_is_seen_by_the_opened_list_ite
         nonlocal appended
         if (
             not appended
-            and getattr(frame, "f_code", None) is try_consume_pair_value_filter_to_dict.__code__
+            and getattr(frame, "f_code", None) is try_consume_value_filter_to_dict.__code__
         ):
             values.append(late)
             appended = True
@@ -3118,7 +3118,7 @@ def test_pair_unique_to_dict_does_not_compare_engine_subclass_during_eligibility
         return False, None
 
     with monkeypatch.context() as context:
-        context.setattr(_pair_dict, "try_consume_pair_unique_to_dict", disabled)
+        context.setattr(_pair_dict, "try_consume_unique_to_dict", disabled)
         canonical = run()
 
     assert candidate == canonical
@@ -3221,7 +3221,7 @@ def test_pair_unique_native_signal_stop_iteration_is_not_pep479(engine: str) -> 
 
     from fpstreams.engine.execution.pairs.dictionary import (
         PairDictConsumer,
-        try_consume_pair_unique_to_dict,
+        try_consume_unique_to_dict,
     )
 
     values = [(index, index) for index in range(1_000_000)]
@@ -3231,7 +3231,7 @@ def test_pair_unique_native_signal_stop_iteration_is_not_pep479(engine: str) -> 
     previous = signal.getsignal(signal.SIGALRM)
     terminal_codes = {
         PairDictConsumer.__call__.__code__,
-        try_consume_pair_unique_to_dict.__code__,
+        try_consume_unique_to_dict.__code__,
     }
 
     def stop(_signum: int, _frame: object) -> None:

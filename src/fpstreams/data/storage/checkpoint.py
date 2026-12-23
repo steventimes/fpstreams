@@ -7,7 +7,7 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -22,7 +22,7 @@ def _digest(path: Path) -> str:
 
 
 @contextmanager
-def _partition_lock(path: Path) -> Iterator[None]:
+def _partition_lock(path: Path) -> Generator[None, None, None]:
     """Use an OS lock that is released on process exit; keep the lock inode stable."""
     if path.is_symlink() or (path.exists() and not path.is_file()):
         raise ValueError("checkpoint lock must be a regular file")

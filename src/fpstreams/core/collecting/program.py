@@ -121,7 +121,7 @@ _CANONICAL_COLLECTOR_PROGRAM = CollectorProgram
 _CANONICAL_COLLECTOR_LAYOUT = CollectorLayout
 
 
-def collector_program_fast_path_is_live(program: object) -> bool:
+def collector_fast_path_is_live(program: object) -> bool:
     """Accept only an internally compiled program whose frozen layout still matches."""
     if type(program) is not _CANONICAL_COLLECTOR_PROGRAM:
         return False

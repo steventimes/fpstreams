@@ -6,8 +6,6 @@ use crate::common::{ acquire_f64_buffer, acquire_i64_buffer };
 #[cfg(Py_GIL_DISABLED)]
 use crate::common::{ extract_f64_buffer, extract_i64_buffer };
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::relational::exact_python_function_code;
-#[cfg(not(Py_GIL_DISABLED))]
 use pyo3::PyTypeInfo;
 use pyo3::exceptions::PyTypeError;
 use pyo3::ffi;
@@ -17,7 +15,7 @@ use pyo3::sync::PyOnceLock;
 #[cfg(Py_GIL_DISABLED)]
 use pyo3::sync::critical_section::with_critical_section;
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::types::{ PyDict, PyFunction, PyInt, PyRange, PyString, PyType };
+use pyo3::types::{ PyInt, PyRange, PyType };
 use pyo3::types::{ PyList, PyTuple };
 
 #[cfg(not(Py_GIL_DISABLED))]
@@ -95,94 +93,21 @@ fn exact_builtin_iterator_types(py: Python<'_>) -> PyResult<&[Py<PyType>; 4]> {
     })
 }
 
-#[cfg(not(Py_GIL_DISABLED))]
-fn exact_mean_dependencies_are_live(
-    py: Python<'_>,
-    bindings: &Bound<'_, PyTuple>,
-    mean_function: &Bound<'_, PyAny>,
-    mean_code: &Bound<'_, PyAny>
-) -> PyResult<bool> {
-    let mean_function = mean_function.cast_exact::<PyFunction>();
-    if !bindings.get_type().is(PyTuple::type_object(py)) || mean_function.is_err() {
-        return Err(
-            PyTypeError::new_err("native iterator mean requires canonical dependency metadata")
-        );
-    }
-    let mean_function = mean_function.expect("the exact function check succeeded above");
-    for binding in bindings.iter() {
-        let binding = binding
-            .cast_exact::<PyTuple>()
-            .map_err(|_| {
-                PyTypeError::new_err("native iterator mean dependency entries must be exact tuples")
-            })?;
-        if binding.len() != 4 {
-            return Err(
-                PyTypeError::new_err("native iterator mean dependency entries require four fields")
-            );
-        }
-        let primary_item = binding.get_item(0)?;
-        let primary = primary_item
-            .cast_exact::<PyDict>()
-            .map_err(|_| {
-                PyTypeError::new_err(
-                    "native iterator mean dependency namespaces must be exact dicts"
-                )
-            })?;
-        let fallback = binding.get_item(1)?;
-        let name_item = binding.get_item(2)?;
-        let name = name_item
-            .cast_exact::<PyString>()
-            .map_err(|_| {
-                PyTypeError::new_err("native iterator mean dependency names must be exact strings")
-            })?;
-        let expected = binding.get_item(3)?;
-        let live = match primary.get_item(name)? {
-            Some(value) => Some(value),
-            None if fallback.is_none() => None,
-            None => {
-                let fallback = fallback
-                    .cast_exact::<PyDict>()
-                    .map_err(|_| {
-                        PyTypeError::new_err(
-                            "native iterator mean dependency fallbacks must be exact dicts"
-                        )
-                    })?;
-                fallback.get_item(name)?
-            }
-        };
-        if !live.is_some_and(|value| value.is(&expected)) {
-            return Ok(false);
-        }
-    }
-    let code_type = mean_code.get_type();
-    Ok(
-        exact_python_function_code(mean_function, &code_type)?.is_some_and(|code|
-            code.bind(py).is(mean_code)
-        )
-    )
-}
-
 /// Consume at most one callback-free chunk from an exact built-in iterator.
 ///
-/// The dependency snapshot is checked under the GIL immediately before the first pull. Exact
-/// ``bool``, ``int``, and ``float`` values cannot invoke user code; a subclass or custom value is
-/// returned untouched so Python can resume from the compensated prefix with live global lookup.
-/// Free-threaded builds conservatively decline because another thread can replace those globals.
+/// Exact ``bool``, ``int``, and ``float`` values cannot invoke user code; a subclass or custom
+/// value is returned untouched so Python can resume from the compensated prefix.
 #[pyfunction]
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn mean_exact_iterator_chunk(
     py: Python<'_>,
     values: &Bound<'_, PyAny>,
     count: u64,
     total: f64,
     compensation: f64,
-    bindings: &Bound<'_, PyTuple>,
-    mean_function: &Bound<'_, PyAny>,
-    mean_code: &Bound<'_, PyAny>
 ) -> PyResult<ExactIteratorMeanChunk> {
     #[cfg(Py_GIL_DISABLED)]
     {
-        let _ = (py, values, bindings, mean_function, mean_code);
+        let _ = (py, values);
         Ok((3, count, total, compensation, None))
     }
 
@@ -196,10 +121,6 @@ pub(crate) fn mean_exact_iterator_chunk(
                 )
             );
         }
-        if !exact_mean_dependencies_are_live(py, bindings, mean_function, mean_code)? {
-            return Ok((3, count, total, compensation, None));
-        }
-
         let mut mean = CompensatedMean::from_state(count, total, compensation);
         for _ in 0..EXACT_ITERATOR_MEAN_CHUNK_ROWS {
             // SAFETY: the exact iterator-type guard restricts this call to CPython's callback-free

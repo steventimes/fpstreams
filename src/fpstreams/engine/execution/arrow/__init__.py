@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import Any, Literal as TypeLiteral, cast
+from importlib import import_module
+from typing import Any, Literal as TypeLiteral
 
 from fpstreams.core.expressions.row_ir import (
     Binary,
@@ -19,12 +19,6 @@ from fpstreams.core.expressions.row_ir import (
     PythonUDF,
     Unary,
 )
-from fpstreams.engine.execution.arrow import (
-    numeric as _arrow_numeric,
-    sort as _arrow_sort,
-)
-from fpstreams.engine.execution.arrow.numeric import ArrowNumericHooks
-from fpstreams.engine.execution.arrow.sort import ArrowSortHooks
 from fpstreams.engine.execution.pipelines.sync import execute_operations
 from fpstreams.engine.planning.backends.arrow import (
     ArrowPrefixPlan,
@@ -47,9 +41,6 @@ from fpstreams.engine.planning.model.source import Source
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
-
-_ARROW_NUMERIC_HOOKS = cast(ArrowNumericHooks, sys.modules[__name__])
-_ARROW_SORT_HOOKS = cast(ArrowSortHooks, sys.modules[__name__])
 
 _EXPECTED_ARROW_ERRORS = (ArithmeticError, NotImplementedError, TypeError, ValueError)
 _ARROW_PYTHON_EXTREME_MAX_ROWS = 128
@@ -125,32 +116,28 @@ def _has_primitive_builtin_schema(pa: Any, schema: Any) -> bool:
     return arrow_schema_has_primitive_rows(pa, schema)
 
 
-def _retained_arrow_stable_sort_result(
+def _retained_stable_sort_result(
     plan: Any,
 ) -> tuple[Any, ArrowBatchSource] | None:
     """Return one guarded stable Arrow sort result before Python row conversion."""
-    return _arrow_sort._retained_arrow_stable_sort_result(plan, hooks=_ARROW_SORT_HOOKS)
+    return _arrow_sort._retained_stable_sort_result(plan)
 
 
-def _retained_arrow_sorted_batches(
+def _retained_sorted_batches(
     ordered: Any, descriptor: ArrowBatchSource
 ) -> Iterator[Any]:
     """Yield one ordered retained result in the adapter's canonical batch bounds."""
-    return _arrow_sort._retained_arrow_sorted_batches(
-        ordered, descriptor, hooks=_ARROW_SORT_HOOKS
-    )
+    return _arrow_sort._retained_sorted_batches(ordered, descriptor)
 
 
-def materialize_retained_arrow_stable_sort(plan: Any) -> list[Any] | None:
+def materialize_retained_stable_sort(plan: Any) -> list[Any] | None:
     """Collect a guarded retained Arrow sort without per-row generator forwarding."""
-    return _arrow_sort.materialize_retained_arrow_stable_sort(
-        plan, hooks=_ARROW_SORT_HOOKS
-    )
+    return _arrow_sort.materialize_retained_stable_sort(plan)
 
 
-def try_retained_arrow_stable_sort(plan: Any) -> Iterator[Any] | None:
+def try_retained_stable_sort(plan: Any) -> Iterator[Any] | None:
     """Sort one proven retained Arrow source without first constructing row dictionaries."""
-    return _arrow_sort.try_retained_arrow_stable_sort(plan, hooks=_ARROW_SORT_HOOKS)
+    return _arrow_sort.try_retained_stable_sort(plan)
 
 
 def _projection_safety(
@@ -658,13 +645,6 @@ def try_arrow_count(
     ):
         return False, 0
 
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if has_active_failpoints():
-        values = execute_operations(plan.source.open(), plan.operations)
-        with closing_iterators((values,)):
-            return True, sum(1 for _value in values)
-
     descriptor = plan.source.native_data
     if not isinstance(descriptor, ArrowBatchSource):
         return False, 0
@@ -885,7 +865,7 @@ def arrow_i64_sum(
 ) -> int:
     """Return an exact Python integer sum for one nonempty int64 Arrow array."""
     return _arrow_numeric.arrow_i64_sum(
-        values, row_count, pa, pc, bounds=bounds, hooks=_ARROW_NUMERIC_HOOKS
+        values, row_count, pa, pc, bounds=bounds
     )
 
 
@@ -899,7 +879,7 @@ def arrow_i64_extreme(
 ) -> Any:
     """Fold one Arrow array while retaining Python's ordered null comparisons."""
     return _arrow_numeric.arrow_i64_extreme(
-        current, values, kind, pc, missing=missing, hooks=_ARROW_NUMERIC_HOOKS
+        current, values, kind, pc, missing=missing
     )
 
 
@@ -918,7 +898,6 @@ def _reduce_arrow_i64_extreme_batches(
         kind,
         pc,
         capture_source_value_error=capture_source_value_error,
-        hooks=_ARROW_NUMERIC_HOOKS,
     )
 
 
@@ -939,7 +918,6 @@ def reduce_arrow_i64_batches(
         pa,
         pc,
         capture_source_value_error=capture_source_value_error,
-        hooks=_ARROW_NUMERIC_HOOKS,
     )
 
 
@@ -948,7 +926,7 @@ def try_arrow_i64_field_reduction(
 ) -> ArrowI64Reduction | None:
     """Reduce one complete direct-field Arrow plan or decline before unsafe consumption."""
     return _arrow_numeric.try_arrow_i64_field_reduction(
-        plan, prefix, kind, hooks=_ARROW_NUMERIC_HOOKS
+        plan, prefix, kind
     )
 
 
@@ -957,7 +935,7 @@ def _guarded_arrow_direct_field(
 ) -> tuple[ArrowBatchSource, int, Any, Any, Any] | None:
     """Resolve one closed direct field without claiming or opening its Arrow source."""
     return _arrow_numeric._guarded_arrow_direct_field(
-        plan, prefix, hooks=_ARROW_NUMERIC_HOOKS
+        plan, prefix
     )
 
 
@@ -966,7 +944,7 @@ def _arrow_numeric_buffer(
 ) -> memoryview[int] | memoryview[float]:
     """Borrow one nonempty primitive Arrow value buffer at its logical array offset."""
     return _arrow_numeric._arrow_numeric_buffer(
-        values, format_code, hooks=_ARROW_NUMERIC_HOOKS
+        values, format_code
     )
 
 
@@ -975,7 +953,7 @@ def try_arrow_numeric_field_mean(
 ) -> tuple[bool, float | None]:
     """Compute a Python-compatible compensated mean over one direct Arrow field."""
     return _arrow_numeric.try_arrow_numeric_field_mean(
-        plan, prefix, hooks=_ARROW_NUMERIC_HOOKS
+        plan, prefix
     )
 
 
@@ -1137,10 +1115,6 @@ def try_validated_retained_arrow_table(
     ) or not _can_materialize_table_program(prefix):
         return False, None
 
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if has_active_failpoints():
-        return False, None
     descriptor = plan.source.native_data
     if not isinstance(descriptor, ArrowBatchSource):
         return False, None
@@ -1224,10 +1198,6 @@ def try_arrow_batch_factory(  # noqa: C901 - one ownership/fallback state machin
     ):
         return None
 
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if has_active_failpoints():
-        return None
     descriptor = plan.source.native_data
     if not isinstance(descriptor, ArrowBatchSource):
         return None
@@ -1439,11 +1409,6 @@ def try_arrow_table(
     ):
         return False, None
 
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if has_active_failpoints():
-        return False, None
-
     descriptor = plan.source.native_data
     if not isinstance(descriptor, ArrowBatchSource):
         return False, None
@@ -1631,10 +1596,6 @@ def execute_arrow_prefix(
         return None
     if prefix.first_only and prefix.operation_count != len(plan.operations):
         return None
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if has_active_failpoints():
-        return None
     descriptor = plan.source.native_data
     if not isinstance(descriptor, ArrowBatchSource):
         return None
@@ -1744,3 +1705,7 @@ def execute_with_arrow_prefix(
     yield from execute_operations(
         suffix.source.open(), suffix.operations, runtime=runtime
     )
+
+
+_arrow_numeric = import_module("fpstreams.engine.execution.arrow.numeric")
+_arrow_sort = import_module("fpstreams.engine.execution.arrow.sort")

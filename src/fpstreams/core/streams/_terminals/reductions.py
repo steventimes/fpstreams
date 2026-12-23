@@ -1,11 +1,11 @@
-"""Numeric terminal execution and aggregation compatibility paths."""
+"""Numeric terminal execution and aggregation helpers."""
 
 from __future__ import annotations
 
 import builtins
-from collections.abc import Callable, Generator, Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
-from typing import Any, Protocol, cast
+from collections.abc import Generator, Iterable, Iterator
+from contextlib import contextmanager
+from typing import Any, cast
 
 from fpstreams.core.collecting.aggregate_program import (
     AggregationProgram,
@@ -15,7 +15,14 @@ from fpstreams.core.collecting.aggregation import (
     finish_native_aggregations,
 )
 from fpstreams.core.collecting.program import run_collector_program
-from fpstreams.engine.execution import execute
+from fpstreams.core.streams._terminals import _iterator_starts_at_retained_sequence
+from fpstreams.core.collecting.statistics import (
+    _continue_compensated_mean,
+    compensated_mean,
+)
+from fpstreams.engine.execution import execute, try_native_mean, try_native_statistics
+from fpstreams.engine.execution.pipelines.physical import execute_physical
+from fpstreams.engine.execution.pipelines.sync import open_operations
 from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.native import EngineDecision
 from fpstreams.engine.planning.model.logical import Pipeline
@@ -33,83 +40,50 @@ from fpstreams.engine.runtime.report import _record_direct_strategy
 from fpstreams.errors import EmptyFlowError
 
 
-class NumericHooks(Protocol):
-    """Read live terminal bindings without taking snapshots across callbacks."""
-
-    open_operations: Callable[..., AbstractContextManager[Iterator[Any]]]
-    _LIST_ITERATOR_TYPE: type[Iterator[Any]]
-    _TUPLE_ITERATOR_TYPE: type[Iterator[Any]]
-    _RANGE_ITERATOR_TYPE: type[Iterator[Any]]
-    _LONG_RANGE_ITERATOR_TYPE: type[Iterator[Any]]
-    _LIST_ITERATOR_LENGTH_HINT: Callable[[Iterator[Any]], int]
-    _TUPLE_ITERATOR_LENGTH_HINT: Callable[[Iterator[Any]], int]
-    _RANGE_ITERATOR_LENGTH_HINT: Callable[[Iterator[Any]], int]
-    _LONG_RANGE_ITERATOR_LENGTH_HINT: Callable[[Iterator[Any]], int]
-    _NATIVE_ITERATOR_MEAN_MIN_ROWS: int
-    _auto_mean_fastpath_is_safe: Callable[[], bool]
-    _canonical_mean_source_boundaries_are_live: Callable[[], bool]
-    _iterator_mean_continuation_is_safe: Callable[[], bool]
-    _CANONICAL_MEAN_NATIVE_BINDINGS: Any
-    _CANONICAL_COMPENSATED_MEAN: Any
-    _CANONICAL_COMPENSATED_MEAN_CODE: Any
-    _CANONICAL_MEAN_ISFINITE: Any
-    _continue_compensated_mean: Callable[..., float | None]
-    compensated_mean: Callable[[Iterable[Any]], float | None]
-    try_native_mean: Callable[..., tuple[bool, float | None]]
-    try_native_statistics: Callable[..., tuple[bool, Any]]
-    has_active_failpoints: Callable[[], bool]
-    _iterator_starts_at_retained_sequence: Callable[
-        [Iterator[Any], list[Any] | tuple[Any, ...] | range], bool
-    ]
-
-
 _BUILTIN_TYPE = type
+_LIST_ITERATOR_TYPE = type(iter([]))
+_TUPLE_ITERATOR_TYPE = type(iter(()))
+_RANGE_ITERATOR_TYPE = type(iter(range(0)))
+_LONG_RANGE_ITERATOR_TYPE = type(iter(range(1 << 100, (1 << 100) + 1)))
+_LIST_ITERATOR_LENGTH_HINT = _LIST_ITERATOR_TYPE.__length_hint__
+_TUPLE_ITERATOR_LENGTH_HINT = _TUPLE_ITERATOR_TYPE.__length_hint__
+_RANGE_ITERATOR_LENGTH_HINT = _RANGE_ITERATOR_TYPE.__length_hint__
+_LONG_RANGE_ITERATOR_LENGTH_HINT = _LONG_RANGE_ITERATOR_TYPE.__length_hint__
+_NATIVE_ITERATOR_MEAN_MIN_ROWS = 128
 
 
 def _try_direct_numeric_iterator_mean(
     pipeline: Pipeline,
     iterator: Iterator[Any],
-    *,
-    hooks: NumericHooks,
 ) -> tuple[bool, float | None, bool]:
     """Consume a callback-free exact prefix, then resume custom values in Python."""
     iterator_type = _BUILTIN_TYPE(iterator)
     try:
-        if iterator_type is hooks._LIST_ITERATOR_TYPE:
-            estimated_rows = hooks._LIST_ITERATOR_LENGTH_HINT(iterator)
-        elif iterator_type is hooks._TUPLE_ITERATOR_TYPE:
-            estimated_rows = hooks._TUPLE_ITERATOR_LENGTH_HINT(iterator)
-        elif iterator_type is hooks._RANGE_ITERATOR_TYPE:
-            estimated_rows = hooks._RANGE_ITERATOR_LENGTH_HINT(iterator)
-        elif iterator_type is hooks._LONG_RANGE_ITERATOR_TYPE:
-            estimated_rows = hooks._LONG_RANGE_ITERATOR_LENGTH_HINT(iterator)
+        if iterator_type is _LIST_ITERATOR_TYPE:
+            estimated_rows = _LIST_ITERATOR_LENGTH_HINT(iterator)
+        elif iterator_type is _TUPLE_ITERATOR_TYPE:
+            estimated_rows = _TUPLE_ITERATOR_LENGTH_HINT(iterator)
+        elif iterator_type is _RANGE_ITERATOR_TYPE:
+            estimated_rows = _RANGE_ITERATOR_LENGTH_HINT(iterator)
+        elif iterator_type is _LONG_RANGE_ITERATOR_TYPE:
+            estimated_rows = _LONG_RANGE_ITERATOR_LENGTH_HINT(iterator)
         else:
             return False, None, False
     except OverflowError:
         return False, None, False
     if (
-        estimated_rows < hooks._NATIVE_ITERATOR_MEAN_MIN_ROWS
+        estimated_rows < _NATIVE_ITERATOR_MEAN_MIN_ROWS
         or pipeline.engine != "auto"
-        or hooks.has_active_failpoints()
-        or not hooks._auto_mean_fastpath_is_safe()
     ):
         return False, None, False
     from fpstreams.engine.execution.native import execute_numeric_iterator_mean
 
-    outcome = execute_numeric_iterator_mean(
-        iterator,
-        hooks._CANONICAL_MEAN_NATIVE_BINDINGS,
-        hooks._CANONICAL_COMPENSATED_MEAN,
-        hooks._CANONICAL_COMPENSATED_MEAN_CODE,
-        hooks._iterator_mean_continuation_is_safe,
-    )
+    outcome = execute_numeric_iterator_mean(iterator)
     if outcome is None:
         return False, None, False
     status, count, total, compensation, boundary = outcome
     if status == 0:
         return True, (total + compensation) / count if count else None, False
-    if status == 3 and count == 0:
-        return False, None, False
     if status == 2:
         if boundary is None:
             raise RuntimeError("native iterator mean omitted its Python boundary")
@@ -117,12 +91,11 @@ def _try_direct_numeric_iterator_mean(
         del outcome, boundary
         return (
             True,
-            hooks._continue_compensated_mean(
+            _continue_compensated_mean(
                 iterator,
                 count,
                 total,
                 compensation,
-                hooks._CANONICAL_MEAN_ISFINITE,
                 boundary_holder,
             ),
             True,
@@ -130,12 +103,11 @@ def _try_direct_numeric_iterator_mean(
     if status == 3:
         return (
             True,
-            hooks._continue_compensated_mean(
+            _continue_compensated_mean(
                 iterator,
                 count,
                 total,
                 compensation,
-                hooks._CANONICAL_MEAN_ISFINITE,
             ),
             True,
         )
@@ -146,16 +118,10 @@ def _run_opened_auto_numeric_mean(
     pipeline: Pipeline,
     native_decision: EngineDecision | None,
     arrow_prefix: Any | None = None,
-    *,
-    hooks: NumericHooks,
 ) -> tuple[float | None, str, str]:
     """Open the live source once, then use Rust only when that iterator proves retained data."""
     source_iterator = pipeline.source.open()
-    native_safe = (
-        hooks._canonical_mean_source_boundaries_are_live()
-        and not hooks.has_active_failpoints()
-    )
-    if native_safe and type(pipeline.source) is Source:
+    if type(pipeline.source) is Source:
         retained = pipeline.source.retained_sequence()
         if type(retained) in (list, tuple, range):
             retained_sequence = cast(list[Any] | tuple[Any, ...] | range, retained)
@@ -163,9 +129,7 @@ def _run_opened_auto_numeric_mean(
             retained_sequence = None
         retained_iterator_matches = (
             retained_sequence is not None
-            and hooks._iterator_starts_at_retained_sequence(
-                source_iterator, retained_sequence
-            )
+            and _iterator_starts_at_retained_sequence(source_iterator, retained_sequence)
         )
         from fpstreams.data.tabular.adapters.numpy import (
             guarded_numpy_f64_column,
@@ -189,13 +153,9 @@ def _run_opened_auto_numeric_mean(
         )
         if (
             (retained_iterator_matches or numpy_source_matches)
-            and not hooks.has_active_failpoints()
-            and hooks._auto_mean_fastpath_is_safe()
         ):
             try:
-                native, result = hooks.try_native_mean(
-                    pipeline, decision=native_decision
-                )
+                native, result = try_native_mean(pipeline, decision=native_decision)
             except BaseException as error:
                 close_iterators((source_iterator,), active_error=error)
                 raise
@@ -212,8 +172,6 @@ def _run_opened_auto_numeric_mean(
 
             if (
                 guarded_arrow_mean_source(pipeline.source) is not None
-                and not hooks.has_active_failpoints()
-                and hooks._auto_mean_fastpath_is_safe()
             ):
                 try:
                     handled, result = try_arrow_numeric_field_mean(
@@ -230,9 +188,9 @@ def _run_opened_auto_numeric_mean(
                         "the live source opened before a compensated Arrow column reduction",
                     )
 
-    with hooks.open_operations(source_iterator, pipeline.operations) as iterator:
+    with open_operations(source_iterator, pipeline.operations) as iterator:
         handled, result, hybrid = _try_direct_numeric_iterator_mean(
-            pipeline, iterator, hooks=hooks
+            pipeline, iterator
         )
         if handled:
             return (
@@ -247,15 +205,15 @@ def _run_opened_auto_numeric_mean(
                 ),
             )
         return (
-            hooks.compensated_mean(iterator),
+            compensated_mean(iterator),
             "python_direct",
             "the live opened source required the canonical Python compensated mean loop",
         )
 
 
-def _sum_python_pipeline(pipeline: Pipeline, start: Any, *, hooks: NumericHooks) -> Any:
+def _sum_python_pipeline(pipeline: Pipeline, start: Any) -> Any:
     """Reduce a Python iterator chain in CPython's C loop under query-scoped ownership."""
-    with hooks.open_operations(
+    with open_operations(
         pipeline.source.open(),
         pipeline.operations,
         fuse_callable_map_filter=True,
@@ -263,16 +221,56 @@ def _sum_python_pipeline(pipeline: Pipeline, start: Any, *, hooks: NumericHooks)
         return builtins.sum(iterator, start)
 
 
+@contextmanager
+def _open_python_pipeline_values(
+    pipeline: Pipeline,
+) -> Generator[Iterator[Any], None, None]:
+    with open_operations(pipeline.source.open(), pipeline.operations) as iterator:
+        yield iterator
+
+
+@contextmanager
+def _open_terminal_values(
+    physical: PhysicalPlan | None, pipeline: Pipeline | None
+) -> Generator[Iterator[Any], None, None]:
+    if physical is None:
+        if pipeline is None:
+            raise RuntimeError("direct terminal plan is missing its canonical pipeline")
+        with _open_python_pipeline_values(pipeline) as iterator:
+            yield iterator
+        return
+
+    payload = physical.backend_payload
+    if physical.root is not None or (
+        payload is not None and payload.arrow_prefix is not None
+    ):
+        if payload is not None and payload.arrow_prefix is not None:
+            _record_direct_strategy(
+                physical,
+                "arrow_direct",
+                "the planner executed a proven Arrow prefix without Python row iteration",
+            )
+        iterator = execute_physical(physical)
+    elif pipeline is None:
+        raise RuntimeError("linear terminal plan is missing its canonical pipeline")
+    elif pipeline.engine != "native":
+        with _open_python_pipeline_values(pipeline) as iterator:
+            yield iterator
+        return
+    else:
+        iterator = execute(pipeline, auto_native=False)
+    with closing_iterators((iterator,)):
+        yield iterator
+
+
 def _run_statistics_aggregations(
     pipeline: Pipeline,
     items: AggregationItems,
     program: AggregationProgram,
     native_decision: EngineDecision | None,
-    *,
-    hooks: NumericHooks,
 ) -> dict[str, Any]:
     """Run one statistics snapshot or enter the canonical collectors once."""
-    native, statistics = hooks.try_native_statistics(pipeline, decision=native_decision)
+    native, statistics = try_native_statistics(pipeline, decision=native_decision)
     if native:
         if statistics is None:
             raise RuntimeError("native statistics result is missing")
@@ -303,8 +301,6 @@ def _run_mean_only_aggregations(
     items: AggregationItems,
     program: AggregationProgram,
     native_decision: EngineDecision | None,
-    *,
-    hooks: NumericHooks,
 ) -> dict[str, Any]:
     """Run repeated mean aggregators without bypassing automatic source-open semantics."""
     if (
@@ -318,12 +314,11 @@ def _run_mean_only_aggregations(
             pipeline,
             native_decision,
             arrow_prefix,
-            hooks=hooks,
         )
         _record_direct_strategy(physical, strategy, reason)
         return {name: result for name, _aggregation in items}
     if pipeline.engine == "native":
-        native, result = hooks.try_native_mean(pipeline, decision=native_decision)
+        native, result = try_native_mean(pipeline, decision=native_decision)
         if native:
             return {name: result for name, _aggregation in items}
     return run_collector_program(
@@ -345,19 +340,6 @@ def _minmax_python_values(iterator: Iterator[Any]) -> tuple[Any, Any]:
     return minimum, maximum
 
 
-class FrequencyHooks(Protocol):
-    """Keep terminal iterator selection visible at its original owner."""
-
-    _open_python_pipeline_values: Callable[
-        [Pipeline], AbstractContextManager[Iterator[Any]]
-    ]
-    _open_terminal_values: Callable[
-        [PhysicalPlan | None, Pipeline | None], AbstractContextManager[Iterator[Any]]
-    ]
-    execute_physical: Callable[[PhysicalPlan], Iterator[Any]]
-    has_active_failpoints: Callable[[], bool]
-
-
 @contextmanager
 def _open_frequency_values(
     physical: PhysicalPlan,
@@ -365,11 +347,8 @@ def _open_frequency_values(
     *,
     direct_range: bool,
     has_key: bool,
-    hooks: FrequencyHooks,
 ) -> Generator[Iterator[Any], None, None]:
     """Preserve key callbacks before reading later inputs in automatic linear plans."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
         has_key
         and pipeline is not None
@@ -377,7 +356,7 @@ def _open_frequency_values(
         and physical.root is None
         and physical.parallel is None
     ):
-        with hooks._open_python_pipeline_values(pipeline) as iterator:
+        with _open_python_pipeline_values(pipeline) as iterator:
             _record_direct_strategy(
                 physical,
                 "python_frequency",
@@ -396,16 +375,12 @@ def _open_frequency_values(
         and payload.native_decision is not None
         and payload.native_decision.engine == "python"
     )
-    instrumented_auto = (
-        has_active_failpoints() and pipeline is not None and pipeline.engine != "native"
-    )
-    if direct_range or python_selected or instrumented_auto:
-        with hooks._open_terminal_values(physical, pipeline) as iterator:
+    if direct_range or python_selected:
+        with _open_terminal_values(physical, pipeline) as iterator:
             yield iterator
         return
 
-    iterator = hooks.execute_physical(physical)
-    with closing_iterators((iterator,)):
+    with _open_terminal_values(physical, pipeline) as iterator:
         yield iterator
 
 
@@ -425,15 +400,12 @@ def _update_identity_frequency_counts(
 def _try_native_identity_frequencies(
     pipeline: Pipeline | None,
     physical: PhysicalPlan | None = None,
-    *,
-    hooks: FrequencyHooks,
 ) -> tuple[bool, dict[Any, int] | None]:
     """Count retained builtin keys without observing custom key protocols."""
     if (
         pipeline is None
         or pipeline.engine == "python"
         or pipeline.operations
-        or hooks.has_active_failpoints()
         or type(source := pipeline.source.native_data) not in (list, tuple)
     ):
         return False, None
@@ -488,8 +460,6 @@ def _try_numpy_frequency_iterator(
     iterator: Iterator[Any],
     physical: PhysicalPlan,
     pipeline: Pipeline | None,
-    *,
-    hooks: FrequencyHooks,
 ) -> dict[Any, int] | None:
     """Count a selected NumPy stream through its existing runtime-owned generator."""
     payload = physical.backend_payload
@@ -503,7 +473,6 @@ def _try_numpy_frequency_iterator(
         or payload.arrow_prefix is not None
         or payload.native_decision is None
         or payload.native_decision.engine != "native"
-        or hooks.has_active_failpoints()
     ):
         return None
     from fpstreams.data.tabular.adapters.numpy import NumpyColumnSource

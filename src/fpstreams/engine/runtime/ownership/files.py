@@ -47,10 +47,7 @@ class TrackedBinaryFile(io.BufferedIOBase):
     def close(self) -> None:
         """Release this exact lease; repeated closes are harmless."""
         if not self._released:
-            # An ordinary operator close is not query-cleanup. Keeping that
-            # failpoint boundary distinct lets primary pipeline failures remain
-            # primary when the eventual runtime cleanup is independently faulty.
-            self._resources.release(self, cleanup_boundary=False)
+            self._resources.release(self)
 
     def _close_owned(self) -> None:
         """Close the raw handle and decrement accounting even if close fails."""
@@ -129,10 +126,7 @@ class FileManager:
             try:
                 return self._resources.own(tracked, lambda value: value._close_owned())
             except BaseException as error:
-                # Registration failpoints happen after the record is appended. A
-                # closed-registry race may happen before it is appended. Handle
-                # both cases and make the raw descriptor rollback idempotent.
-                self._resources.release(tracked, error, cleanup_boundary=False)
+                self._resources.release(tracked, error)
                 tracked._close_owned()
                 raise
 

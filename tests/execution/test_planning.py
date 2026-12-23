@@ -420,7 +420,7 @@ def test_physical_forwarding_retains_arrow_sort_delegate_on_error(
     plan = compile_query(
         rows.from_arrow(pa.table({"key": [2, 1]})).sort_by("key")._flow._query("list")
     )
-    monkeypatch.setattr(arrow, "try_retained_arrow_stable_sort", open_sort)
+    monkeypatch.setattr(arrow, "try_retained_stable_sort", open_sort)
     monkeypatch.setattr(QueryRuntime, "close", close)
     iterator = physical_executor.execute_physical(plan)
     assert events == []
@@ -1088,7 +1088,7 @@ def test_pair_value_map_native_signal_mutation_reaches_the_open_list_iterator() 
     """A signal-time append remains visible to the already-open native iterator."""
 
     from fpstreams.engine.execution.pairs.dictionary import (
-        try_consume_pair_value_map_to_dict_opened,
+        try_consume_value_map_to_dict_opened,
     )
 
     values: list[tuple[object, int]] = [(index % 8, 0) for index in range(500_000)]
@@ -1100,7 +1100,7 @@ def test_pair_value_map_native_signal_mutation_reaches_the_open_list_iterator() 
         nonlocal appended
         if (
             not appended
-            and getattr(frame, "f_code", None) is try_consume_pair_value_map_to_dict_opened.__code__
+            and getattr(frame, "f_code", None) is try_consume_value_map_to_dict_opened.__code__
         ):
             values.append(late)
             appended = True
@@ -1124,7 +1124,7 @@ def test_pair_value_map_propagates_signal_keyboard_interrupt(engine: str) -> Non
 
     from fpstreams.engine.execution.pairs.dictionary import (
         _consume_mapped_values,
-        try_consume_pair_value_map_to_dict_opened,
+        try_consume_value_map_to_dict_opened,
     )
 
     values = [(index, index) for index in range(1_000_000)]
@@ -1133,7 +1133,7 @@ def test_pair_value_map_propagates_signal_keyboard_interrupt(engine: str) -> Non
         entries = entries.with_engine("python")
     terminal_codes = {
         _consume_mapped_values.__code__,
-        try_consume_pair_value_map_to_dict_opened.__code__,
+        try_consume_value_map_to_dict_opened.__code__,
     }
     previous = signal.getsignal(signal.SIGALRM)
 

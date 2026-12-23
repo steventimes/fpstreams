@@ -22,7 +22,6 @@ from fpstreams.engine.planning.backends.numpy import (
     _BUILTIN_ZIP,
 )
 from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-from fpstreams.engine.runtime import failpoints as _failpoint_module
 
 # Small batches keep the transient ``tolist()`` matrix and freshly boxed dicts in
 # CPython's small-object allocator while the final result grows independently.
@@ -555,7 +554,6 @@ def guarded_numpy_identity_source(
     if (
         type(source) is not Source
         or not source.capabilities.reiterable
-        or _failpoint_module.has_active_failpoints()
         or (observers and _numpy_callbacks_require_python_loop())
     ):
         return None
@@ -621,7 +619,6 @@ def _guarded_numpy_column(
     if (
         type(source) is not Source
         or not source.capabilities.reiterable
-        or _failpoint_module.has_active_failpoints()
         or _numpy_callbacks_require_python_loop()
     ):
         return None

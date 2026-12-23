@@ -1,14 +1,15 @@
-"""Direct Python and columnar materialization with source-owned cleanup."""
+"""Container terminal dispatch and direct materialization with source-owned cleanup."""
 
 from __future__ import annotations
 
 import builtins
 from collections.abc import Callable, Generator, Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
-from typing import Any, Protocol, cast
+from contextlib import contextmanager
+from typing import Any, cast
 
 from fpstreams.core.streams._terminals import structural as _flow_structural_list
 from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
+from fpstreams.engine.execution.pipelines.sync import open_operations
 from fpstreams.engine.physical.plan import (
     PhysicalPlan,
     SortPhysicalNode,
@@ -16,13 +17,15 @@ from fpstreams.engine.physical.plan import (
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import (
-    _CANONICAL_RETAINED_SEQUENCE,
-    _CANONICAL_SOURCE_OPEN,
-    _CANONICAL_SOURCE_OPEN_NATIVE,
     Source,
 )
-from fpstreams.engine.planning.model.sync import Operation, ParallelMapOp, SortOp
-from fpstreams.engine.runtime import failpoints as _failpoints
+from fpstreams.engine.planning.model.sync import (
+    DropOp,
+    Operation,
+    ParallelMapOp,
+    SortOp,
+    TakeOp,
+)
 from fpstreams.engine.runtime.ownership.iterators import (
     close_iterators,
     closing_iterators,
@@ -31,25 +34,146 @@ from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.engine.runtime.report import _record_direct_strategy
 
 
-class MaterializeHooks(Protocol):
-    """Share live failpoint and source-iterator proofs with terminal dispatch."""
-
-    open_operations: Callable[..., AbstractContextManager[Iterator[Any]]]
-    _CANONICAL_HAS_ACTIVE_FAILPOINTS: Callable[[], bool]
-    _CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE: Any
-    _READ_FUNCTION_CODE: Callable[[Any], Any]
-    has_active_failpoints: Callable[[], bool]
-    _iterator_starts_at_retained_sequence: Callable[
-        [Iterator[Any], list[Any] | tuple[Any, ...] | range], bool
-    ]
-
-
 _BUILTIN_LIST: type[list[Any]] = builtins.list
 _BUILTIN_TUPLE: type[tuple[Any, ...]] = builtins.tuple
 _BUILTIN_SET: type[set[Any]] = builtins.set
+_BUILTIN_ITER = builtins.iter
 _BUILTIN_SORTED = builtins.sorted
+_LIST_ITERATOR_TYPE = type(iter([]))
+_TUPLE_ITERATOR_TYPE = type(iter(()))
+_RANGE_ITERATOR_TYPE = type(iter(range(0)))
+_LONG_RANGE_ITERATOR_TYPE = type(iter(range(1 << 100, (1 << 100) + 1)))
 _SCALAR_FUSION_MIN_ROWS = 4_096
 _NATIVE_IDENTITY_SORT_MIN_ROWS = 32_768
+
+
+def _iterator_starts_at_retained_sequence(
+    iterator: Iterator[Any],
+    source: list[Any] | tuple[Any, ...] | range,
+) -> bool:
+    """Prove a built-in iterator starts at offset zero over its retained source."""
+    source_type = type(source)
+    iterator_type = type(iterator)
+    expected_iterators = (
+        (_LIST_ITERATOR_TYPE,)
+        if source_type is list
+        else (_TUPLE_ITERATOR_TYPE,)
+        if source_type is tuple
+        else (_RANGE_ITERATOR_TYPE, _LONG_RANGE_ITERATOR_TYPE)
+    )
+    if iterator_type not in expected_iterators:
+        return False
+    constructor, arguments, offset = iterator.__reduce__()
+    if constructor is not _BUILTIN_ITER or len(arguments) != 1:
+        return False
+    remaining = arguments[0]
+    if source_type is range:
+        return remaining == source and offset is None
+    return remaining is source and offset == 0
+
+
+def materialize_terminal(
+    owner: Any,
+    physical: PhysicalPlan,
+    pipeline: Pipeline | None,
+    target: str,
+    materializer: Callable[[Iterable[Any]], Any],
+) -> Any:
+    """Select and run the direct strategy for one eager container terminal."""
+    from fpstreams.engine.execution.pipelines.physical import execute_physical
+
+    if materializer is not _BUILTIN_LIST and target == "list":
+        return materializer(execute_physical(physical))
+    if target == "list" and physical.root is not None:
+        from fpstreams.engine.execution.relational import (
+            try_direct_global_list,
+            try_direct_group_list,
+            try_native_record_join,
+            try_retained_arrow_unique_join,
+        )
+
+        records = try_retained_arrow_unique_join(physical)
+        if records is not None:
+            _record_direct_strategy(
+                physical,
+                "arrow_direct",
+                "retained Arrow columns materialized the record join",
+            )
+            return records
+        records = try_native_record_join(physical)
+        if records is not None:
+            _record_direct_strategy(
+                physical,
+                "rust_direct",
+                "guarded native record-join kernel returned the result",
+            )
+            return records
+        rows, physical = try_direct_global_list(physical)
+        if rows is not None:
+            return rows
+        rows, physical = try_direct_group_list(physical)
+        if rows is not None:
+            return rows
+
+    if target == "list":
+        handled, result = _try_direct_sort_list(physical, pipeline)
+        if handled:
+            return result
+
+        from fpstreams.engine.execution.arrays.numpy_prefix import try_numpy_prefix_list
+
+        handled, result = try_numpy_prefix_list(owner, physical, pipeline)
+        if handled:
+            return result
+        handled, result = _try_direct_numpy_list(owner, physical, pipeline)
+        if handled:
+            return result
+        handled, result = _try_direct_arrow_list(physical, pipeline)
+        if handled:
+            return result
+        handled, result = _flow_structural_list.try_direct_python_structural_list(
+            physical, pipeline
+        )
+        if handled:
+            return result
+
+    elif target == "tuple":
+        if (
+            materializer is _BUILTIN_TUPLE
+            and pipeline is not None
+            and pipeline.operations
+            and type(pipeline.operations[0]) in (TakeOp, DropOp)
+        ):
+            handled, result = _flow_structural_list.try_direct_retained_sequence_window(
+                physical, pipeline, "tuple"
+            )
+            if handled:
+                return result
+
+    payload = physical.backend_payload
+    if (
+        physical.root is None
+        and pipeline is not None
+        and payload is not None
+        and payload.arrow_prefix is None
+        and payload.native_decision is not None
+        and payload.native_decision.engine == "native"
+    ):
+        from fpstreams.engine.execution import try_native_materialize
+
+        handled, result = try_native_materialize(
+            pipeline, target, payload.native_decision
+        )
+        if handled:
+            return result
+
+    handled, result = _try_direct_python_materialize(
+        physical,
+        pipeline,
+        target,
+        materializer,
+    )
+    return result if handled else materializer(execute_physical(physical))
 
 
 def _try_direct_python_materialize(
@@ -57,8 +181,6 @@ def _try_direct_python_materialize(
     pipeline: Pipeline | None,
     target: str,
     materializer: Callable[[Iterable[Any]], Any],
-    *,
-    hooks: MaterializeHooks,
 ) -> tuple[bool, Any | None]:
     """Drain one selected linear Python plan without executor forwarding."""
     payload = physical.backend_payload
@@ -71,11 +193,6 @@ def _try_direct_python_materialize(
         physical.root is not None
         or physical.parallel is not None
         or pipeline is None
-        or _failpoints.has_active_failpoints
-        is not hooks._CANONICAL_HAS_ACTIVE_FAILPOINTS
-        or hooks._READ_FUNCTION_CODE(hooks._CANONICAL_HAS_ACTIVE_FAILPOINTS)
-        is not hooks._CANONICAL_HAS_ACTIVE_FAILPOINTS_CODE
-        or hooks._CANONICAL_HAS_ACTIVE_FAILPOINTS()
         or not python_selected
         or not _canonical_python_materializer(target, materializer)
     ):
@@ -107,7 +224,7 @@ def _try_direct_python_materialize(
         return False, None
 
     with _open_direct_python_materialize_values(
-        pipeline, operations, hooks=hooks
+        pipeline, operations
     ) as iterator:
         return True, materializer(iterator)
 
@@ -116,15 +233,13 @@ def _try_direct_python_materialize(
 def _open_direct_python_materialize_values(
     pipeline: Pipeline,
     operations: tuple[Operation, ...],
-    *,
-    hooks: MaterializeHooks,
 ) -> Generator[Iterator[Any], None, None]:
     """Own one real source open and its canonical linear iterator chain."""
     runtime = QueryRuntime()
     active_error: BaseException | None = None
     try:
         source_iterator = pipeline.source.open()
-        with hooks.open_operations(
+        with open_operations(
             source_iterator,
             operations,
             runtime=runtime,
@@ -169,7 +284,6 @@ def _direct_python_scalar_loop(
         physical.root is not None
         or pipeline is None
         or not python_selected
-        or _failpoints.has_active_failpoints()
         or retained_source is None
         or exact_size is None
         or exact_size < _SCALAR_FUSION_MIN_ROWS
@@ -230,8 +344,6 @@ def _try_direct_numpy_list(
         or pipeline.parallel is not None
         or pipeline.operations
         or type(pipeline.source) is not Source
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("open_native") is not _CANONICAL_SOURCE_OPEN_NATIVE
     ):
         return False, None
 
@@ -246,7 +358,6 @@ def _try_direct_numpy_list(
         return False, None
 
     opened = pipeline.source.open_native(NumpyRowSource)
-    _failpoints.hit("source.open.after")
     result = numpy_identity_rows(opened)
     _record_direct_strategy(
         physical,
@@ -312,11 +423,7 @@ def _try_direct_arrow_list(
             for _ in values:
                 pass
         return True, collected
-    if _failpoints.has_active_failpoints():
-        return False, None
-
     pipeline.source.open_native(ArrowBatchSource)
-    _failpoints.hit("source.open.after")
     batches = descriptor.open_batches()
     result: list[Any] = []
     try:
@@ -330,13 +437,11 @@ def _try_direct_arrow_list(
 def _materialize_opened_python_sort(
     source_iterator: Iterator[Any],
     operation: SortOp,
-    *,
-    hooks: MaterializeHooks,
 ) -> list[Any]:
     """Finish one already-opened source through the canonical sort boundary."""
     with (
         QueryRuntime() as runtime,
-        hooks.open_operations(
+        open_operations(
             source_iterator, (operation,), runtime=runtime
         ) as iterator,
     ):
@@ -346,8 +451,6 @@ def _materialize_opened_python_sort(
 def _try_direct_sort_list(
     physical: PhysicalPlan,
     pipeline: Pipeline | None,
-    *,
-    hooks: MaterializeHooks,
 ) -> tuple[bool, list[Any] | None]:
     """Materialize one planner-selected direct Arrow or retained Python sort."""
     if len(physical.nodes) != 1 or not isinstance(
@@ -356,10 +459,10 @@ def _try_direct_sort_list(
         return False, None
     if node.strategy is SortStrategy.ARROW_STABLE:
         from fpstreams.engine.execution.arrow import (
-            materialize_retained_arrow_stable_sort,
+            materialize_retained_stable_sort,
         )
 
-        result = materialize_retained_arrow_stable_sort(physical)
+        result = materialize_retained_stable_sort(physical)
         return result is not None, result
     operation = node.operation
     payload = physical.backend_payload
@@ -377,14 +480,11 @@ def _try_direct_sort_list(
         or pipeline.engine != "auto"
         or physical.source is not pipeline.source
         or type(pipeline.source) is not Source
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
         or len(pipeline.operations) != 1
         or pipeline.operations[0] is not operation
         or operation.key is not None
         or operation.buffer_size is not None
         or not python_selected
-        or hooks.has_active_failpoints()
         or builtins.sorted is not _BUILTIN_SORTED
     ):
         return False, None
@@ -405,22 +505,15 @@ def _try_direct_sort_list(
     try:
         from fpstreams import _native
     except ImportError:
-        return True, _materialize_opened_python_sort(
-            source_iterator, operation, hooks=hooks
-        )
+        return True, _materialize_opened_python_sort(source_iterator, operation)
     native_sort = getattr(_native, "sort_i64_exact_sequence", None)
     if (
         not callable(native_sort)
-        or hooks.has_active_failpoints()
         or builtins.sorted is not _BUILTIN_SORTED
-        or Source.__dict__.get("open") is not _CANONICAL_SOURCE_OPEN
-        or Source.__dict__.get("retained_sequence") is not _CANONICAL_RETAINED_SEQUENCE
         or pipeline.source.retained_sequence() is not source
-        or not hooks._iterator_starts_at_retained_sequence(source_iterator, source)
+        or not _iterator_starts_at_retained_sequence(source_iterator, source)
     ):
-        result = _materialize_opened_python_sort(
-            source_iterator, operation, hooks=hooks
-        )
+        result = _materialize_opened_python_sort(source_iterator, operation)
         _record_direct_strategy(
             physical,
             "python_direct",
@@ -434,9 +527,7 @@ def _try_direct_sort_list(
         close_iterators((source_iterator,), active_error=error)
         raise
     if result is None:
-        result = _materialize_opened_python_sort(
-            source_iterator, operation, hooks=hooks
-        )
+        result = _materialize_opened_python_sort(source_iterator, operation)
         _record_direct_strategy(
             physical,
             "python_direct",

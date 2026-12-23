@@ -89,7 +89,7 @@ fn run_hashable_unique_records<const DIRECT_FIELDS: bool>(
         &record_capabilities.record_types
     )?;
     let namedtuple = standard_namedtuple_snapshot_capability(record_adapters.preflighted.bind(py))?;
-    let mut can_collapse_right_lookup = true;
+    let mut can_combine_right_lookups = true;
     let mut right_columns = Vec::new();
     right_columns
         .try_reserve(RECORD_JOIN_MAX_FIELDS.min(right_count))
@@ -114,7 +114,7 @@ fn run_hashable_unique_records<const DIRECT_FIELDS: bool>(
             namedtuple.as_ref()
         )?;
         if !snapshot.trusted {
-            can_collapse_right_lookup = false;
+            can_combine_right_lookups = false;
         }
         let record = snapshot.record;
         // Callable selectors always receive the live row directly, so their fallback flag is
@@ -133,7 +133,7 @@ fn run_hashable_unique_records<const DIRECT_FIELDS: bool>(
             &record,
             &mut right_columns,
             &seen_columns,
-            &mut can_collapse_right_lookup,
+            &mut can_combine_right_lookups,
             &mut right_schema_cache,
             py
         )?;
@@ -218,7 +218,7 @@ fn run_hashable_unique_records<const DIRECT_FIELDS: bool>(
                 &right_record,
                 target_cache.as_ref().expect("a cache hit requires a retained target plan"),
                 suffix,
-                can_collapse_right_lookup,
+                can_combine_right_lookups,
                 py
             )?;
         } else {
@@ -234,7 +234,7 @@ fn run_hashable_unique_records<const DIRECT_FIELDS: bool>(
                 &right_record,
                 &targets,
                 shared_names,
-                can_collapse_right_lookup,
+                can_combine_right_lookups,
                 py
             )?;
             target_cache = new_cache;

@@ -177,7 +177,7 @@ async def execute_async_map(
                     source_pull = None
                 continue
             task = pending.pop(completion.sequence)
-            scope.release_observed(task, successful=completion.error is None)
+            scope.release_observed(task)
             if ring is None:
                 emitted += 1
                 yield completion.result()

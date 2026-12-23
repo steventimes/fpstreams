@@ -18,9 +18,8 @@ from fpstreams.engine.planning.backends.native import (
     select_terminal_engine,
 )
 from fpstreams.engine.planning.model.logical import Pipeline
-from fpstreams.engine.planning.model.source import _CANONICAL_RETAINED_SEQUENCE, Source
+from fpstreams.engine.planning.model.source import Source
 from fpstreams.engine.planning.model.sync import MapOp
-from fpstreams.engine.runtime.failpoints import has_active_failpoints
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.errors import NativeUnsupportedError
@@ -40,16 +39,15 @@ NativeAggregateSnapshot = tuple[
 def _direct_i64_map_list_source(
     plan: Pipeline, program: NativeProgram
 ) -> object | None:
-    """Return the retained exact sequence for one uninstrumented scalar map."""
+    """Return the retained exact sequence for one scalar map."""
     if (
         plan.parallel is not None
         or len(plan.operations) != 1
         or type(operation := plan.operations[0]) is not MapOp
         or type(operation.function) is not Expr
-        or has_active_failpoints()
     ):
         return None
-    retained = _CANONICAL_RETAINED_SEQUENCE(plan.source)
+    retained = plan.source.retained_sequence()
     return (
         retained
         if type(retained) in (list, tuple) and retained is program.source

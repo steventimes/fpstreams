@@ -8,7 +8,6 @@ from enum import StrEnum
 from operator import index
 from typing import Any, TypeVar
 
-from fpstreams.engine.runtime import failpoints
 from fpstreams.engine.runtime.limits import QueryLimits
 from fpstreams.engine.runtime.metrics import QueryMetrics
 from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
@@ -128,8 +127,6 @@ class TaskRuntime:
         owner: TaskScope | None = None,
     ) -> asyncio.Task[T]:
         """Schedule after admission, optionally retiring an internally owned awaitable."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         self._check_admission()
         self._admitting += 1
         if owner is not None:
@@ -153,11 +150,6 @@ class TaskRuntime:
             self._admitting -= 1
             if owner is not None:
                 owner._admitting -= 1
-        try:
-            hit("task.create.after")
-        except BaseException:
-            task.cancel()
-            raise
         return task
 
     def _check_admission(self) -> None:
@@ -188,20 +180,13 @@ class TaskRuntime:
 
     async def take_result(self, task: asyncio.Task[T]) -> T:
         """Await a task and retire it even when it raises or is cancelled."""
-        from fpstreams.engine.runtime.failpoints import hit
-
         try:
-            result = await task
-            hit("task.complete.before_publish")
-            return result
+            return await task
         finally:
             self._retire_live(task)
 
     async def cancel(self, task: asyncio.Task[Any]) -> None:
         """Cancel one task and wait for it to settle without leaking ownership."""
-        from fpstreams.engine.runtime.failpoints import hit
-
-        hit("task.cancel.before")
         task.cancel()
         try:
             await _await_owned_task(asyncio.gather(task, return_exceptions=True))
@@ -293,18 +278,14 @@ class TaskScope:
         finally:
             self._tasks.discard(task)
 
-    def release_observed(self, task: asyncio.Task[Any], *, successful: bool) -> None:
+    def release_observed(self, task: asyncio.Task[Any]) -> None:
         """Release a completed task whose outcome another owner has already captured."""
         if task not in self._tasks:
             raise ValueError("task is not owned by this scope")
         if not task.done():
             raise ValueError("task is not complete")
-        try:
-            if successful:
-                failpoints.hit("task.complete.before_publish")
-        finally:
-            self._runtime._retire_live(task)
-            self._tasks.discard(task)
+        self._runtime._retire_live(task)
+        self._tasks.discard(task)
 
     async def cancel(self, task: asyncio.Task[Any]) -> None:
         """Cancel and drain one task that this scope owns."""

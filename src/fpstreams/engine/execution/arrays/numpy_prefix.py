@@ -670,20 +670,10 @@ def try_numpy_prefix_list(
         NumpyRowSource,
         _exact_native_record_assembler,
     )
-    from fpstreams.engine.runtime.failpoints import hit
     from fpstreams.engine.runtime.report import _record_direct_strategy
 
     _descriptor, expected_dtype = guarded
     opened = pipeline.source.open_native(NumpyRowSource)
-    hit("source.open.after")
-    if not _numpy_prefix_is_live(pipeline, prefix):
-        _record_direct_strategy(
-            physical,
-            "python_direct",
-            "NumPy row prefix changed while opening its source",
-        )
-        with _opened_numpy_python_values(pipeline, opened) as iterator:
-            return True, list(iterator)
     result = numpy_prefix_rows(
         opened,
         prefix,
@@ -707,19 +697,6 @@ def try_numpy_prefix_columns(
     if guarded is None or prefix is None:
         return False, None
     from fpstreams.data.tabular.adapters.numpy import NumpyRowSource
-    from fpstreams.engine.runtime.failpoints import hit
-
     _descriptor, expected_dtype = guarded
     opened = pipeline.source.open_native(NumpyRowSource)
-    hit("source.open.after")
-    if not _numpy_prefix_is_live(pipeline, prefix):
-        from fpstreams.core.collecting.collector import _collect_columns
-        from fpstreams.data.tabular.records import _as_record
-        from fpstreams.engine.runtime.report import _record_direct_strategy
-
-        _record_direct_strategy(
-            None, "python_direct", "NumPy row prefix changed while opening its source"
-        )
-        with _opened_numpy_python_values(pipeline, opened) as iterator:
-            return True, _collect_columns(_as_record(row) for row in iterator)
     return True, numpy_prefix_columns(opened, prefix, expected_dtype=expected_dtype)

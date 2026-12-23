@@ -5,7 +5,6 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from operator import itemgetter
 from time import perf_counter_ns
-from types import FunctionType
 from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
 
 from fpstreams.core.collecting.aggregation import (
@@ -50,58 +49,6 @@ U = TypeVar("U")
 _PAIR_KEY = PAIR_KEY_SELECTOR
 _PAIR_VALUE = itemgetter(1)
 _PAIR_INVERT = itemgetter(1, 0)
-_CANONICAL_FINISH_AGGREGATIONS = finish_aggregations
-_CANONICAL_INITIALIZE_AGGREGATIONS = initialize_aggregations
-_CANONICAL_STEP_AGGREGATIONS = step_aggregations
-_CANONICAL_FINISH_AGGREGATIONS_CODE = finish_aggregations.__code__
-_CANONICAL_INITIALIZE_AGGREGATIONS_CODE = initialize_aggregations.__code__
-_CANONICAL_STEP_AGGREGATIONS_CODE = step_aggregations.__code__
-_CANONICAL_FINISH_COLLECTORS = cast(
-    FunctionType, finish_aggregations.__globals__["finish_collectors"]
-)
-_CANONICAL_INITIALIZE_COLLECTORS = cast(
-    FunctionType, initialize_aggregations.__globals__["initialize_collectors"]
-)
-_CANONICAL_STEP_COLLECTORS = cast(
-    FunctionType, step_aggregations.__globals__["step_collectors"]
-)
-_CANONICAL_FINISH_COLLECTORS_CODE = _CANONICAL_FINISH_COLLECTORS.__code__
-_CANONICAL_INITIALIZE_COLLECTORS_CODE = _CANONICAL_INITIALIZE_COLLECTORS.__code__
-_CANONICAL_STEP_COLLECTORS_CODE = _CANONICAL_STEP_COLLECTORS.__code__
-
-
-def _aggregation_helpers_are_live() -> bool:
-    """Keep replaced public aggregation helpers authoritative over compact lanes."""
-    namespace = globals()
-    return bool(
-        namespace.get("initialize_aggregations") is _CANONICAL_INITIALIZE_AGGREGATIONS
-        and type(_CANONICAL_INITIALIZE_AGGREGATIONS) is FunctionType
-        and _CANONICAL_INITIALIZE_AGGREGATIONS.__code__
-        is _CANONICAL_INITIALIZE_AGGREGATIONS_CODE
-        and _CANONICAL_INITIALIZE_AGGREGATIONS.__globals__.get("initialize_collectors")
-        is _CANONICAL_INITIALIZE_COLLECTORS
-        and _CANONICAL_INITIALIZE_COLLECTORS.__code__
-        is _CANONICAL_INITIALIZE_COLLECTORS_CODE
-        and namespace.get("step_aggregations") is _CANONICAL_STEP_AGGREGATIONS
-        and type(_CANONICAL_STEP_AGGREGATIONS) is FunctionType
-        and _CANONICAL_STEP_AGGREGATIONS.__code__ is _CANONICAL_STEP_AGGREGATIONS_CODE
-        and _CANONICAL_STEP_AGGREGATIONS.__globals__.get("step_collectors")
-        is _CANONICAL_STEP_COLLECTORS
-        and _CANONICAL_STEP_COLLECTORS.__code__ is _CANONICAL_STEP_COLLECTORS_CODE
-        and namespace.get("finish_aggregations") is _CANONICAL_FINISH_AGGREGATIONS
-        and type(_CANONICAL_FINISH_AGGREGATIONS) is FunctionType
-        and _CANONICAL_FINISH_AGGREGATIONS.__code__
-        is _CANONICAL_FINISH_AGGREGATIONS_CODE
-        and _CANONICAL_FINISH_AGGREGATIONS.__globals__.get("finish_collectors")
-        is _CANONICAL_FINISH_COLLECTORS
-        and _CANONICAL_FINISH_COLLECTORS.__code__ is _CANONICAL_FINISH_COLLECTORS_CODE
-    )
-
-
-_CANONICAL_AGGREGATION_HELPERS_ARE_LIVE = _aggregation_helpers_are_live
-_CANONICAL_AGGREGATION_HELPERS_ARE_LIVE_CODE = _aggregation_helpers_are_live.__code__
-
-
 class Pairs(Generic[K, V]):
     """A lazy key-value view backed by a synchronous Flow."""
 
@@ -497,18 +444,12 @@ class Pairs(Generic[K, V]):
             Each hashable key mapped to a dictionary of its named finished aggregation values.
         """
         items = prepare_aggregations(aggregations)
-        canonical_helpers_live = (
-            _aggregation_helpers_are_live is _CANONICAL_AGGREGATION_HELPERS_ARE_LIVE
-            and _CANONICAL_AGGREGATION_HELPERS_ARE_LIVE.__code__
-            is _CANONICAL_AGGREGATION_HELPERS_ARE_LIVE_CODE
-            and _CANONICAL_AGGREGATION_HELPERS_ARE_LIVE()
-        )
         direct = self._can_consume_flow_directly()
         from fpstreams.engine.execution.pairs import compile_closed_pair_aggregations
 
         closed = (
             compile_closed_pair_aggregations(items)
-            if direct and canonical_helpers_live
+            if direct
             else None
         )
         if closed is not None and closed.is_live():

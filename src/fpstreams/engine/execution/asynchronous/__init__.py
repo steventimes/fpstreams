@@ -154,7 +154,7 @@ class _OwnedAsyncSourceIterator(AsyncIterator[Any]):
     async def aclose(self) -> None:
         if self._source is None:
             return
-        await self._resources.arelease(self, cleanup_boundary=False)
+        await self._resources.arelease(self)
         await self._close_owned()
 
     async def _close_owned(self) -> None:

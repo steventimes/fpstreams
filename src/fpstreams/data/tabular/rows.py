@@ -69,7 +69,7 @@ from fpstreams.engine.planning.model.logical import (
     SourceNode,
     _join_plan,
 )
-from fpstreams.engine.planning.model.source import Source, _function_code
+from fpstreams.engine.planning.model.source import Source
 from fpstreams.engine.planning.model.sync import Engine
 from fpstreams.engine.runtime.ownership.iterators import (
     close_iterators,
@@ -97,7 +97,6 @@ _BUILTIN_DICT = dict
 _BUILTIN_FILTER = _builtins.filter
 _BUILTIN_FROZENSET = frozenset
 _BUILTIN_GETATTR = getattr
-_BUILTIN_GLOBALS = globals
 _BUILTIN_ISINSTANCE = isinstance
 _BUILTIN_ITER = _builtins.iter
 _BUILTIN_KEY_ERROR = _builtins.KeyError
@@ -110,31 +109,6 @@ _BUILTIN_TYPE = type
 _BUILTIN_TYPE_ERROR = _builtins.TypeError
 _BUILTIN_VALUE_ERROR = _builtins.ValueError
 _BUILTIN_ZIP = zip
-_CANONICAL_AS_RECORD = _as_record
-_CANONICAL_AS_RECORD_CODE = _as_record.__code__
-_CANONICAL_AS_RECORD_GLOBALS = _as_record.__globals__
-_CANONICAL_AS_RECORD_BUILTINS = cast(
-    dict[str, Any],
-    _BUILTIN_GETATTR(_as_record, "__builtins__"),
-)
-_CANONICAL_DUPLICATE_KEY_ERROR = DuplicateKeyError
-_CANONICAL_SELECTION_ERROR = SelectionError
-_CANONICAL_FUNCTION_TYPE = FunctionType
-_CANONICAL_DIRECT_FIELD = _direct_field
-_CANONICAL_ROW_EXPR_CALL = RowExpr.__call__
-_CANONICAL_ROW_EXPR_CALL_CODE = RowExpr.__call__.__code__
-_CANONICAL_LAZY_ROW_EVALUATOR_CALL = LazyRowEvaluator.__call__
-_CANONICAL_LAZY_ROW_EVALUATOR_CALL_CODE = LazyRowEvaluator.__call__.__code__
-_CANONICAL_LAZY_ROW_EVALUATOR_GETATTRIBUTE = LazyRowEvaluator.__getattribute__
-_CANONICAL_CACHED_ROW_PROGRAM = cached_row_program
-_CANONICAL_CACHED_ROW_PROGRAM_CODE = cached_row_program.__code__
-_CANONICAL_LAZY_ROW_EVALUATOR_LOCK_TYPE = type(LazyRowEvaluator(object())._lock)
-_CANONICAL_SELECTOR_BUILTINS = cast(
-    dict[str, Any], _BUILTIN_GETATTR(compile_selector, "__builtins__")
-)
-_CANONICAL_SELECTOR_GLOBALS = cast(
-    dict[str, Any], _BUILTIN_GETATTR(compile_selector, "__globals__")
-)
 _CANONICAL_DIRECT_SELECT_CODE = compile_selector(
     "__fpstreams_direct_select_probe__"
 ).__code__
@@ -151,9 +125,6 @@ def _has_exact_string_keys(record: dict[Any, Any]) -> bool:
     return True
 
 
-_CANONICAL_HAS_EXACT_STRING_KEYS = _has_exact_string_keys
-
-
 def _build_select_project(
     positional: list[tuple[str, Callable[[Any], Any]]],
     aliases: list[tuple[str, Callable[[Any], Any]]],
@@ -167,7 +138,6 @@ def _build_select_project(
     return project
 
 
-_CANONICAL_BUILD_SELECT_PROJECT = _build_select_project
 _CANONICAL_SELECT_PROJECT_CODE = _build_select_project([], []).__code__
 
 
@@ -198,15 +168,12 @@ def _materialized_select_spec(
         if type(entry) is not tuple or len(entry) != 2:
             return None
         name, selector = entry
-        field = _CANONICAL_DIRECT_FIELD(selector)
+        field = _direct_field(selector)
         if (
             type(name) is not str
             or type(field) is not str
             or type(selector) is not FunctionType
             or selector.__code__ is not _CANONICAL_DIRECT_SELECT_CODE
-            or selector.__globals__ is not _CANONICAL_SELECTOR_GLOBALS
-            or _BUILTIN_GETATTR(selector, "__builtins__", None)
-            is not _CANONICAL_SELECTOR_BUILTINS
         ):
             return None
         selector_closure = selector.__closure__
@@ -218,28 +185,7 @@ def _materialized_select_spec(
         except ValueError:
             return None
         direct.append((name, field))
-    selector_globals = _CANONICAL_SELECTOR_GLOBALS
-    selector_builtins = _CANONICAL_SELECTOR_BUILTINS
-    for name, canonical in (
-        ("AttributeError", _BUILTIN_ATTRIBUTE_ERROR),
-        ("KeyError", _BUILTIN_KEY_ERROR),
-        ("TypeError", _BUILTIN_TYPE_ERROR),
-        ("dict", _BUILTIN_DICT),
-        ("getattr", _BUILTIN_GETATTR),
-        ("isinstance", _BUILTIN_ISINSTANCE),
-        ("type", _BUILTIN_TYPE),
-    ):
-        if selector_globals.get(name, selector_builtins.get(name)) is not canonical:
-            return None
-    if (
-        selector_globals.get("Mapping") is not Mapping
-        or selector_globals.get("SelectionError") is not SelectionError
-    ):
-        return None
     return tuple(direct)
-
-
-_CANONICAL_MATERIALIZED_SELECT_SPEC = _materialized_select_spec
 
 
 def _build_with_columns_enricher(
@@ -257,30 +203,13 @@ def _build_with_columns_enricher(
     return enrich
 
 
-_CANONICAL_BUILD_WITH_COLUMNS_ENRICHER = _build_with_columns_enricher
 _CANONICAL_WITH_COLUMNS_ENRICHER = _build_with_columns_enricher([])
 _CANONICAL_WITH_COLUMNS_ENRICHER_CODE = _CANONICAL_WITH_COLUMNS_ENRICHER.__code__
-_CANONICAL_WITH_COLUMNS_GLOBALS = _CANONICAL_WITH_COLUMNS_ENRICHER.__globals__
-_CANONICAL_WITH_COLUMNS_BUILTINS = cast(
-    dict[str, Any],
-    _BUILTIN_GETATTR(_CANONICAL_WITH_COLUMNS_ENRICHER, "__builtins__"),
-)
 
 
 def _cached_with_columns_program(evaluator: object) -> RowProgram | None:
     """Return one provenance-matched program after its lazy compile has completed."""
-    if (
-        type(evaluator) is not LazyRowEvaluator
-        or LazyRowEvaluator.__getattribute__
-        is not _CANONICAL_LAZY_ROW_EVALUATOR_GETATTRIBUTE
-        or _CANONICAL_CACHED_ROW_PROGRAM.__code__
-        is not _CANONICAL_CACHED_ROW_PROGRAM_CODE
-    ):
-        return None
-    return _CANONICAL_CACHED_ROW_PROGRAM(evaluator)
-
-
-_CANONICAL_CACHED_WITH_COLUMNS_PROGRAM = _cached_with_columns_program
+    return cached_row_program(evaluator)
 
 
 def _materialized_with_columns_spec(
@@ -292,18 +221,6 @@ def _materialized_with_columns_spec(
         or function.__code__ is not _CANONICAL_WITH_COLUMNS_ENRICHER_CODE
         or function.__closure__ is None
         or function.__code__.co_freevars != ("selectors",)
-        or function.__globals__ is not _CANONICAL_WITH_COLUMNS_GLOBALS
-        or _BUILTIN_GETATTR(function, "__builtins__", None)
-        is not _CANONICAL_WITH_COLUMNS_BUILTINS
-        or RowExpr.__dict__.get("__call__") is not _CANONICAL_ROW_EXPR_CALL
-        or _CANONICAL_ROW_EXPR_CALL.__code__ is not _CANONICAL_ROW_EXPR_CALL_CODE
-        or LazyRowEvaluator.__dict__.get("__call__")
-        is not _CANONICAL_LAZY_ROW_EVALUATOR_CALL
-        or _CANONICAL_LAZY_ROW_EVALUATOR_CALL.__code__
-        is not _CANONICAL_LAZY_ROW_EVALUATOR_CALL_CODE
-        or globals().get("_cached_with_columns_program")
-        is not _CANONICAL_CACHED_WITH_COLUMNS_PROGRAM
-        or _builtins.abs is not _BUILTIN_ABS
     ):
         return None
     selectors = function.__closure__[0].cell_contents
@@ -315,32 +232,18 @@ def _materialized_with_columns_spec(
             return None
         name, selector = entry
         evaluator = selector._evaluate if type(selector) is RowExpr else None
-        program = _CANONICAL_CACHED_WITH_COLUMNS_PROGRAM(evaluator)
+        program = _cached_with_columns_program(evaluator)
         if (
             type(name) is not str
             or type(selector) is not RowExpr
             or type(evaluator) is not LazyRowEvaluator
             or evaluator.node is not selector._node
             or program is None
-            or type(evaluator._lock) is not _CANONICAL_LAZY_ROW_EVALUATOR_LOCK_TYPE
             or evaluator._lock.locked()
         ):
             return None
         direct.append((name, selector))
-    function_globals = function.__globals__
-    function_builtins = cast(dict[str, Any], _BUILTIN_GETATTR(function, "__builtins__"))
-    if (
-        function_globals.get("_as_record") is not _CANONICAL_AS_RECORD
-        or function_globals.get("type", function_builtins.get("type"))
-        is not _BUILTIN_TYPE
-        or function_globals.get("dict", function_builtins.get("dict"))
-        is not _BUILTIN_DICT
-    ):
-        return None
     return tuple(direct)
-
-
-_CANONICAL_MATERIALIZED_WITH_COLUMNS_SPEC = _materialized_with_columns_spec
 
 
 def _build_rename_transform(columns: dict[str, str]) -> Callable[[Any], dict[str, Any]]:
@@ -359,14 +262,8 @@ def _build_rename_transform(columns: dict[str, str]) -> Callable[[Any], dict[str
     return transform
 
 
-_CANONICAL_BUILD_RENAME_TRANSFORM = _build_rename_transform
 _CANONICAL_RENAME_TRANSFORM = _build_rename_transform({})
 _CANONICAL_RENAME_TRANSFORM_CODE = _CANONICAL_RENAME_TRANSFORM.__code__
-_CANONICAL_RENAME_GLOBALS = _CANONICAL_RENAME_TRANSFORM.__globals__
-_CANONICAL_RENAME_BUILTINS = cast(
-    dict[str, Any],
-    _BUILTIN_GETATTR(_CANONICAL_RENAME_TRANSFORM, "__builtins__"),
-)
 
 
 def _materialized_rename_spec(function: object) -> tuple[tuple[str, str], ...] | None:
@@ -376,9 +273,6 @@ def _materialized_rename_spec(function: object) -> tuple[tuple[str, str], ...] |
         or function.__code__ is not _CANONICAL_RENAME_TRANSFORM_CODE
         or function.__closure__ is None
         or function.__code__.co_freevars != ("columns",)
-        or function.__globals__ is not _CANONICAL_RENAME_GLOBALS
-        or _BUILTIN_GETATTR(function, "__builtins__", None)
-        is not _CANONICAL_RENAME_BUILTINS
     ):
         return None
     columns = function.__closure__[0].cell_contents
@@ -389,18 +283,7 @@ def _materialized_rename_spec(function: object) -> tuple[tuple[str, str], ...] |
         if type(source) is not str or type(target) is not str or not target:
             return None
         direct.append((source, target))
-    function_globals = function.__globals__
-    function_builtins = cast(dict[str, Any], _BUILTIN_GETATTR(function, "__builtins__"))
-    if (
-        function_globals.get("_as_record") is not _CANONICAL_AS_RECORD
-        or function_globals.get("ValueError", function_builtins.get("ValueError"))
-        is not _BUILTIN_VALUE_ERROR
-    ):
-        return None
     return tuple(direct)
-
-
-_CANONICAL_MATERIALIZED_RENAME_SPEC = _materialized_rename_spec
 
 
 class _DropNullsPlan:
@@ -462,20 +345,8 @@ class _DropNullsPlan:
 def _planned_drop_nulls_filter(
     predicate: Callable[[Any], Any], source: Iterator[Any]
 ) -> Iterator[Any] | None:
-    """Use the whole-record loop when its canonical dependencies are present."""
-    from fpstreams.engine.execution.pipelines import sync as sync_execution
-
-    builtin_globals = _builtins.__dict__
-    if (
-        type(predicate) is not _DropNullsPlan
-        or sync_execution.__dict__.get("filter", builtin_globals.get("filter"))
-        is not _BUILTIN_FILTER
-        or _BUILTIN_GLOBALS().get("_as_record") is not _CANONICAL_AS_RECORD
-        or globals().get("any", builtin_globals.get("any")) is not _BUILTIN_ANY
-        or globals().get("all", builtin_globals.get("all")) is not _BUILTIN_ALL
-        or builtin_globals.get("dict") is not _BUILTIN_DICT
-        or builtin_globals.get("type") is not _BUILTIN_TYPE
-    ):
+    """Use the whole-record loop for its exact internal plan object."""
+    if type(predicate) is not _DropNullsPlan:
         return None
     return predicate.filter_rows(source)
 
@@ -504,48 +375,25 @@ def _build_unnest_transform(
     return expand
 
 
-_CANONICAL_BUILD_UNNEST_TRANSFORM = _build_unnest_transform
 _CANONICAL_UNNEST_TRANSFORM = _build_unnest_transform("column", "prefix")
 _CANONICAL_UNNEST_TRANSFORM_CODE = _CANONICAL_UNNEST_TRANSFORM.__code__
-_CANONICAL_UNNEST_TRANSFORM_GLOBALS = _CANONICAL_UNNEST_TRANSFORM.__globals__
-_CANONICAL_UNNEST_TRANSFORM_BUILTINS = cast(
-    dict[str, Any],
-    _BUILTIN_GETATTR(_CANONICAL_UNNEST_TRANSFORM, "__builtins__"),
-)
 
 
 def _materialized_unnest_spec(function: object) -> tuple[str, str] | None:
     """Recover one unmodified top-level unnest closure for a direct list sink."""
-    if _BUILTIN_TYPE(function) is not _CANONICAL_FUNCTION_TYPE:
+    if _BUILTIN_TYPE(function) is not FunctionType:
         return None
-    function_code = _function_code(function)
+    function_code = function.__code__
     if (
         function_code is not _CANONICAL_UNNEST_TRANSFORM_CODE
         or function.__closure__ is None
         or function_code.co_freevars != ("column", "prefix")
-        or function.__globals__ is not _CANONICAL_UNNEST_TRANSFORM_GLOBALS
-        or _BUILTIN_GETATTR(function, "__builtins__", None)
-        is not _CANONICAL_UNNEST_TRANSFORM_BUILTINS
     ):
         return None
     column, prefix = (cell.cell_contents for cell in function.__closure__)
     if (
         _BUILTIN_TYPE(column) is not _BUILTIN_STR
         or _BUILTIN_TYPE(prefix) is not _BUILTIN_STR
-    ):
-        return None
-    globals_ = function.__globals__
-    builtins_ = cast("dict[str, Any]", _BUILTIN_GETATTR(function, "__builtins__"))
-    record_globals = _CANONICAL_AS_RECORD_GLOBALS
-    record_builtins = _CANONICAL_AS_RECORD_BUILTINS
-    if (
-        globals_.get("_as_record") is not _CANONICAL_AS_RECORD
-        or _function_code(_CANONICAL_AS_RECORD) is not _CANONICAL_AS_RECORD_CODE
-        or record_globals.get("type", record_builtins.get("type")) is not _BUILTIN_TYPE
-        or record_globals.get("dict", record_builtins.get("dict")) is not _BUILTIN_DICT
-        or globals_.get("DuplicateKeyError") is not _CANONICAL_DUPLICATE_KEY_ERROR
-        or globals_.get("SelectionError") is not _CANONICAL_SELECTION_ERROR
-        or globals_.get("KeyError", builtins_.get("KeyError")) is not _BUILTIN_KEY_ERROR
     ):
         return None
     return column, prefix
@@ -560,20 +408,9 @@ def _append_materialized_unnest(
 ) -> Iterator[Any] | None:
     """Append one native exact prefix and return its canonical Python suffix."""
     source_iterator = cast(Iterator[Any], source)
-    source_type = _BUILTIN_TYPE(source)
-    native_helper = (
-        _BUILTIN_GLOBALS().get("_try_native_unnest_materialize")
-        if allow_native
-        and (source_type is _LIST_ITERATOR_TYPE or source_type is _TUPLE_ITERATOR_TYPE)
-        and cast(Any, source).__length_hint__() >= _NATIVE_UNNEST_MIN_ROWS
-        else None
-    )
-    if native_helper is _CANONICAL_TRY_NATIVE_UNNEST_MATERIALIZE:
-        handled, remaining = _CANONICAL_TRY_NATIVE_UNNEST_MATERIALIZE(
-            output,
-            source,
-            column,
-            prefix,
+    if allow_native:
+        handled, remaining = _try_native_unnest_materialize(
+            output, source, column, prefix
         )
         if handled:
             # A native boundary has not run the Python callback. Resume it through the
@@ -582,11 +419,6 @@ def _append_materialized_unnest(
     return source_iterator
 
 
-_CANONICAL_APPEND_MATERIALIZED_UNNEST = _append_materialized_unnest
-_CANONICAL_APPEND_MATERIALIZED_UNNEST_CODE = _append_materialized_unnest.__code__
-
-
-_CANONICAL_PREPEND_UNNEST_BOUNDARY = prepend_boundary
 
 
 def _try_native_unnest_materialize(
@@ -634,14 +466,9 @@ def _try_native_unnest_materialize(
     if completed:
         return True, None
     source_iterator: Iterator[Any] = source  # type: ignore[assignment]
-    remaining = _CANONICAL_PREPEND_UNNEST_BOUNDARY(first_incompatible, source_iterator)
+    remaining = prepend_boundary(first_incompatible, source_iterator)
     del first_incompatible
     return True, remaining
-
-
-_CANONICAL_TRY_NATIVE_UNNEST_MATERIALIZE = _try_native_unnest_materialize
-_CANONICAL_MATERIALIZED_UNNEST_SPEC = _materialized_unnest_spec
-_CANONICAL_MATERIALIZED_UNNEST_SPEC_CODE = _materialized_unnest_spec.__code__
 
 
 def _materialized_unnest_appender(
@@ -649,18 +476,7 @@ def _materialized_unnest_appender(
     allow_native: bool,
 ) -> Callable[[list[Any], Iterable[Any]], Iterator[Any] | None] | None:
     """Return the owned unnest sink for one canonical closure."""
-    append_loop = _BUILTIN_GLOBALS().get("_append_materialized_unnest")
-    spec_factory = _BUILTIN_GLOBALS().get("_materialized_unnest_spec")
-    if (
-        append_loop is not _CANONICAL_APPEND_MATERIALIZED_UNNEST
-        or _function_code(_CANONICAL_APPEND_MATERIALIZED_UNNEST)
-        is not _CANONICAL_APPEND_MATERIALIZED_UNNEST_CODE
-        or spec_factory is not _CANONICAL_MATERIALIZED_UNNEST_SPEC
-        or _function_code(_CANONICAL_MATERIALIZED_UNNEST_SPEC)
-        is not _CANONICAL_MATERIALIZED_UNNEST_SPEC_CODE
-    ):
-        return None
-    spec = _CANONICAL_MATERIALIZED_UNNEST_SPEC(function)
+    spec = _materialized_unnest_spec(function)
     if spec is None:
         return None
     column, prefix = spec
@@ -668,7 +484,7 @@ def _materialized_unnest_appender(
     def append_materialized(
         output: list[Any], source: Iterable[Any]
     ) -> Iterator[Any] | None:
-        return append_loop(
+        return _append_materialized_unnest(
             output,
             source,
             column,
@@ -677,9 +493,6 @@ def _materialized_unnest_appender(
         )
 
     return append_materialized
-
-
-_CANONICAL_MATERIALIZED_UNNEST_APPENDER = _materialized_unnest_appender
 
 
 def _explode_compatible_record(
@@ -831,15 +644,11 @@ class _UnpivotExpansion:
         names_to = self.names_to
         values_to = self.values_to
         direct_fields = self.direct_fields
-        native_helper = _BUILTIN_GLOBALS().get("_try_native_unpivot_materialize")
-        if native_helper is _CANONICAL_TRY_NATIVE_UNPIVOT_MATERIALIZE:
-            handled, remaining = _CANONICAL_TRY_NATIVE_UNPIVOT_MATERIALIZE(
-                output, source, self
-            )
-            if handled:
-                if remaining is None:
-                    return
-                source = remaining
+        handled, remaining = _try_native_unpivot_materialize(output, source, self)
+        if handled:
+            if remaining is None:
+                return
+            source = remaining
         extend = output.extend
         if not direct_fields:
             for row in source:
@@ -878,13 +687,6 @@ class _UnpivotExpansion:
                 append(reshaped)
 
 
-_CANONICAL_UNPIVOT_EXTEND_MATERIALIZED = _UnpivotExpansion.extend_materialized
-
-
-_prepend_row_expansion_boundary = prepend_boundary
-_CANONICAL_PREPEND_ROW_EXPANSION_BOUNDARY = _prepend_row_expansion_boundary
-
-
 def _try_native_unpivot_materialize(
     output: list[Any],
     source: Iterable[Any],
@@ -911,27 +713,6 @@ def _try_native_unpivot_materialize(
     for name in columns:
         if _BUILTIN_TYPE(name) is not _BUILTIN_STR:
             return False, None
-    namespace = _UnpivotExpansion.__dict__
-    module_globals = _BUILTIN_GLOBALS()
-    if (
-        namespace.get("extend_materialized")
-        is not _CANONICAL_UNPIVOT_EXTEND_MATERIALIZED
-        or module_globals.get("_has_exact_string_keys")
-        is not _CANONICAL_HAS_EXACT_STRING_KEYS
-        or module_globals.get("_prepend_row_expansion_boundary")
-        is not _CANONICAL_PREPEND_ROW_EXPANSION_BOUNDARY
-    ):
-        return False, None
-    builtin_globals = _builtins.__dict__
-    for name, canonical in (
-        ("dict", _BUILTIN_DICT),
-        ("len", _BUILTIN_LEN),
-        ("range", _BUILTIN_RANGE),
-        ("str", _BUILTIN_STR),
-        ("type", _BUILTIN_TYPE),
-    ):
-        if module_globals.get(name, builtin_globals.get(name)) is not canonical:
-            return False, None
     try:
         from fpstreams import _native
     except ImportError:
@@ -954,14 +735,9 @@ def _try_native_unpivot_materialize(
     if completed:
         return True, None
     source_iterator: Iterator[Any] = source  # type: ignore[assignment]
-    remaining = _CANONICAL_PREPEND_ROW_EXPANSION_BOUNDARY(
-        first_incompatible, source_iterator
-    )
+    remaining = prepend_boundary(first_incompatible, source_iterator)
     del first_incompatible
     return True, remaining
-
-
-_CANONICAL_TRY_NATIVE_UNPIVOT_MATERIALIZE = _try_native_unpivot_materialize
 
 
 def _try_csv_identity_list(source_flow: Flow[Any]) -> tuple[bool, list[Any] | None]:
@@ -980,29 +756,13 @@ def _try_csv_identity_list(source_flow: Flow[Any]) -> tuple[bool, list[Any] | No
         or _BUILTIN_TYPE(descriptor) is not CSVRowSource
     ):
         return False, None
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints, hit
-
-    if has_active_failpoints():
-        return False, None
     _record_direct_strategy(
         None,
         "csv_direct",
         "identity Rows CSV source was materialized by its owned parser",
     )
     pipeline.source.open_native(CSVRowSource)
-    hit("source.open.after")
     return True, descriptor.materialize()
-
-
-def _row_iteration_is_current() -> bool:
-    """Keep changed iteration and source hooks on the ordinary row path."""
-    for owner, name, function, code in _ROW_ITERATION_BOUNDARIES:
-        if (
-            owner.__dict__.get(name) is not function
-            or _function_code(function) is not code
-        ):
-            return False
-    return True
 
 
 def _pivot_selectors_are_current(
@@ -1013,11 +773,8 @@ def _pivot_selectors_are_current(
         return False
     for selector, field in _BUILTIN_ZIP(selectors, fields, strict=True):
         if (
-            _BUILTIN_TYPE(selector) is not _CANONICAL_FUNCTION_TYPE
+            _BUILTIN_TYPE(selector) is not FunctionType
             or selector.__code__ is not _CANONICAL_DIRECT_SELECT_CODE
-            or selector.__globals__ is not _CANONICAL_SELECTOR_GLOBALS
-            or _BUILTIN_GETATTR(selector, "__builtins__", None)
-            is not _CANONICAL_SELECTOR_BUILTINS
         ):
             return False
         closure = selector.__closure__
@@ -1027,24 +784,6 @@ def _pivot_selectors_are_current(
             if closure[0].cell_contents is not field:
                 return False
         except ValueError:
-            return False
-    for name, canonical in (
-        ("AttributeError", _BUILTIN_ATTRIBUTE_ERROR),
-        ("KeyError", _BUILTIN_KEY_ERROR),
-        ("TypeError", _BUILTIN_TYPE_ERROR),
-        ("dict", _BUILTIN_DICT),
-        ("getattr", _BUILTIN_GETATTR),
-        ("isinstance", _BUILTIN_ISINSTANCE),
-        ("type", _BUILTIN_TYPE),
-        ("Mapping", Mapping),
-        ("SelectionError", _CANONICAL_SELECTION_ERROR),
-    ):
-        if (
-            _CANONICAL_SELECTOR_GLOBALS.get(
-                name, _CANONICAL_SELECTOR_BUILTINS.get(name)
-            )
-            is not canonical
-        ):
             return False
     return True
 
@@ -1072,24 +811,6 @@ def _try_native_pivot_materialize(
         for name in names:
             if _BUILTIN_TYPE(name) is not _BUILTIN_STR:
                 return None
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    if has_active_failpoints():
-        return None
-    module_globals = _BUILTIN_GLOBALS()
-    builtin_globals = _builtins.__dict__
-    for name, canonical in (
-        ("callable", _BUILTIN_CALLABLE),
-        ("dict", _BUILTIN_DICT),
-        ("iter", _BUILTIN_ITER),
-        ("str", _BUILTIN_STR),
-        ("tuple", _BUILTIN_TUPLE),
-        ("type", _BUILTIN_TYPE),
-        ("ValueError", _BUILTIN_VALUE_ERROR),
-        ("zip", _BUILTIN_ZIP),
-    ):
-        if module_globals.get(name, builtin_globals.get(name)) is not canonical:
-            return None
     try:
         from fpstreams import _native
     except ImportError:
@@ -1741,7 +1462,7 @@ class Rows(RowsIOMixin[T], Generic[T]):
         return Rows(
             self._flow.map(
                 _register_row_stage(
-                    _CANONICAL_BUILD_WITH_COLUMNS_ENRICHER(selectors),
+                    _build_with_columns_enricher(selectors),
                     RowStageDescriptor(
                         "with_columns", selectors=tuple(columns.items())
                     ),
@@ -1761,7 +1482,7 @@ class Rows(RowsIOMixin[T], Generic[T]):
         if any(not name for name in columns.values()):
             raise ValueError("renamed columns cannot be empty")
 
-        transform = _CANONICAL_BUILD_RENAME_TRANSFORM(columns)
+        transform = _build_rename_transform(columns)
         return Rows(
             self._flow.map(
                 _register_row_stage(
@@ -1963,7 +1684,7 @@ class Rows(RowsIOMixin[T], Generic[T]):
         """
         if not column or "." in column:
             raise ValueError("unnest column must be a top-level name")
-        return Rows(self._flow.map(_CANONICAL_BUILD_UNNEST_TRANSFORM(column, prefix)))
+        return Rows(self._flow.map(_build_unnest_transform(column, prefix)))
 
     def unpivot(
         self,
@@ -2172,7 +1893,6 @@ class Rows(RowsIOMixin[T], Generic[T]):
                     and logical.parallel is None
                     and _BUILTIN_TYPE(root) is SourceNode
                     and _BUILTIN_TYPE(root.source) is Source
-                    and _row_iteration_is_current()
                 ):
                     retained = root.source.retained_sequence()
                     if retained is not None and _pivot_selectors_are_current(
@@ -2228,7 +1948,7 @@ class Rows(RowsIOMixin[T], Generic[T]):
             operation="select",
         )
 
-        project = _CANONICAL_BUILD_SELECT_PROJECT(positional, aliases)
+        project = _build_select_project(positional, aliases)
         return Rows(
             self._flow.map(
                 _register_row_stage(
@@ -2536,18 +2256,3 @@ class Rows(RowsIOMixin[T], Generic[T]):
                 )
             )
         )
-
-
-_ROW_ITERATION_BOUNDARIES = (
-    (Rows, "__iter__", Rows.__iter__, Rows.__iter__.__code__),
-    (Flow, "__iter__", Flow.__iter__, Flow.__iter__.__code__),
-    (Flow, "_query", Flow._query, Flow._query.__code__),
-    (Source, "open", Source.open, Source.open.__code__),
-    (Source, "_claim", Source._claim, Source._claim.__code__),
-    (
-        Source,
-        "retained_sequence",
-        Source.retained_sequence,
-        Source.retained_sequence.__code__,
-    ),
-)

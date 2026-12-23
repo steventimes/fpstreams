@@ -454,7 +454,7 @@ def _finish_numpy_prefix(
 def plan_numpy_prefix(plan: Pipeline) -> NumpyPrefixPlan | None:
     """Return one complete safe NumPy filter/projection plan, or ``None``.
 
-    Runtime failpoint, ownership, and mutable-array guards remain executor responsibilities.
+    Ownership and mutable-array guards remain executor responsibilities.
     Planning only recognizes a closed structure without opening the source.
     """
     if plan.engine != "auto" or plan.parallel is not None or not plan.operations:

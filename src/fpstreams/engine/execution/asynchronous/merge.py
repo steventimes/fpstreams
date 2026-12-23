@@ -176,7 +176,6 @@ async def _release_inners(
             await runtime.resources.arelease(
                 inner,
                 cleanup_primary,
-                cleanup_boundary=False,
             )
         except BaseException as error:
             first_cleanup_error = error

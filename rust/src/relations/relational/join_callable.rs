@@ -346,18 +346,18 @@ fn remember_callable_join_columns(
     record: &Py<PyDict>,
     columns: &mut Vec<Py<PyAny>>,
     seen: &Bound<'_, PySet>,
-    can_collapse_right_lookup: &mut bool,
+    can_combine_right_lookups: &mut bool,
     py: Python<'_>
 ) -> PyResult<()> {
     for (name, _value) in record.bind(py).iter() {
         #[cfg(test)]
         record_callable_right_schema_full_field_probe();
         if
-            *can_collapse_right_lookup &&
+            *can_combine_right_lookups &&
             // SAFETY: name is retained by the locked exact-dict iterator for this check.
             (unsafe { ffi::PyUnicode_CheckExact(name.as_ptr()) }) == 0
         {
-            *can_collapse_right_lookup = false;
+            *can_combine_right_lookups = false;
         }
         if !seen.contains(&name)? {
             seen.add(&name)?;
@@ -489,19 +489,19 @@ fn remember_callable_join_columns_with_cache(
     record: &Py<PyDict>,
     columns: &mut Vec<Py<PyAny>>,
     seen: &Bound<'_, PySet>,
-    can_collapse_right_lookup: &mut bool,
+    can_combine_right_lookups: &mut bool,
     cache: &mut CallableRightSchemaCache,
     py: Python<'_>
 ) -> PyResult<()> {
     match cache {
         CallableRightSchemaCache::Disabled => {
-            remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)
+            remember_callable_join_columns(record, columns, seen, can_combine_right_lookups, py)
         }
         CallableRightSchemaCache::ObserveFirst { right_count, mode } => {
-            remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)?;
+            remember_callable_join_columns(record, columns, seen, can_combine_right_lookups, py)?;
             let field_count = record.bind(py).len();
             if
-                *can_collapse_right_lookup &&
+                *can_combine_right_lookups &&
                 field_count >= CALLABLE_RIGHT_SCHEMA_CACHE_MIN_FIELDS &&
                 columns.len() == field_count
             {
@@ -528,33 +528,33 @@ fn remember_callable_join_columns_with_cache(
         }
         CallableRightSchemaCache::ActiveIdentity { field_count } => {
             if
-                *can_collapse_right_lookup &&
+                *can_combine_right_lookups &&
                 callable_join_same_right_shape::<false>(record, columns, *field_count, py)?
             {
                 return Ok(());
             }
             *cache = CallableRightSchemaCache::Disabled;
-            remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)
+            remember_callable_join_columns(record, columns, seen, can_combine_right_lookups, py)
         }
         CallableRightSchemaCache::ActiveValue { field_count } => {
             if
-                *can_collapse_right_lookup &&
+                *can_combine_right_lookups &&
                 callable_join_same_right_shape::<true>(record, columns, *field_count, py)?
             {
                 return Ok(());
             }
             *cache = CallableRightSchemaCache::Disabled;
-            remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)
+            remember_callable_join_columns(record, columns, seen, can_combine_right_lookups, py)
         }
         CallableRightSchemaCache::ActiveValueIdentityCandidate { field_count } => {
             if
-                *can_collapse_right_lookup &&
+                *can_combine_right_lookups &&
                 callable_join_same_right_shape::<false>(record, columns, *field_count, py)?
             {
                 return Ok(());
             }
             if
-                *can_collapse_right_lookup &&
+                *can_combine_right_lookups &&
                 callable_join_same_right_shape::<true>(record, columns, *field_count, py)?
             {
                 *cache = CallableRightSchemaCache::ActiveValue {
@@ -563,7 +563,7 @@ fn remember_callable_join_columns_with_cache(
                 return Ok(());
             }
             *cache = CallableRightSchemaCache::Disabled;
-            remember_callable_join_columns(record, columns, seen, can_collapse_right_lookup, py)
+            remember_callable_join_columns(record, columns, seen, can_combine_right_lookups, py)
         }
     }
 }
@@ -655,7 +655,7 @@ fn callable_join_duplicate_error(key: &Bound<'_, PyAny>) -> PyResult<PyErr> {
 }
 
 /// Format one generated right target with the same default formatting used by an f-string.
-fn concatenate_callable_join_strings(
+fn concat_target(
     left: &Bound<'_, PyAny>,
     suffix: &Bound<'_, PyString>
 ) -> PyResult<Py<PyAny>> {
@@ -692,7 +692,7 @@ fn concatenate_callable_join_strings(
 }
 
 /// Format one generated right target with the same default formatting used by an f-string.
-fn callable_join_suffix_target(
+fn suffix_target(
     name: &Bound<'_, PyAny>,
     suffix: &Bound<'_, PyString>
 ) -> PyResult<Py<PyAny>> {
@@ -701,11 +701,11 @@ fn callable_join_suffix_target(
     // SAFETY: PyObject_Format and PyUnicode_Concat return owned references or set an error.
     let formatted = unsafe { ffi::PyObject_Format(name.as_ptr(), empty.as_ptr()) };
     let formatted = unsafe { Bound::from_owned_ptr_or_err(py, formatted)? };
-    concatenate_callable_join_strings(&formatted, suffix)
+    concat_target(&formatted, suffix)
 }
 
 /// Raise the package's canonical collision error without making it part of the hot ABI.
-fn callable_join_duplicate_target_error(
+fn duplicate_target_error(
     name: &Bound<'_, PyAny>,
     target: &Bound<'_, PyAny>
 ) -> PyResult<PyErr> {
@@ -758,7 +758,7 @@ struct CallableJoinTargetCache {
 /// prefix of suffixed targets first lets override=0 skip their originals while the bulk merge
 /// appends every remaining field in canonical right order. A prefix wider than one quarter of
 /// the plan or any later suffixed operation is rejected because manual collision work dominates.
-fn callable_join_bulk_merge_suffix_prefix(plan: &[CallableJoinPlanEntry]) -> Option<usize> {
+fn bulk_suffix_prefix(plan: &[CallableJoinPlanEntry]) -> Option<usize> {
     if plan.len() < CALLABLE_JOIN_BULK_MERGE_MIN_FIELDS {
         return None;
     }
@@ -875,12 +875,12 @@ fn callable_join_targets(
         }
         let collides = left_names.contains(name)?;
         let target = if collides {
-            callable_join_suffix_target(name, suffix)?
+            suffix_target(name, suffix)?
         } else {
             name.clone().unbind()
         };
         if used.contains(target.bind(py))? {
-            return Err(callable_join_duplicate_target_error(name, target.bind(py))?);
+            return Err(duplicate_target_error(name, target.bind(py))?);
         }
         used.add(target.bind(py))?;
         targets.push((name.clone().unbind(), target, false));
@@ -896,7 +896,7 @@ fn callable_join_targets(
         }
     }
     let cache = cacheable.then(|| {
-        let bulk_merge_suffix_prefix = callable_join_bulk_merge_suffix_prefix(&plan);
+        let bulk_merge_suffix_prefix = bulk_suffix_prefix(&plan);
         CallableJoinTargetCache {
             left_shape,
             plan,
@@ -940,7 +940,7 @@ fn merge_callable_join_plan_match(
     right: &Bound<'_, PyDict>,
     cached: &CallableJoinTargetCache,
     suffix: &Bound<'_, PyString>,
-    can_collapse_right_lookup: bool,
+    can_combine_right_lookups: bool,
     py: Python<'_>
 ) -> PyResult<()> {
     let output = output.bind(py);
@@ -949,7 +949,7 @@ fn merge_callable_join_plan_match(
         if matches!(entry.operation, CallableJoinTargetOperation::Shared) && output.contains(name)? {
             continue;
         }
-        let value = if can_collapse_right_lookup {
+        let value = if can_combine_right_lookups {
             // Every name and every key in these private snapshots is an immutable exact string.
             // No selector can mutate the snapshots, so the canonical membership probe cannot be
             // observed and one lookup preserves its result.
@@ -970,7 +970,7 @@ fn merge_callable_join_plan_match(
                 // Cache admission proves name is an exact string, so its default formatting is
                 // itself and cannot invoke user code. The helper also preserves the two-part
                 // f-string identity rule when exactly one operand is empty.
-                let target = concatenate_callable_join_strings(name, suffix)?;
+                let target = concat_target(name, suffix)?;
                 output.set_item(target.bind(py), value)?;
             }
             CallableJoinTargetOperation::Shared | CallableJoinTargetOperation::Fixed => {
@@ -995,7 +995,7 @@ fn callable_join_targets_from_plan(
             CallableJoinTargetOperation::Shared => (name.clone().unbind(), true),
             CallableJoinTargetOperation::Fixed => (name.clone().unbind(), false),
             CallableJoinTargetOperation::Suffixed => {
-                (concatenate_callable_join_strings(name, suffix)?, false)
+                (concat_target(name, suffix)?, false)
             }
         };
         targets.push((name.clone().unbind(), target, shared));
@@ -1019,7 +1019,7 @@ fn merge_callable_join_plan_unmatched(
             }
             CallableJoinTargetOperation::Suffixed => {
                 let name = entry.name.bind(py);
-                let target = concatenate_callable_join_strings(name, suffix)?;
+                let target = concat_target(name, suffix)?;
                 output.set_item(target.bind(py), py.None())?;
             }
         }
@@ -1033,7 +1033,7 @@ fn merge_callable_join_match(
     right: &Bound<'_, PyDict>,
     targets: &CallableJoinTargets,
     shared_names: &Bound<'_, PyFrozenSet>,
-    can_collapse_right_lookup: bool,
+    can_combine_right_lookups: bool,
     py: Python<'_>
 ) -> PyResult<()> {
     let output = output.bind(py);
@@ -1046,7 +1046,7 @@ fn merge_callable_join_match(
         if shared_names.contains(name)? && output.contains(target)? {
             continue;
         }
-        if can_collapse_right_lookup {
+        if can_combine_right_lookups {
             if let Some(value) = right.get_item(name)? {
                 output.set_item(target, value)?;
             }

@@ -59,8 +59,6 @@ class _NonClosingIterator:
 def _fused(
     iterator: Iterator[Any],
     operations: tuple[MapOp | FilterOp | TapOp, ...],
-    *,
-    instrumented: bool,
 ) -> Iterator[Any]:
     """Apply an adjacent map/filter/tap run in one lazy Python loop.
 
@@ -68,8 +66,6 @@ def _fused(
     the operations in plan order; a rejected filter skips the remainder of its run
     for that item, while maps and taps preserve encounter order.
     """
-    from fpstreams.engine.runtime.failpoints import hit
-
     compiled = tuple(
         (operation, _operation_function(operation)) for operation in operations
     )
@@ -77,22 +73,16 @@ def _fused(
         current = item
         accepted = True
         for operation, function in compiled:
-            if instrumented:
-                hit("callback.before")
             if isinstance(operation, MapOp):
                 current = function(current)
             elif isinstance(operation, TapOp):
                 function(current)
             else:
                 rejected = bool(function(current)) is operation.negate
-                if instrumented:
-                    hit("callback.after")
                 if rejected:
                     accepted = False
                     break
                 continue
-            if instrumented:
-                hit("callback.after")
         if accepted:
             yield current
 
@@ -113,15 +103,6 @@ def _remember_iterator(stack: list[Iterator[Any]], iterator: Iterator[Any]) -> N
         iterator is not existing for existing in stack
     ):
         stack.append(iterator)
-
-
-def _after_pull(iterator: Iterator[Any]) -> Iterator[Any]:
-    """Expose a test-only boundary immediately after each actual upstream pull."""
-    from fpstreams.engine.runtime.failpoints import hit
-
-    for item in iterator:
-        hit("iterator.pull.after")
-        yield item
 
 
 def _map_filter_chain(
@@ -369,12 +350,7 @@ def open_operations(
     fuse_callable_map_filter: bool = False,
 ) -> Generator[Iterator[Any], None, None]:
     """Build one canonical iterator chain and retain ownership until the caller exits."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
-    instrumented = has_active_failpoints()
-    iterator: Iterator[Any] = (
-        _after_pull(source_iterator) if instrumented else source_iterator
-    )
+    iterator = source_iterator
     managed_iterators = [source_iterator]
     owned_cursors = _IteratorIdentities()
     _remember_iterator(managed_iterators, iterator)
@@ -397,7 +373,7 @@ def open_operations(
                 fused_operations = cast(
                     tuple[MapOp | FilterOp | TapOp, ...], operations[index:end]
                 )
-                if not instrumented and all(
+                if all(
                     isinstance(candidate, (MapOp, FilterOp))
                     for candidate in fused_operations
                 ):
@@ -411,9 +387,7 @@ def open_operations(
                         fuse_callable_map_filter=fuse_callable_map_filter,
                     )
                 else:
-                    iterator = _fused(
-                        iterator, fused_operations, instrumented=instrumented
-                    )
+                    iterator = _fused(iterator, fused_operations)
                 _remember_iterator(managed_iterators, iterator)
                 index = end
                 continue

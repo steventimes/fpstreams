@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager
-from types import ModuleType
-from typing import TYPE_CHECKING, Any, Literal as TypeLiteral, Protocol
+import sys
+from collections.abc import Iterator
+from typing import Any, Literal as TypeLiteral
 
 from fpstreams.core.expressions.row_ir import Field
 from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan
@@ -14,35 +13,17 @@ from fpstreams.engine.planning.backends.arrow.source import (
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.sync import MapOp
-
-if TYPE_CHECKING:
-    from fpstreams.engine.execution.arrow import ArrowI64Reduction as _ArrowI64Reduction
-
-
-class ArrowNumericHooks(Protocol):
-    """Read the facade's live bindings at each source and callback boundary."""
-
-    ArrowI64Reduction: type[_ArrowI64Reduction]
-    ArrowBatchSource: type[_ArrowBatchSource]
-    Field: type[Field]
-    MapOp: type[MapOp]
-    sys: ModuleType
-    _ARROW_PYTHON_EXTREME_MAX_ROWS: int
-    _ARROW_REDUCTION_MISSING: object
-    _EXPECTED_ARROW_ERRORS: tuple[type[Exception], ...]
-    _arrow_modules: Callable[[], tuple[Any, Any]]
-    _expr_of: Callable[[Any], Any | None]
-    arrow_schema_has_primitive_rows: Callable[[Any, Any], bool]
-    observe_arrow_batch_rows: Callable[[Any], list[dict[str, Any]] | None]
-    closing_iterators: Callable[..., AbstractContextManager[Any]]
-    arrow_i64_sum: Callable[..., int]
-    arrow_i64_extreme: Callable[..., Any]
-    _reduce_arrow_i64_extreme_batches: Callable[..., _ArrowI64Reduction]
-    reduce_arrow_i64_batches: Callable[..., _ArrowI64Reduction]
-    _guarded_arrow_direct_field: Callable[
-        [Pipeline, ArrowPrefixPlan], tuple[_ArrowBatchSource, int, Any, Any, Any] | None
-    ]
-    _arrow_numeric_buffer: Callable[..., memoryview[int] | memoryview[float]]
+from fpstreams.engine.execution.arrow import (
+    ArrowI64Reduction as _ArrowI64Reduction,
+    _ARROW_PYTHON_EXTREME_MAX_ROWS,
+    _ARROW_REDUCTION_MISSING,
+    _EXPECTED_ARROW_ERRORS,
+    _arrow_modules,
+    _expr_of,
+    arrow_schema_has_primitive_rows,
+    observe_arrow_batch_rows,
+)
+from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 
 
 def arrow_i64_sum(
@@ -52,7 +33,6 @@ def arrow_i64_sum(
     pc: Any,
     *,
     bounds: Any | None = None,
-    hooks: ArrowNumericHooks,
 ) -> int:
     """Return an exact Python integer sum for one nonempty int64 Arrow array."""
     if values.null_count:
@@ -73,12 +53,11 @@ def arrow_i64_extreme(
     pc: Any,
     *,
     missing: object,
-    hooks: ArrowNumericHooks,
 ) -> Any:
     """Fold one Arrow array while retaining Python's ordered null comparisons."""
     candidates = (
         values.to_pylist()
-        if values.null_count or len(values) <= hooks._ARROW_PYTHON_EXTREME_MAX_ROWS
+        if values.null_count or len(values) <= _ARROW_PYTHON_EXTREME_MAX_ROWS
         else (pc.min_max(values).as_py()[kind],)
     )
     for candidate in candidates:
@@ -98,11 +77,10 @@ def _reduce_arrow_i64_extreme_batches(
     pc: Any,
     *,
     capture_source_value_error: bool,
-    hooks: ArrowNumericHooks,
 ) -> _ArrowI64Reduction:
     """Reduce one exact int64 extreme while keeping source failures distinct."""
     seen = False
-    current: Any = hooks._ARROW_REDUCTION_MISSING
+    current: Any = _ARROW_REDUCTION_MISSING
     while True:
         try:
             batch = next(iterator)
@@ -110,27 +88,22 @@ def _reduce_arrow_i64_extreme_batches(
             break
         except ValueError as error:
             if capture_source_value_error:
-                value = None if current is hooks._ARROW_REDUCTION_MISSING else current
-                return hooks.ArrowI64Reduction(seen, value, error)
+                value = None if current is _ARROW_REDUCTION_MISSING else current
+                return _ArrowI64Reduction(seen, value, error)
             raise
         try:
-            hooks.observe_arrow_batch_rows(batch)
+            observe_arrow_batch_rows(batch)
         except ValueError as error:
             if capture_source_value_error:
-                value = None if current is hooks._ARROW_REDUCTION_MISSING else current
-                return hooks.ArrowI64Reduction(seen, value, error)
+                value = None if current is _ARROW_REDUCTION_MISSING else current
+                return _ArrowI64Reduction(seen, value, error)
             raise
         if batch.num_rows:
             seen = True
-            current = hooks.arrow_i64_extreme(
-                current,
-                batch.column(field_index),
-                kind,
-                pc,
-            )
-    return hooks.ArrowI64Reduction(
+            current = arrow_i64_extreme(current, batch.column(field_index), kind, pc)
+    return _ArrowI64Reduction(
         seen,
-        None if current is hooks._ARROW_REDUCTION_MISSING else current,
+        None if current is _ARROW_REDUCTION_MISSING else current,
     )
 
 
@@ -142,7 +115,6 @@ def reduce_arrow_i64_batches(
     pc: Any,
     *,
     capture_source_value_error: bool = False,
-    hooks: ArrowNumericHooks,
 ) -> _ArrowI64Reduction:
     """Reduce exact int64 columns without losing empty or ordered-null semantics."""
     seen = False
@@ -151,7 +123,7 @@ def reduce_arrow_i64_batches(
     except ValueError as error:
         if capture_source_value_error:
             identity = 0 if kind == "sum" else None
-            return hooks.ArrowI64Reduction(False, identity, error)
+            return _ArrowI64Reduction(False, identity, error)
         raise
     if kind == "sum":
         total = 0
@@ -162,23 +134,21 @@ def reduce_arrow_i64_batches(
                 break
             except ValueError as error:
                 if capture_source_value_error:
-                    return hooks.ArrowI64Reduction(seen, total, error)
+                    return _ArrowI64Reduction(seen, total, error)
                 raise
             try:
-                hooks.observe_arrow_batch_rows(batch)
+                observe_arrow_batch_rows(batch)
             except ValueError as error:
                 if capture_source_value_error:
-                    return hooks.ArrowI64Reduction(seen, total, error)
+                    return _ArrowI64Reduction(seen, total, error)
                 raise
             row_count = int(batch.num_rows)
             if row_count:
                 seen = True
-                total += hooks.arrow_i64_sum(
-                    batch.column(field_index), row_count, pa, pc
-                )
-        return hooks.ArrowI64Reduction(seen, total)
+                total += arrow_i64_sum(batch.column(field_index), row_count, pa, pc)
+        return _ArrowI64Reduction(seen, total)
 
-    return hooks._reduce_arrow_i64_extreme_batches(
+    return _reduce_arrow_i64_extreme_batches(
         iterator,
         field_index,
         kind,
@@ -191,11 +161,9 @@ def try_arrow_i64_field_reduction(
     plan: Pipeline,
     prefix: ArrowPrefixPlan,
     kind: TypeLiteral["sum", "min", "max"],
-    *,
-    hooks: ArrowNumericHooks,
 ) -> _ArrowI64Reduction | None:
     """Reduce one complete direct-field Arrow plan or decline before unsafe consumption."""
-    direct = hooks._guarded_arrow_direct_field(plan, prefix)
+    direct = _guarded_arrow_direct_field(plan, prefix)
     if direct is None:
         return None
     descriptor, field_index, field_type, pa, pc = direct
@@ -208,15 +176,15 @@ def try_arrow_i64_field_reduction(
         and retained is not None
         and retained.column(field_index).null_count
     )
-    plan.source.open_native(hooks.ArrowBatchSource)
+    plan.source.open_native(_ArrowBatchSource)
     try:
         batches = descriptor.open_batches()
     except ValueError as error:
         identity = 0 if kind == "sum" else None
-        return hooks.ArrowI64Reduction(False, identity, error)
-    with hooks.closing_iterators((batches,)):
+        return _ArrowI64Reduction(False, identity, error)
+    with closing_iterators((batches,)):
         if descriptor.kind == "reader" or selected_has_nulls:
-            return hooks.reduce_arrow_i64_batches(
+            return reduce_arrow_i64_batches(
                 batches,
                 field_index,
                 kind,
@@ -225,7 +193,7 @@ def try_arrow_i64_field_reduction(
                 capture_source_value_error=True,
             )
         try:
-            return hooks.reduce_arrow_i64_batches(
+            return reduce_arrow_i64_batches(
                 batches,
                 field_index,
                 kind,
@@ -233,30 +201,27 @@ def try_arrow_i64_field_reduction(
                 pc,
                 capture_source_value_error=True,
             )
-        except hooks._EXPECTED_ARROW_ERRORS:
+        except _EXPECTED_ARROW_ERRORS:
             return None
 
 
 def _guarded_arrow_direct_field(
-    plan: Pipeline, prefix: ArrowPrefixPlan, *, hooks: ArrowNumericHooks
+    plan: Pipeline, prefix: ArrowPrefixPlan
 ) -> tuple[_ArrowBatchSource, int, Any, Any, Any] | None:
     """Resolve one closed direct field without claiming or opening its Arrow source."""
-    from fpstreams.engine.runtime.failpoints import has_active_failpoints
-
     if (
-        has_active_failpoints()
-        or plan.engine != "auto"
+        plan.engine != "auto"
         or plan.parallel is not None
         or prefix.operation_count != len(plan.operations)
         or len(prefix.operations) != 1
-        or not isinstance(operation := prefix.operations[0], hooks.MapOp)
-        or type(root := hooks._expr_of(operation)) is not hooks.Field
+        or not isinstance(operation := prefix.operations[0], MapOp)
+        or type(root := _expr_of(operation)) is not Field
         or type(root.name) is not str
         or "." in root.name
     ):
         return None
     descriptor = plan.source.native_data
-    if not isinstance(descriptor, hooks.ArrowBatchSource) or descriptor.kind not in {
+    if not isinstance(descriptor, _ArrowBatchSource) or descriptor.kind not in {
         "table",
         "record_batch",
         "reader",
@@ -267,18 +232,16 @@ def _guarded_arrow_direct_field(
     schema = descriptor.schema_hint
     if schema is None:
         return None
-    pa, pc = hooks._arrow_modules()
+    pa, pc = _arrow_modules()
     names = tuple(schema.names)
-    if names.count(root.name) != 1 or not hooks.arrow_schema_has_primitive_rows(
-        pa, schema
-    ):
+    if names.count(root.name) != 1 or not arrow_schema_has_primitive_rows(pa, schema):
         return None
     field_index = names.index(root.name)
     return descriptor, field_index, schema.field(field_index).type, pa, pc
 
 
 def _arrow_numeric_buffer(
-    values: Any, format_code: TypeLiteral["q", "d"], *, hooks: ArrowNumericHooks
+    values: Any, format_code: TypeLiteral["q", "d"]
 ) -> memoryview[int] | memoryview[float]:
     """Borrow one nonempty primitive Arrow value buffer at its logical array offset."""
     data = values.buffers()[1]
@@ -290,12 +253,12 @@ def _arrow_numeric_buffer(
 
 
 def try_arrow_numeric_field_mean(
-    plan: Pipeline, prefix: ArrowPrefixPlan, *, hooks: ArrowNumericHooks
+    plan: Pipeline, prefix: ArrowPrefixPlan
 ) -> tuple[bool, float | None]:
     """Compute a Python-compatible compensated mean over one direct Arrow field."""
-    if hooks.sys.byteorder != "little":
+    if sys.byteorder != "little":
         return False, None
-    direct = hooks._guarded_arrow_direct_field(plan, prefix)
+    direct = _guarded_arrow_direct_field(plan, prefix)
     if direct is None:
         return False, None
     descriptor, field_index, field_type, pa, _pc = direct
@@ -316,18 +279,18 @@ def try_arrow_numeric_field_mean(
     if not callable(endpoint):
         return False, None
 
-    plan.source.open_native(hooks.ArrowBatchSource)
+    plan.source.open_native(_ArrowBatchSource)
     batches = descriptor.open_batches()
     state: tuple[int, float, float] = (0, 0.0, 0.0)
-    with hooks.closing_iterators((batches,)):
+    with closing_iterators((batches,)):
         for batch in batches:
-            hooks.observe_arrow_batch_rows(batch)
+            observe_arrow_batch_rows(batch)
             values = batch.column(field_index)
             if values.null_count:
                 raise TypeError("statistics require real numeric values")
             if not len(values):
                 continue
-            view = hooks._arrow_numeric_buffer(values, format_code)
+            view = _arrow_numeric_buffer(values, format_code)
             try:
                 state = endpoint(view, *state)
             finally:
