@@ -762,6 +762,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fpstreams.Pairs.with_limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        with_limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fpstreams.Pairs.run_with_report" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1270,6 +1281,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#fpstreams.Pairs.with_limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        with_limits
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#fpstreams.Pairs.run_with_report" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1528,12 +1550,12 @@
 <h1 id="pairs">Pairs</h1>
 <p><code>Pairs[K, V]</code> is a key/value view over a lazy flow of two-tuples. It provides
 key-, value-, and pair-aware transforms plus per-key collection and aggregation.</p>
-<p>In the 2.5.0 Python uniqueness path, <code>unique_keys</code> compares hashable and
+<p>In the Python uniqueness path, <code>unique_keys</code> compares hashable and
 unhashable keys across categories, keeping the first accepted equal key and its
 value. Cross-category comparisons may run user equality callbacks and take
 O(H × U) time for H hashable and U unhashable keys. The operation retains
 distinct keys; <code>to_dict</code> still requires every emitted key to be hashable.</p>
-<p>In the 2.5.0 Python path, <code>collect_values</code> and <code>aggregate_values</code> propagate
+<p>In the Python path, <code>collect_values</code> and <code>aggregate_values</code> propagate
 errors raised by a key's custom hash or equality operation unchanged. An
 unhashable key raises <code>TypeError</code>.</p>
 <p>For a streaming collector, <code>collect_values</code> creates one state per key and skips
@@ -1548,8 +1570,7 @@ pair-specific direct path and do not expose a separate <code>explain()</code> AP
 <p>Use <code>run_with_report()</code> to execute <code>to_dict</code>, <code>group_values</code>, <code>collect_values</code>,
 or <code>aggregate_values</code> and inspect the route. The terminal runs once; extra
 arguments are forwarded to it. The result contains the terminal's value and an
-immutable <a href="../../user-guide/execution-reports/">execution report</a>.
-This reporting method was added in 2.2.0.</p>
+immutable <a href="../../user-guide/execution-reports/">execution report</a>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fpstreams</span><span class="w"> </span><span class="kn">import</span> <span class="n">flow</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">result</span> <span class="o">=</span> <span class="n">flow</span><span class="p">([(</span><span class="s2">&quot;red&quot;</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="p">(</span><span class="s2">&quot;red&quot;</span><span class="p">,</span> <span class="mi">3</span><span class="p">)])</span><span class="o">.</span><span class="n">pairs</span><span class="p">()</span><span class="o">.</span><span class="n">run_with_report</span><span class="p">(</span><span class="s2">&quot;group_values&quot;</span><span class="p">)</span>
@@ -1708,6 +1729,26 @@ This reporting method was added in 2.2.0.</p>
           </tr>
       </tbody>
     </table>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h3 id="fpstreams.Pairs.with_limits" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">with_limits</span>
+
+
+</h3>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">with_limits</span><span class="p">(</span><span class="n">limits</span><span class="p">:</span> <span class="n">QueryLimits</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Pairs</span><span class="p">[</span><span class="n">K</span><span class="p">,</span> <span class="n">V</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Return pairs with one query-wide runtime limit configuration.</p>
 
 
     </div>
@@ -2253,7 +2294,7 @@ against the complete pair so <code>col(0)</code> selects the key and <code>col(1
 
 
 </h3>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">take</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Pairs</span><span class="p">[</span><span class="n">K</span><span class="p">,</span> <span class="n">V</span><span class="p">]</span>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">take</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="n">SupportsIndex</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Pairs</span><span class="p">[</span><span class="n">K</span><span class="p">,</span> <span class="n">V</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -2277,7 +2318,7 @@ against the complete pair so <code>col(0)</code> selects the key and <code>col(1
                 <code>count</code>
             </td>
             <td>
-                  <code><span title="int">int</span></code>
+                  <code><span title="typing.SupportsIndex">SupportsIndex</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -2327,7 +2368,7 @@ against the complete pair so <code>col(0)</code> selects the key and <code>col(1
 
 
 </h3>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">drop</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Pairs</span><span class="p">[</span><span class="n">K</span><span class="p">,</span> <span class="n">V</span><span class="p">]</span>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">drop</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="n">SupportsIndex</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Pairs</span><span class="p">[</span><span class="n">K</span><span class="p">,</span> <span class="n">V</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -2351,7 +2392,7 @@ against the complete pair so <code>col(0)</code> selects the key and <code>col(1
                 <code>count</code>
             </td>
             <td>
-                  <code><span title="int">int</span></code>
+                  <code><span title="typing.SupportsIndex">SupportsIndex</span></code>
             </td>
             <td>
               <div class="doc-md-description">

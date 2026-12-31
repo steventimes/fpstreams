@@ -700,10 +700,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#inspect-field-inputs-250" class="md-nav__link">
+  <a href="#inspect-field-inputs" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Inspect field inputs (2.5.0)
+        Inspect field inputs
       
     </span>
   </a>
@@ -747,7 +747,7 @@
   <a href="#custom-row-iteration" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Column collection and custom iteration (2.5.0)
+        Column collection and custom iteration
       
     </span>
   </a>
@@ -799,10 +799,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#null-filtering-and-lookup-failures-250" class="md-nav__link">
+  <a href="#null-filtering-and-lookup-failures" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Null filtering and lookup failures (2.5.0)
+        Null filtering and lookup failures
       
     </span>
   </a>
@@ -1145,6 +1145,17 @@
     <span class="md-ellipsis">
       
         with_engine
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fpstreams.Rows.with_limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        with_limits
       
     </span>
   </a>
@@ -1515,7 +1526,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#grouping-sorted-records-current-source" class="md-nav__link">
+  <a href="#grouping-sorted-records" class="md-nav__link">
     <span class="md-ellipsis">
       
         Grouping sorted records
@@ -1526,7 +1537,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#joining-sorted-records-current-source" class="md-nav__link">
+  <a href="#joining-sorted-records" class="md-nav__link">
     <span class="md-ellipsis">
       
         Joining sorted records
@@ -1803,10 +1814,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#inspect-field-inputs-250" class="md-nav__link">
+  <a href="#inspect-field-inputs" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Inspect field inputs (2.5.0)
+        Inspect field inputs
       
     </span>
   </a>
@@ -1850,7 +1861,7 @@
   <a href="#custom-row-iteration" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Column collection and custom iteration (2.5.0)
+        Column collection and custom iteration
       
     </span>
   </a>
@@ -1902,10 +1913,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#null-filtering-and-lookup-failures-250" class="md-nav__link">
+  <a href="#null-filtering-and-lookup-failures" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Null filtering and lookup failures (2.5.0)
+        Null filtering and lookup failures
       
     </span>
   </a>
@@ -2248,6 +2259,17 @@
     <span class="md-ellipsis">
       
         with_engine
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fpstreams.Rows.with_limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        with_limits
       
     </span>
   </a>
@@ -2618,7 +2640,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#grouping-sorted-records-current-source" class="md-nav__link">
+  <a href="#grouping-sorted-records" class="md-nav__link">
     <span class="md-ellipsis">
       
         Grouping sorted records
@@ -2629,7 +2651,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#joining-sorted-records-current-source" class="md-nav__link">
+  <a href="#joining-sorted-records" class="md-nav__link">
     <span class="md-ellipsis">
       
         Joining sorted records
@@ -2665,8 +2687,8 @@ grouping, reshaping, and record I/O.</p>
 <p>Enter it with <code>flow(source).rows()</code>, construct it with <code>rows(source)</code>, or use one
 of the adapter factories. A Rows view shares its Flow's plan and source
 ownership; it does not inspect the source or make a one-shot input reusable.</p>
-<h2 id="inspect-field-inputs-250">Inspect field inputs (2.5.0)</h2>
-<p>The source version supports static field dependencies through the existing
+<h2 id="inspect-field-inputs">Inspect field inputs</h2>
+<p>The current API supports static field dependencies through the existing
 explanation object. It inspects the logical plan without opening the source:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fpstreams</span><span class="w"> </span><span class="kn">import</span> <span class="n">col</span><span class="p">,</span> <span class="n">rows</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
@@ -2681,8 +2703,8 @@ explanation object. It inspects the logical plan without opening the source:</p>
 </code></pre></div>
 <p>Unknown dependencies are <code>None</code>; an empty list means no declared field input.
 This is logical field metadata. It does not trace individual records or permit
-operator reordering. See <a href="../../user-guide/execution-reports/#static-field-dependencies-250">static field dependencies</a>
-and the <a href="../../user-guide/execution-reports/#plan-dictionary-reference-250">plan dictionary reference</a>.</p>
+operator reordering. See <a href="../../user-guide/execution-reports/#static-field-dependencies">static field dependencies</a>
+and the <a href="../../user-guide/execution-reports/#plan-dictionary-reference">plan dictionary reference</a>.</p>
 <h2 id="entering-and-leaving-rows">Entering and leaving Rows</h2>
 <p>Nonconflicting record methods can be called directly on Flow. <code>select()</code>,
 <code>with_columns()</code>, <code>rename()</code>, <code>cast()</code>, <code>fill_nulls()</code>, <code>drop_nulls()</code>,
@@ -2829,15 +2851,15 @@ only when unlimited records from a trusted local file are intentional.</p>
 spreadsheet. A string whose first non-whitespace character is <code>=</code>, <code>+</code>, <code>-</code>, or
 <code>@</code> receives a leading single quote. Non-string values are unchanged. CSV and
 JSON/JSONL writers return <code>None</code>.</p>
-<p>Since 2.2.0, this protection also covers header cells without changing
-the keys used to read records. <code>to_csv()</code> and <code>to_jsonl()</code> also accept <code>atomic=True</code>
+<p>This protection also covers header cells without changing the keys used to
+read records. <code>to_csv()</code> and <code>to_jsonl()</code> also accept <code>atomic=True</code>
 and <code>if_exists="error"</code>; a failed export preserves the old file. <code>to_jsonl(default=...)</code>
-can serialize dates or other custom values. These additions were introduced in 2.2.0; see
-<a href="../io/#atomic-flow-file-output-current-source">file output</a> for examples and limits.</p>
+can serialize dates or other custom values. See
+<a href="../io/#atomic-flow-file-output">file output</a> for examples and limits.</p>
 <p>Rows <code>to_csv()</code> is the record writer and exposes <code>fieldnames</code>, <code>include_header</code>,
 and <code>extrasaction</code>. Flow <code>to_csv()</code> instead writes arbitrary items and accepts an
 optional <code>header</code>.</p>
-<h2 id="custom-row-iteration">Column collection and custom iteration (2.5.0)</h2>
+<h2 id="custom-row-iteration">Column collection and custom iteration</h2>
 <p><code>to_columns()</code> collects fields in encounter order and fills missing cells with
 <code>None</code>:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fpstreams</span><span class="w"> </span><span class="kn">import</span> <span class="n">rows</span>
@@ -2847,12 +2869,10 @@ optional <code>header</code>.</p>
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>    <span class="s2">&quot;a&quot;</span><span class="p">:</span> <span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="mi">2</span><span class="p">],</span>
 <a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="p">}</span>
 </code></pre></div>
-<p>In the current source checkout, custom Rows or Flow iteration remains
-authoritative. <code>to_columns()</code> closes the iterator it opens on normal completion
+<p>Custom Rows or Flow iteration remains authoritative. <code>to_columns()</code> closes the iterator it opens on normal completion
 or conversion failure. A conversion error remains primary if closing also
 fails; the cleanup error is attached as a note. A close failure without a
-conversion error is propagated. This custom-iterator close fix is included in 2.5.0
-and is not included in the 2.4.1 package.</p>
+conversion error is propagated.</p>
 <h2 id="arrow-and-dataframe-output">Arrow and dataframe output</h2>
 <p>Rows accepts Arrow inputs and can also produce Arrow and dataframe outputs:</p>
 <ul>
@@ -2865,8 +2885,8 @@ and is not included in the 2.4.1 package.</p>
 </ul>
 <p>Direct retained Arrow sources can reuse native batches. Joins and aggregates are
 evaluated first because their output has no equivalent linear source view.</p>
-<p>In the 2.5.0 source, <code>arrow_batches(schema=None)</code> and explicit-schema calls
-both respect custom Rows/Flow iteration. The native-path decision is made when
+<p><code>arrow_batches(schema=None)</code> and explicit-schema calls both respect custom
+Rows/Flow iteration. The native-path decision is made when
 consumption starts, so an iteration method changed after construction but before
 consumption is observed. Unmodified native inputs can still reuse buffers;
 custom iteration uses the existing bounded row-to-batch conversion. Without a
@@ -2895,7 +2915,7 @@ schema, the first output batch determines the schema for later batches.</p>
 <p>Terminal consumption closes owned iterators on exhaustion, failure, or short
 circuit. When manually iterating batches, close the returned iterator on early
 exit. A custom iterator must also close any iterator it opens itself, as in the
-<code>closing</code> block above. The default-schema iteration fix is included in 2.5.0.</p>
+<code>closing</code> block above.</p>
 <h2 id="record-transformations">Record transformations</h2>
 <p><code>rename(a="x", b="y")</code> renames both top-level fields; names absent from a
 record are ignored. A destination that duplicates another output field raises
@@ -2928,10 +2948,10 @@ use the same null rules.</p>
 <code>drop_nulls</code>: for ordinary Python rows they handle <code>None</code>, not floating-point
 NaN. Unlike pandas' similarly named methods, these aliases do not treat NaN as
 missing.</p>
-<p>In ordinary in-memory joins, <code>None</code> keys match one another. In a left join, a
-right-hand field whose value is <code>None</code> cannot by itself distinguish a matching
-row containing <code>None</code> from an unmatched row padded with <code>None</code>; retain a known
-non-null right-side marker when that distinction matters.</p>
+<p>In ordinary in-memory joins, <code>None</code> keys match one another. A right-side field
+containing <code>None</code> cannot distinguish a matching row from an unmatched row
+padded with <code>None</code>. Keep a known non-null right-side marker when that distinction
+matters.</p>
 <p>For ordinary Python dictionary rows, grouping and joining NaN keys can depend on
 object identity: repeated use of one NaN object can match, while distinct NaN
 objects do not. Arrow and Polars adapters can materialize separate Python NaN
@@ -2941,7 +2961,7 @@ or NaN type.</p>
 <h2 id="safer-joins">Safer joins</h2>
 <p>A duplicate lookup key can multiply records without warning. Declare the
 relationship you expect when duplicates would indicate bad data:</p>
-<p>In the 2.5.0 in-memory Python join path, errors from a key's custom hash or equality operation
+<p>In the in-memory Python join path, errors from a key's custom hash or equality operation
 propagate unchanged. Unhashable keys raise <code>TypeError</code>.</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">customers</span> <span class="o">=</span> <span class="p">[</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>    <span class="p">{</span><span class="s2">&quot;customer_id&quot;</span><span class="p">:</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">&quot;name&quot;</span><span class="p">:</span> <span class="s2">&quot;Ada&quot;</span><span class="p">},</span>
@@ -2964,8 +2984,8 @@ customer keys. Use <code>1:m</code> for a unique left side, <code>1:1</code> whe
 be unique, or <code>m:m</code> to permit duplicates on both sides. Partitioned joins use
 the same checks, and errors name the duplicate side and key.</p>
 <p>In the ordinary in-memory path, inner, left, semi, and anti joins index the
-entire right input before reading the left; even an empty left input or a
-downstream <code>take(1)</code> does not avoid that right-side read. The right input must
+entire right input before reading the left. An empty left input or downstream
+<code>take(1)</code> does not avoid that read. The right input must
 therefore be finite for these operations to produce output. Semi and anti joins
 retain qualifying left records, including duplicates. Ordinary right and full
 joins materialize both sides. Spill and other execution paths have their own
@@ -3008,7 +3028,31 @@ unbounded bucket. Temporary files are removed. Pass a custom <code>SpillLimits</
 <code>join(..., partitions=..., limits=...)</code> or <code>group_by(...).spill(limits=...)</code>.</p>
 <p>Highly skewed or many-to-many input may exceed these limits even with spill
 enabled.</p>
-<h2 id="null-filtering-and-lookup-failures-250">Null filtering and lookup failures (2.5.0)</h2>
+<p><code>Flow.with_limits()</code>, <code>Rows.with_limits()</code>, and <code>Pairs.with_limits()</code> accept
+<code>QueryLimits(max_spill_bytes=...)</code> to cap the current query's retained
+temporary files across spill runs and partitions.
+Every spill writer checks encoded growth before writing; SQLite-backed exact
+membership uses a page ceiling and refreshes current database size at
+transaction boundaries. The default is no query-level disk cap.</p>
+<p>Ordinary inner and left joins over supported primitive Arrow record sources and
+Boolean/integer NumPy record sources adapt the right-side build index to the
+query memory budget. When it no longer fits, the operator transfers cached keys
+and records into partitioned execution. Semi and anti joins adapt their right-side key set in
+the same source domains. Right and full joins select partitioned execution
+when the typed working-set estimate exceeds the query budget. For inner/left,
+semi/anti, right, and full, the adaptive spill path reads the complete right
+side before consuming the left side. Other sources keep their existing
+execution strategy. Skewed inner/left leaves can use disk-backed block probing;
+right/full skew and unique-left validation that cannot fit one leaf can still
+raise a resource-limit error.</p>
+<p>An explicit <code>partitions=...</code> join uses the same right-first unique-key validation
+for typed Arrow/Parquet and Boolean/integer NumPy direct-field keys. Those key
+domains have a stable primitive encoding for <code>ExactDiskSet</code>. For other key
+domains, the external join partitions both inputs before validating keys within
+the resulting leaves; unique-right errors can therefore occur after the left
+source has been consumed. Arbitrary Python keys keep Python equality and hashing
+semantics and are not encoded for disk membership.</p>
+<h2 id="null-filtering-and-lookup-failures">Null filtering and lookup failures</h2>
 <p><code>drop_nulls()</code> propagates selected lookup failures. <code>None</code> remains null.
 The <code>how="any"</code> and <code>how="all"</code> policies inspect fields from left to right and
 may stop before a later selector runs. Generated lookups chain the original
@@ -6193,6 +6237,26 @@ other array-like inputs follow <code>numpy.asarray</code> conversion semantics.<
 <div class="doc doc-object doc-function">
 
 
+<h3 id="fpstreams.Rows.with_limits" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">with_limits</span>
+
+
+</h3>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">with_limits</span><span class="p">(</span><span class="n">limits</span><span class="p">:</span> <span class="n">QueryLimits</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Return equivalent lazy Rows with query-wide runtime limits.</p>
+
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
 <h3 id="fpstreams.Rows.concat" class="doc doc-heading">
             <span class="doc doc-object-name doc-function-name">concat</span>
 
@@ -6383,7 +6447,7 @@ fill missing values, or infer a common schema.</p>
 
 
 </h3>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">take</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">take</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="n">SupportsIndex</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -6407,7 +6471,7 @@ fill missing values, or infer a common schema.</p>
                 <code>count</code>
             </td>
             <td>
-                  <code><span title="int">int</span></code>
+                  <code><span title="typing.SupportsIndex">SupportsIndex</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -6457,7 +6521,7 @@ fill missing values, or infer a common schema.</p>
 
 
 </h3>
-<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">skip</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="nb">int</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
+<div class="doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">skip</span><span class="p">(</span><span class="n">count</span><span class="p">:</span> <span class="n">SupportsIndex</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="n">T</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -6481,7 +6545,7 @@ fill missing values, or infer a common schema.</p>
                 <code>count</code>
             </td>
             <td>
-                  <code><span title="int">int</span></code>
+                  <code><span title="typing.SupportsIndex">SupportsIndex</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -7927,7 +7991,7 @@ unchanged.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Sort rows by a selected key, in memory or through bounded external runs.</p>
+        <p>Sort rows by a selected key, spilling automatically when its budget is reached.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -7982,7 +8046,7 @@ unchanged.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>None for full in-memory sort, or positive rows per spilled run.</p>
+                <p>Optional maximum rows per run; memory pressure can reduce it.</p>
               </div>
             </td>
             <td>
@@ -7998,7 +8062,7 @@ unchanged.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Parent directory for automatically cleaned external-sort files.</p>
+                <p>Parent directory for automatically cleaned spill files.</p>
               </div>
             </td>
             <td>
@@ -8055,9 +8119,9 @@ unchanged.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Sort rows stably with bounded in-memory runs and temporary files.</p>
-<p>Each run holds at most buffer_size rows; the lazy merge closes upstream and removes
-temporary files after completion, failure, or downstream short-circuit.</p>
+        <p>Sort rows stably with an explicit per-run row ceiling.</p>
+<p>Memory pressure may make a run smaller than buffer_size. The lazy merge closes
+upstream and removes temporary files after completion, failure, or short-circuit.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -8450,7 +8514,7 @@ Aggregators that collect values can retain additional state. Spill is unsupporte
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">on</span><span class="p">:</span> <span class="n">JoinSelector</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">left_on</span><span class="p">:</span> <span class="n">JoinSelector</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">right_on</span><span class="p">:</span> <span class="n">JoinSelector</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">how</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;inner&quot;</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">how</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span><span class="s2">&quot;inner&quot;</span><span class="p">,</span> <span class="s2">&quot;left&quot;</span><span class="p">,</span> <span class="s2">&quot;semi&quot;</span><span class="p">,</span> <span class="s2">&quot;anti&quot;</span><span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;inner&quot;</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">suffix</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;_right&quot;</span><span class="p">,</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">validate</span><span class="p">:</span> <span class="n">JoinValidation</span> <span class="o">=</span> <span class="s2">&quot;m:m&quot;</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">max_right_group_rows</span><span class="p">:</span> <span class="nb">int</span> <span class="o">=</span> <span class="mi">100000</span><span class="p">,</span>
@@ -8465,8 +8529,7 @@ Aggregators that collect values can retain additional state. Spill is unsupporte
 <p>Keys must be exact int, str, bytes, or flat tuples of these types.
 Inner/left output columns come from the first right record; later new
 columns fail. Ordering and cardinality checks cover consumed rows only.
-Finite row budgets raise BufferLimitError before the excess output.
-Added in version 2.2.0.</p>
+Finite row budgets raise BufferLimitError before the excess output.</p>
 
 
     </div>
@@ -8487,13 +8550,15 @@ Added in version 2.2.0.</p>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">on</span><span class="p">:</span> <span class="n">JoinSelector</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">left_on</span><span class="p">:</span> <span class="n">JoinSelector</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">right_on</span><span class="p">:</span> <span class="n">JoinSelector</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">how</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;inner&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">suffix</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;_right&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">validate</span><span class="p">:</span> <span class="n">JoinValidation</span> <span class="o">=</span> <span class="s2">&quot;m:m&quot;</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">partitions</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">tempdir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n">SpillLimits</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">how</span><span class="p">:</span> <span class="n">Literal</span><span class="p">[</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>        <span class="s2">&quot;inner&quot;</span><span class="p">,</span> <span class="s2">&quot;left&quot;</span><span class="p">,</span> <span class="s2">&quot;right&quot;</span><span class="p">,</span> <span class="s2">&quot;full&quot;</span><span class="p">,</span> <span class="s2">&quot;semi&quot;</span><span class="p">,</span> <span class="s2">&quot;anti&quot;</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="p">]</span> <span class="o">=</span> <span class="s2">&quot;inner&quot;</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">suffix</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">&quot;_right&quot;</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">validate</span><span class="p">:</span> <span class="n">JoinValidation</span> <span class="o">=</span> <span class="s2">&quot;m:m&quot;</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">partitions</span><span class="p">:</span> <span class="nb">int</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">tempdir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">PathLike</span><span class="p">[</span><span class="nb">str</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n">SpillLimits</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n">Rows</span><span class="p">[</span><span class="nb">dict</span><span class="p">[</span><span class="nb">str</span><span class="p">,</span> <span class="n">Any</span><span class="p">]]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -8584,7 +8649,7 @@ sides. Set partitions to use bounded-memory hash partitioning through temporary 
                 <code>how</code>
             </td>
             <td>
-                  <code><span title="str">str</span></code>
+                  <code><span title="typing.Literal">Literal</span>[&#39;inner&#39;, &#39;left&#39;, &#39;right&#39;, &#39;full&#39;, &#39;semi&#39;, &#39;anti&#39;]</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -8779,16 +8844,37 @@ unique right keys, 1:1 requires both, and m:m permits duplicates on both sides.<
 belong to the same group. In ordinary dictionary-row samples a <code>None</code> key is
 kept, while a missing selected key raises <code>SelectionError</code>. <code>group_by_sorted()</code>
 instead groups adjacent ascending keys and applies the constraints below.</p>
-<p>In the 2.5.0 in-memory Python grouping path, errors from a key's custom hash or equality
+<p>For ordinary grouped aggregation over a typed Arrow/Parquet source, a large
+or unknown source-size estimate selects an adaptive path for project-owned
+<code>count</code>, integer <code>sum</code>, <code>min</code>, and <code>max</code>, and non-null numeric <code>sum</code>, <code>mean</code>,
+<code>variance</code>, and <code>std</code> lanes. Floating <code>min</code> and <code>max</code> remain on the ordinary
+path because Python's NaN ordering and first-representative behavior depend on
+encounter order. Composite primitive Arrow keys (Boolean, integer, string,
+binary, or null) and Boolean/integer NumPy columns are supported. Structured direct-field filters, projections, and renames can feed the Arrow
+path. The reader applies available Parquet pushdown. Arrow filters and
+projections retain RecordBatch columns, and selected values from the bounded
+batch enter the adaptive group state. Parquet schema metadata supplies field
+types during planning; scans still read RecordBatches incrementally. Unsupported
+or declined Arrow expressions run through their canonical Python operation path
+for that batch.</p>
+<p>Integer sums retain Python integer precision. Floating sums use ordinary
+floating-point addition within and between partial states, so partitioning can
+change rounding; signed zero follows that addition order. Bitwise equality with
+sequential execution is not promised. Mean, variance, and standard deviation use the
+project's <code>OnlineStatistics</code> state: inputs are converted to <code>float</code>, the mean
+uses compensated summation, and variance uses shifted-origin Welford updates
+with Chan merging. NaN and infinities are accepted; ordinary float arithmetic
+determines the mean, while variance and standard deviation become NaN after a
+non-finite observation. Empty groups do not occur; <code>ddof</code> retains the
+collector's existing finalization contract. Nullable Arrow value fields,
+arbitrary collectors, and Python iterator sources keep their existing path.
+The adaptive path keeps compact states in memory, then transfers them into the
+existing external grouping path when reservations no longer fit; call
+<code>spill()</code> to request external grouping explicitly.</p>
+<p>In the in-memory Python grouping path, errors from a key's custom hash or equality
 operation propagate unchanged. Unhashable keys raise <code>TypeError</code>.</p>
-<p>Since 2.2.0, Python grouping uses the current selector if a source
-or callback changes its code or closure. The previous field shortcut could keep
-using an old field and merge distinct groups.</p>
-<p>Grouping with one collector also uses the current <code>step</code> after truth-testing a
-custom <code>done</code> result. Temporary states and unused keys are released at the same
-points as in the general collector path, including when the output iterator is
-closed early. Release callbacks can therefore affect the next row or finisher as
-expected.</p>
+<p>Collector values are immutable through their supported public API. Group key
+selectors remain ordinary callbacks and retain their documented invocation order.</p>
 
 
 <div class="doc doc-object doc-class">
@@ -9035,7 +9121,7 @@ expected.</p>
 
     </div>
 
-</div><h2 id="grouping-sorted-records-current-source">Grouping sorted records</h2>
+</div><h2 id="grouping-sorted-records">Grouping sorted records</h2>
 <p><code>group_by_sorted()</code> uses the same key names and <code>.aggregate()</code> API as <code>group_by()</code>.
 The input must already be ascending by exact builtin int, str, bytes, or nonempty
 flat tuple keys with a fixed type at each position. It checks consumed rows and
@@ -9049,10 +9135,10 @@ one row of lookahead; an unordered or unsupported key raises during consumption.
 <a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="p">)</span>
 <a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="k">assert</span> <span class="n">result</span> <span class="o">==</span> <span class="p">[{</span><span class="s2">&quot;region&quot;</span><span class="p">:</span> <span class="s2">&quot;eu&quot;</span><span class="p">,</span> <span class="s2">&quot;total&quot;</span><span class="p">:</span> <span class="mi">5</span><span class="p">}]</span>
 </code></pre></div>
-<p>Added in 2.2.0. It buffers no
+<p>It buffers no
 complete group. Aggregators that collect values still grow their own state;
 <code>.spill()</code> raises <code>ValueError</code> in this mode. Ordinary <code>group_by()</code> is unchanged.</p>
-<h2 id="joining-sorted-records-current-source">Joining sorted records</h2>
+<h2 id="joining-sorted-records">Joining sorted records</h2>
 <p><code>join_sorted(other, on=..., how="inner", validate="m:m")</code> accepts ascending
 inputs and supports inner, left, semi, and anti joins. It preserves left order
 and the order of matching right records. Both sides must contain records,
@@ -9068,7 +9154,7 @@ Later records may omit columns but cannot introduce new ones. This restriction
 allows output to start without scanning the entire right source. Suffixes and
 shared key columns follow ordinary <code>join()</code> rules. Validation supports m:m,
 m:1, 1:m, and 1:1, and checks the consumed prefix. Neither method infers sorting
-or changes ordinary <code>join()</code> execution. This API was added in 2.2.0.</p>
+or changes ordinary <code>join()</code> execution.</p>
 <p>Like <code>merge_sorted()</code>, a sorted join acquires source iterators in its composed
 branches before pulling rows. It rejects iterator aliases and closes acquired
 iterators once; source-opening callbacks therefore run before key callbacks.

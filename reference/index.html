@@ -1110,7 +1110,7 @@ The final table lists aliases alongside their canonical names.</p>
 <td>Infinite until bounded downstream</td>
 </tr>
 <tr>
-<td>State-driven generation, 2.4.0</td>
+<td>State-driven generation</td>
 <td><code>flow.unfold(seed, function)</code> / <code>aflow.unfold(...)</code></td>
 <td>Emit <code>(value, next_state)</code> transitions until the callback returns <code>None</code></td>
 </tr>
@@ -1175,7 +1175,7 @@ The final table lists aliases alongside their canonical names.</p>
 </tr>
 <tr>
 <td>Adjacent-run reduction</td>
-<td><code>collapse(predicate, merger)</code>; the 2.4.0 overload also accepts a Collector</td>
+<td><code>collapse(predicate, merger)</code> or a Collector</td>
 </tr>
 <tr>
 <td>Prefix/suffix bounds</td>
@@ -1186,7 +1186,7 @@ The final table lists aliases alongside their canonical names.</p>
 <td><code>fold</code>, <code>scan</code>, <code>scan_right</code>, <code>fold_by</code>, <code>reduce_by</code>, <code>gather</code></td>
 </tr>
 <tr>
-<td>Stateful mapping, 2.4.0</td>
+<td>Stateful mapping</td>
 <td><code>map_accum(initial, function)</code> emits outputs from <code>(next_state, output)</code> transitions</td>
 </tr>
 <tr>
@@ -1207,7 +1207,7 @@ The final table lists aliases alongside their canonical names.</p>
 <p>In Flow and AsyncFlow, <code>fold(initializer, function)</code> lazily emits one accumulated
 value. The initializer is a factory; consume the returned flow to run it.
 <code>reduce</code> and <code>fold_right</code> (an alias of <code>reduce_right</code>) are terminals.
-The 2.5.0 <a href="async_flow/#explicit-asynchronous-accumulator-contract-250"><code>AsyncFlow.fold_async</code></a>
+The <a href="async_flow/#explicit-asynchronous-accumulator-contract"><code>AsyncFlow.fold_async</code></a>
 adds explicitly awaitable hooks and a declared resolved accumulator type.</p>
 <p><code>filter_none()</code> drops only <code>None</code> in both Flow and AsyncFlow.
 <code>compact()</code> drops only <code>None</code> in Flow but all falsey values in AsyncFlow;
@@ -1228,12 +1228,12 @@ before porting a pipeline.</p>
 <td><code>chunk</code>, <code>window</code>, <code>pairwise</code>, <code>batch</code></td>
 </tr>
 <tr>
-<td>Window aggregation (2.4.0)</td>
+<td>Window aggregation</td>
 <td><code>window_reduce(size, combine, step=1)</code></td>
 </tr>
 <tr>
-<td>Rolling statistics (2.5.0)</td>
-<td><code>rolling_statistics(size, selector=..., ddof=0)</code>; <a href="../user-guide/analytics/#rolling-numerical-statistics-250">recipe</a></td>
+<td>Rolling statistics</td>
+<td><code>rolling_statistics(size, selector=..., ddof=0)</code>; <a href="../user-guide/analytics/#rolling-numerical-statistics">recipe</a></td>
 </tr>
 <tr>
 <td>One callback per batch</td>
@@ -1335,9 +1335,9 @@ before porting a pipeline.</p>
 </table>
 <p>Terminals that require an element document their empty-input policy. Statistical
 terminals return <code>None</code> where the statistic is undefined.</p>
-<p>The source version can also include static field inputs with
-<code>query.explain().to_dict(include_field_dependencies=True)</code> on Flow and Rows.
-See the <a href="../user-guide/execution-reports/#plan-dictionary-reference-250">plan dictionary reference</a>.</p>
+<p>Flow and Rows explanations can export static field inputs with
+<code>query.explain().to_dict(include_field_dependencies=True)</code>. See the
+<a href="../user-guide/execution-reports/#plan-dictionary-reference">plan dictionary reference</a>.</p>
 <h2 id="work-with-records">Work with records</h2>
 <table>
 <thead>
@@ -1415,11 +1415,11 @@ multi-reduction programs.</p>
 </tr>
 <tr>
 <td>Item by key</td>
-<td><code>agg.min_by</code>, <code>agg.max_by</code> (2.4.0)</td>
+<td><code>agg.min_by</code>, <code>agg.max_by</code></td>
 </tr>
 <tr>
 <td>Ranked items</td>
-<td><code>agg.top</code>, <code>agg.bottom</code> (2.4.0)</td>
+<td><code>agg.top</code>, <code>agg.bottom</code></td>
 </tr>
 <tr>
 <td>Encounter order</td>
@@ -1439,12 +1439,11 @@ multi-reduction programs.</p>
 filtering, partitioning, grouping, joining, and downstream composition. Reducer
 objects describe associative laws when parallel or tree reduction needs explicit
 proof.</p>
-<p>The source version also provides <code>Collectors.statistics</code> for shared exact
+<p>The API also provides <code>Collectors.statistics</code> for shared exact
 statistics and optional <code>Collectors.approx_quantiles</code> and
-<code>Collectors.approx_count_distinct</code> sketches. These factories are 2.5.0;
-see <a href="collecting/#shared-and-approximate-statistics-250">shared and approximate statistics</a>
+<code>Collectors.approx_count_distinct</code> sketches. See <a href="collecting/#shared-and-approximate-statistics">shared and approximate statistics</a>
 for input policies, installation, and error bounds.</p>
-<p>The <a href="../user-guide/analytics/#exact-grouped-percentiles-unreleased">exact percentile recipe</a>
+<p>The <a href="../user-guide/analytics/#exact-grouped-percentiles">exact percentile recipe</a>
 uses collector composition for grouped p50 and p90 values, with explicit
 missing-value and small-group policies.</p>
 <h2 id="transform-pairs">Transform pairs</h2>
@@ -1501,7 +1500,7 @@ async-only groups are:</p>
 </thead>
 <tbody>
 <tr>
-<td>Explicit async state (2.5.0)</td>
+<td>Explicit async state</td>
 <td><code>fold_async(initializer, function)</code></td>
 </tr>
 <tr>
@@ -1532,9 +1531,9 @@ async-only groups are:</p>
 </table>
 <p>Concurrency, ordering, cancellation, and buffer bounds are documented with each
 method on <a href="async_flow/">AsyncFlow</a>.</p>
-<p>The 2.5.0 <a href="collecting/#explicit-averaging-operations-250"><code>Collectors.averaging_with</code></a>
+<p>The <a href="collecting/#explicit-averaging-operations"><code>Collectors.averaging_with</code></a>
 keeps accumulator and result types explicit. For record filtering,
-<a href="rows/#null-filtering-and-lookup-failures-250"><code>Rows.drop_nulls()</code></a>
+<a href="rows/#null-filtering-and-lookup-failures"><code>Rows.drop_nulls()</code></a>
 propagates selected lookup failures.</p>
 <h2 id="expressions">Expressions</h2>
 <table>
@@ -1591,18 +1590,18 @@ propagates selected lookup failures.</p>
 </tr>
 <tr>
 <td>Execution reports</td>
-<td><code>ExecutionResult</code>, <code>ExecutionReport</code>; <code>ExecutionEvent</code> and versioned report/event <code>to_dict()</code> export added in 2.4.0 (<a href="../user-guide/execution-reports/#metadata-export-unreleased">guide</a>)</td>
+<td><code>ExecutionResult</code>, <code>ExecutionReport</code>; <code>ExecutionEvent</code> and versioned report/event <code>to_dict()</code> export (<a href="../user-guide/execution-reports/#metadata-export">guide</a>)</td>
 </tr>
 <tr>
 <td>Spill budgets</td>
-<td><code>SpillLimits</code></td>
+<td><code>SpillLimits</code>, <code>QueryLimits.max_spill_bytes</code></td>
 </tr>
 <tr>
-<td>Shared executor budget, 2.4.0</td>
+<td>Shared executor budget</td>
 <td><code>BoundedExecutor</code></td>
 </tr>
 <tr>
-<td>File partition recovery, 2.4.0</td>
+<td>File partition recovery</td>
 <td><code>FileCheckpoint</code></td>
 </tr>
 <tr>

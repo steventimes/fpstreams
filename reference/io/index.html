@@ -938,7 +938,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#json-lines-output-current-source" class="md-nav__link">
+  <a href="#json-lines-output" class="md-nav__link">
     <span class="md-ellipsis">
       
         JSON Lines output
@@ -949,7 +949,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#atomic-flow-file-output-current-source" class="md-nav__link">
+  <a href="#atomic-flow-file-output" class="md-nav__link">
     <span class="md-ellipsis">
       
         Atomic file output
@@ -1352,7 +1352,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#json-lines-output-current-source" class="md-nav__link">
+  <a href="#json-lines-output" class="md-nav__link">
     <span class="md-ellipsis">
       
         JSON Lines output
@@ -1363,7 +1363,7 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#atomic-flow-file-output-current-source" class="md-nav__link">
+  <a href="#atomic-flow-file-output" class="md-nav__link">
     <span class="md-ellipsis">
       
         Atomic file output
@@ -1837,18 +1837,16 @@ are rejected in every mode.</p>
 For example, <code>flow(records).rows().to_csv(...)</code> exposes <code>fieldnames</code>, header, and
 extra-field policies; <code>Flow.to_csv(...)</code> accepts arbitrary value shapes.</p>
 <p>Record conversion failures propagate, including <code>StopIteration</code> from a record’s
-<code>_asdict()</code> method. They do not mean that the source is empty. SQLite validates
-the first record before replacing an existing table, so a conversion failure
-leaves that table intact. CSV and JSONL write directly by default, except
-that an export onto an identifiable source file publishes atomically as
-described below; use the
-<code>atomic=True</code> option when a failed export must preserve the old file in
-other cases.</p>
+<code>_asdict()</code> method. They do not signal an empty source. SQLite validates the
+first record before replacing a table, so a conversion failure leaves the old
+table intact. CSV and JSONL write directly by default. Identifiable in-place
+exports publish atomically; use <code>atomic=True</code> when other failed exports must
+preserve an existing target.</p>
 <h2 id="spreadsheet-safety">Spreadsheet safety</h2>
 <p>CSV intended for Excel, Sheets, or similar applications can treat leading
 characters such as <code>=</code>, <code>+</code>, <code>-</code>, and <code>@</code> as formulas. Set
 <code>spreadsheet_safe=True</code> for untrusted text. fpstreams prefixes suspect strings with
-a single quote, including strings with leading whitespace. Since 2.2.0, it
+a single quote, including strings with leading whitespace. It
 also protects header cells, whether supplied explicitly or inferred from record
 keys. Header protection changes the written
 labels, while record lookup still uses the original keys. Numeric values are
@@ -1874,11 +1872,11 @@ write may leave partial output.</p>
 Pyodide worker. It is meant for in-memory core examples. Browser security does
 not expose arbitrary local paths, normal process pools, or the CPython/Rust
 extension. Use the installed package for production I/O and native execution.</p>
-<h2 id="json-lines-output-current-source">JSON Lines output</h2>
+<h2 id="json-lines-output">JSON Lines output</h2>
 <p>Use <code>Flow.to_jsonl()</code> for arbitrary JSON values and <code>Rows.to_jsonl()</code> for records.
 Both write one value per line, consume the source once, and write an empty file
-for an empty input. Neither collects the whole result in memory. Flow's method
-is new; Rows now also accepts <code>default</code> to serialize dates and other custom values:</p>
+for an empty input. Neither collects the whole result in memory. <code>Rows.to_jsonl()</code>
+accepts <code>default</code> to serialize dates and other custom values:</p>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">datetime</span><span class="w"> </span><span class="kn">import</span> <span class="n">date</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="kn">from</span><span class="w"> </span><span class="nn">fpstreams</span><span class="w"> </span><span class="kn">import</span> <span class="n">rows</span>
 <a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
@@ -1892,8 +1890,8 @@ is new; Rows now also accepts <code>default</code> to serialize dates and other 
 </code></pre></div>
 <p><code>ensure_ascii=False</code> preserves Unicode text; <code>encoding</code> defaults to UTF-8.
 <code>rows.from_jsonl()</code> reads object records, so it cannot read scalar lines written
-by Flow. These output options were added in 2.2.0.</p>
-<h2 id="atomic-flow-file-output-current-source">Atomic file output</h2>
+by Flow.</p>
+<h2 id="atomic-flow-file-output">Atomic file output</h2>
 <p><code>Flow.to_csv()</code>, <code>Flow.to_json()</code>, <code>Flow.to_jsonl()</code>, <code>Rows.to_csv()</code>, and
 <code>Rows.to_jsonl()</code> accept <code>atomic=True</code>. They write a temporary
 file in the destination directory and publish it only after the writer and source
@@ -1901,16 +1899,13 @@ close successfully. A serialization or cleanup error preserves the old target.
 Relative destinations are anchored to the working directory before the source
 opens, so a callback changing directories cannot redirect publication.
 Their default remains <code>atomic=False</code>, with the existing direct-write behavior.
-One exception protects in-place conversion: when the destination is the same
-file as an identifiable pipeline source -- for example
-<code>rows.from_csv(path).to_csv(path)</code> or <code>rows.from_jsonl(path).to_jsonl(path)</code>,
-including through transforms, joins, grouping, path aliases, and hard links --
-the export publishes atomically even with <code>atomic=False</code>. The source is read
-in full before replacement, so success keeps every result row and failure
-preserves the original file. Sources retained only as handles without a path
-name, opener callbacks, custom iterables, or sources nested inside user
-callbacks cannot be recognized this way; pass <code>atomic=True</code> explicitly for
-in-place use with those. Atomic publication still rejects a destination
+If the destination names an identifiable pipeline source file, fpstreams uses
+atomic publication even when <code>atomic=False</code>. This covers direct CSV and JSONL
+reads, plus sources passed through transforms, joins, grouping, path aliases, or
+hard links. The source is read before replacement. Success writes every result
+row, and failure preserves the original file. Sources retained only through
+handles, opener callbacks, custom iterables, or user callbacks are not detected.
+Pass <code>atomic=True</code> for in-place exports from those sources. Atomic publication still rejects a destination
 symlink and does not preserve the old file's mode or ownership.</p>
 <p>For example, export a report without replacing the last successful result if
 conversion fails halfway through:</p>
@@ -1930,7 +1925,7 @@ after power loss or a transaction across a network filesystem. File handles are
 not accepted. The temporary file's permissions become the output permissions;
 replacement does not preserve the old file's mode or ownership. Destination
 directories must be trusted: anchoring a path does not protect against another
-process renaming its parent directories. These options were added in 2.2.0.</p>
+process renaming its parent directories.</p>
 
 
 

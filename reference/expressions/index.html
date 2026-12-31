@@ -1474,7 +1474,7 @@ equalities.</p>
 when the expression is built. Booleans, numeric subclasses, and objects with
 custom conversion methods are rejected. Use a callable when you need those
 objects' Python behavior.</p>
-<p>Version 2.2.0 fixes a signed-zero error: <code>FExpr.constant(-0.0)</code> keeps its
+<p>The constant factory preserves the sign of negative zero: <code>FExpr.constant(-0.0)</code> keeps its
 negative sign, including after a positive-zero expression has populated the cache.</p>
 <p>It also fixes cache collisions between numerically equal constants of different
 types. For example, <code>FExpr("const", value=9007199254740993)</code> keeps that integer
