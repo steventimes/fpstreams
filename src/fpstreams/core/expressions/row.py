@@ -227,9 +227,7 @@ class RowExpr:
 
     def __getitem__(self, key: object) -> RowExpr:
         """Build a GetItem node that indexes the produced value with the supplied literal key."""
-        return RowExpr._from_node(
-            GetItem(self._node, Literal(key)), f"{self.label}[{key!r}]"
-        )
+        return RowExpr._from_node(GetItem(self._node, Literal(key)), f"{self.label}[{key!r}]")
 
     def __bool__(self) -> bool:
         """Reject eager truth testing so expressions must be combined with ampersand or pipe."""
@@ -241,9 +239,7 @@ class RowExpr:
         The callable is stored as a PythonUDF, so structural inspection marks the resulting graph
         opaque and cannot infer its field dependencies.
         """
-        return RowExpr._from_node(
-            PythonUDF(function, (self._node,)), f"map({self.label})"
-        )
+        return RowExpr._from_node(PythonUDF(function, (self._node,)), f"map({self.label})")
 
     def cast(self, target: Callable[[Any], Any]) -> RowExpr:
         """Call target with this expression's value during row evaluation.

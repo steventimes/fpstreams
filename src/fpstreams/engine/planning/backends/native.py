@@ -171,9 +171,7 @@ def _terminal_metadata(
         0 if decision is None else decision.native_operation_count,
         # An undecided bounded probe restarts the bulk adapter, and numeric
         # buffer kernels may snapshot exporters before detached computation.
-        scans_source=crosses_native_boundary
-        and source_is_container
-        and not metadata_count,
+        scans_source=crosses_native_boundary and source_is_container and not metadata_count,
         copies_source=(
             crosses_native_boundary
             and source_is_container
@@ -185,7 +183,9 @@ def _terminal_metadata(
         complexity=(
             "O(1)"
             if metadata_count or range_metadata
-            else "short-circuiting" if terminal in {"first", "any", "all"} else "O(n)"
+            else "short-circuiting"
+            if terminal in {"first", "any", "all"}
+            else "O(n)"
         ),
     )
 
@@ -202,8 +202,7 @@ def _valid_source(source: object) -> bool:
     """Accept list/tuple storage or a range whose endpoints and step fit signed i64."""
     if isinstance(source, range):
         return all(
-            _I64_MIN <= value <= _I64_MAX
-            for value in (source.start, source.stop, source.step)
+            _I64_MIN <= value <= _I64_MAX for value in (source.start, source.stop, source.step)
         )
     return isinstance(source, (list, tuple)) or _numpy_buffer_kind(source) is not None
 
@@ -254,19 +253,9 @@ def _numpy_buffer_kind(source: object) -> NativeKind | None:
 def _expression(operation: object) -> Expr | FExpr | None:
     """Extract a native scalar expression from supported map and predicate nodes."""
     if isinstance(operation, MapOp):
-        return (
-            operation.function
-            if isinstance(operation.function, (Expr, FExpr))
-            else None
-        )
-    if isinstance(
-        operation, (FilterOp, TakeWhileOp, TakeWhileInclusiveOp, DropWhileOp)
-    ):
-        return (
-            operation.predicate
-            if isinstance(operation.predicate, (Expr, FExpr))
-            else None
-        )
+        return operation.function if isinstance(operation.function, (Expr, FExpr)) else None
+    if isinstance(operation, (FilterOp, TakeWhileOp, TakeWhileInclusiveOp, DropWhileOp)):
+        return operation.predicate if isinstance(operation.predicate, (Expr, FExpr)) else None
     return None
 
 
@@ -302,9 +291,7 @@ def _compile_stage(operation: Operation, kind: NativeKind) -> tuple[Any | None, 
         if operation.function.kind not in ("int", "float"):
             return None, "native map expressions must produce numeric values"
         return (0, operation.function.native_instructions()), ""
-    if isinstance(operation, FilterOp) and isinstance(
-        operation.predicate, (Expr, FExpr)
-    ):
+    if isinstance(operation, FilterOp) and isinstance(operation.predicate, (Expr, FExpr)):
         return (
             2 if operation.negate else 1,
             operation.predicate.native_instructions(),
@@ -316,17 +303,13 @@ def _compile_stage(operation: Operation, kind: NativeKind) -> tuple[Any | None, 
         if kind == "f64":
             return None, "f64 distinct is not native-compilable"
         return (5, ()), ""
-    if isinstance(operation, TakeWhileOp) and isinstance(
-        operation.predicate, (Expr, FExpr)
-    ):
+    if isinstance(operation, TakeWhileOp) and isinstance(operation.predicate, (Expr, FExpr)):
         return (6, operation.predicate.native_instructions()), ""
     if isinstance(operation, TakeWhileInclusiveOp) and isinstance(
         operation.predicate, (Expr, FExpr)
     ):
         return (8, operation.predicate.native_instructions()), ""
-    if isinstance(operation, DropWhileOp) and isinstance(
-        operation.predicate, (Expr, FExpr)
-    ):
+    if isinstance(operation, DropWhileOp) and isinstance(operation.predicate, (Expr, FExpr)):
         return (7, operation.predicate.native_instructions()), ""
     return None, f"operation {operation.name!r} is not native-compilable"
 
@@ -371,11 +354,7 @@ def _compile(
         buffer_kind = known_buffer_kind
     if buffer_kind is not None and kind != buffer_kind:
         return None, f"a {buffer_kind} buffer cannot enter the native {kind} kernel"
-    if (
-        kind == "f64"
-        and isinstance(source, range)
-        and not _f64_range_starts_with_map(plan)
-    ):
+    if kind == "f64" and isinstance(source, range) and not _f64_range_starts_with_map(plan):
         return (
             None,
             "fitem predicate-only range is not a float source; it requires a preceding fitem map",
@@ -442,11 +421,7 @@ def _extend_native_prefix(
         if operation_kind == "f64":
             if has_unique:
                 return None
-            if (
-                isinstance(source, range)
-                and not isinstance(operation, MapOp)
-                and not has_f64_map
-            ):
+            if isinstance(source, range) and not isinstance(operation, MapOp) and not has_f64_map:
                 return None
             has_f64_map = has_f64_map or isinstance(operation, MapOp)
         expression_kind = operation_kind
@@ -570,11 +545,7 @@ def _copy_would_dominate_short_circuit(
         and _numpy_buffer_kind(source) is None
     ) or size is None:
         return False
-    limits = [
-        operation.count
-        for operation in plan.operations
-        if isinstance(operation, TakeOp)
-    ]
+    limits = [operation.count for operation in plan.operations if isinstance(operation, TakeOp)]
     if not limits:
         return False
     smallest_limit = min(limits)
@@ -582,6 +553,27 @@ def _copy_would_dominate_short_circuit(
         smallest_limit <= _COPY_SHORT_CIRCUIT_LIMIT
         and smallest_limit * _COPY_SHORT_CIRCUIT_RATIO < size
     )
+
+
+def _has_retained_take_endpoint(plan: Pipeline, program: NativeProgram, target: str) -> bool:
+    """Recognize a fused list terminal that can stop without copying its retained source."""
+    source = program.source
+    if (
+        target != "list"
+        or program.kind != "i64"
+        or type(source) not in (list, tuple)
+        or not any(isinstance(operation, (MapOp, FilterOp)) for operation in plan.operations)
+        or not any(
+            isinstance(operation, TakeOp) and operation.count < len(source)
+            for operation in plan.operations
+        )
+    ):
+        return False
+    try:
+        from fpstreams import _native
+    except ImportError:
+        return False
+    return callable(getattr(_native, "materialize_i64_take_exact_list", None))
 
 
 def _retained_one_shot_decision(plan: Pipeline) -> EngineDecision | None:
@@ -598,6 +590,7 @@ def select_engine(
     plan: Pipeline,
     *,
     _known_buffer_kind: NativeKind | None = None,
+    _materialize_list: bool = False,
 ) -> EngineDecision:
     """Select Python or native execution for a fully compilable operation pipeline.
 
@@ -608,25 +601,25 @@ def select_engine(
         return EngineDecision("python", "python engine explicitly requested")
     if retained_one_shot := _retained_one_shot_decision(plan):
         return retained_one_shot
-    # Rust adapters copy list/tuple sources in full; a tiny take result cannot amortize that cost.
-    if plan.engine == "auto" and _copy_would_dominate_short_circuit(
-        plan,
-        known_buffer_kind=_known_buffer_kind,
-    ):
-        return EngineDecision(
-            "python",
-            "avoided copying the entire list or tuple for a tiny short-circuit output",
-        )
-
     program, reason = _compile(plan, known_buffer_kind=_known_buffer_kind)
     if program is None:
         if plan.engine == "native":
             raise NativeUnsupportedError(reason)
         return EngineDecision("python", reason)
+    if (
+        plan.engine == "auto"
+        and _copy_would_dominate_short_circuit(
+            plan,
+            known_buffer_kind=_known_buffer_kind,
+        )
+        and not _has_retained_take_endpoint(plan, program, "list" if _materialize_list else "")
+    ):
+        return EngineDecision(
+            "python",
+            "avoided copying the entire list or tuple for a tiny short-circuit output",
+        )
     buffer_kind = (
-        _known_buffer_kind
-        if _known_buffer_kind is not None
-        else _numpy_buffer_kind(program.source)
+        _known_buffer_kind if _known_buffer_kind is not None else _numpy_buffer_kind(program.source)
     )
     if buffer_kind is not None and not _buffer_extraction_available(buffer_kind):
         reason = f"native extension lacks {buffer_kind} buffer snapshot endpoints"
@@ -873,8 +866,8 @@ def select_terminal_engine(plan: Pipeline, terminal: TerminalName) -> EngineDeci
     source = plan.source.native_data
     if retained_one_shot := _retained_one_shot_decision(plan):
         return _terminal_metadata(retained_one_shot, plan, terminal)
-    source_decision, buffer_kind, source_is_container = (
-        _identity_source_terminal_context(plan, terminal, source)
+    source_decision, buffer_kind, source_is_container = _identity_source_terminal_context(
+        plan, terminal, source
     )
     if source_decision is not None:
         return source_decision
@@ -899,9 +892,7 @@ def select_terminal_engine(plan: Pipeline, terminal: TerminalName) -> EngineDeci
         )
     mean_candidate = _auto_exact_container_mean_program(plan, terminal)
     program, reason = (
-        mean_candidate
-        if mean_candidate is not None
-        else _identity_program(plan, buffer_kind)
+        mean_candidate if mean_candidate is not None else _identity_program(plan, buffer_kind)
     )
     if program is None:
         if plan.engine == "native":
@@ -951,16 +942,16 @@ def select_terminal_engine(plan: Pipeline, terminal: TerminalName) -> EngineDeci
     )
 
 
-def select_materializing_engine(plan: Pipeline) -> EngineDecision:
+def select_materializing_engine(plan: Pipeline, target: str = "iterate") -> EngineDecision:
     """Select full native or safe hybrid execution for a terminal that consumes all output.
 
     Hybrid mode is considered only after automatic full-plan compilation fails. It requires an
     available extension, a source above the crossover threshold, and a Python suffix that does
-    not depend on streaming a short-circuit or bounded external-sort stage.
+    not depend on streaming a short-circuit or adaptive sort stage.
     """
     if not plan.operations and _numpy_buffer_kind(plan.source.native_data) is not None:
         return select_terminal_engine(plan, "list")
-    decision = select_engine(plan)
+    decision = select_engine(plan, _materialize_list=target == "list")
     if _auto_i64_materialization_exposes_external_identity(plan, decision):
         return EngineDecision(
             "python",
@@ -989,8 +980,7 @@ def select_materializing_engine(plan: Pipeline) -> EngineDecision:
         (
             operation
             for operation in suffix
-            if isinstance(operation, (TakeOp, TakeWhileOp, TakeWhileInclusiveOp, ZipOp))
-            or (isinstance(operation, SortOp) and operation.buffer_size is not None)
+            if isinstance(operation, (TakeOp, TakeWhileOp, TakeWhileInclusiveOp, ZipOp, SortOp))
         ),
         None,
     )

@@ -35,7 +35,7 @@ when the expression is built. Booleans, numeric subclasses, and objects with
 custom conversion methods are rejected. Use a callable when you need those
 objects' Python behavior.
 
-Version 2.2.0 fixes a signed-zero error: `FExpr.constant(-0.0)` keeps its
+The constant factory preserves the sign of negative zero: `FExpr.constant(-0.0)` keeps its
 negative sign, including after a positive-zero expression has populated the cache.
 
 It also fixes cache collisions between numerically equal constants of different

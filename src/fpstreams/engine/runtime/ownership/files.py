@@ -130,6 +130,28 @@ class FileManager:
                 tracked._close_owned()
                 raise
 
+    def reserve_external(self) -> ExternalFileLease:
+        """Count one non-binary engine file handle, such as a SQLite connection."""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError("query file manager is closed")
+            if self._metrics.open_files >= self._limits.max_open_files:
+                raise FileLimitError(
+                    "open file limit exceeded: "
+                    f"current={self._metrics.open_files}, limit={self._limits.max_open_files}"
+                )
+            self._metrics.open_files += 1
+            self._metrics.high_water_open_files = max(
+                self._metrics.high_water_open_files,
+                self._metrics.open_files,
+            )
+            lease = ExternalFileLease(self, self._resources)
+            try:
+                return self._resources.own(lease, lambda value: value._close_owned())
+            except BaseException:
+                lease._close_owned()
+                raise
+
     def close(self) -> None:
         """Prevent new leases before the runtime starts closing existing owners."""
         with self._lock:
@@ -139,3 +161,25 @@ class FileManager:
         """Return one previously acquired descriptor slot."""
         with self._lock:
             self._metrics.open_files -= 1
+
+
+class ExternalFileLease:
+    """Query-owned accounting for one engine handle outside FileManager.open()."""
+
+    __slots__ = ("_manager", "_released", "_resources")
+
+    def __init__(self, manager: FileManager, resources: ResourceRegistry) -> None:
+        self._manager = manager
+        self._resources = resources
+        self._released = False
+
+    def close(self) -> None:
+        """Return this handle's descriptor slot exactly once."""
+        if not self._released:
+            self._resources.release(self)
+
+    def _close_owned(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._manager._release()

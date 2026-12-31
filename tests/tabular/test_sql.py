@@ -253,7 +253,7 @@ def test_sqlite_sink_rolls_back_batches_and_schema_changes_on_error(tmp_path: Pa
         ).fetchone() == (0,)
 
 
-def test_sqlite_sink_preserves_primary_error_and_attempts_every_cleanup(  # noqa: C901
+def test_sqlite_sink_preserves_primary_error_and_attempts_every_cleanup(
     tmp_path: Path, monkeypatch
 ) -> None:
     primary = ValueError("row pull failed")
@@ -322,24 +322,17 @@ def test_sqlite_sink_preserves_primary_error_and_attempts_every_cleanup(  # noqa
     connection = Connection(cursor)
     monkeypatch.setattr(sqlite_sink.sqlite3, "connect", lambda *_args, **_kwargs: connection)
 
-    class DirectRows(fpstreams.Rows[dict[str, int]]):
-        def __init__(self) -> None:
-            pass
-
-        def __iter__(self) -> Iterator[dict[str, int]]:
-            return source
-
     with pytest.raises(ValueError) as captured:
-        DirectRows().to_sqlite(tmp_path / "unused.db", "events", batch_size=1)
+        fpstreams.rows(source).to_sqlite(tmp_path / "unused.db", "events", batch_size=1)
 
     assert captured.value is primary
     assert captured.value.__notes__ == [
         "cleanup failed: RuntimeError: rollback failed",
-        "cleanup failed: OSError: source close failed",
         "cleanup failed: KeyError: 'cursor close failed'",
         "cleanup failed: LookupError: connection close failed",
+        "cleanup failed with OSError: source close failed",
     ]
-    assert events == ["rollback", "source.close", "cursor.close", "connection.close"]
+    assert events == ["rollback", "cursor.close", "connection.close", "source.close"]
     assert source.close_calls == cursor.close_calls == connection.close_calls == 1
     assert connection.rollback_calls == 1
 
@@ -449,7 +442,6 @@ def test_database_batches_snapshot_reused_rows_and_parameters(
 
     sqlite_sink = tmp_path / "sqlite.db"
     assert (
-        fpstreams.rows(reused_rows()).to_sqlite(sqlite_sink, "records", batch_size=batch_size)
-        == 3
+        fpstreams.rows(reused_rows()).to_sqlite(sqlite_sink, "records", batch_size=batch_size) == 3
     )
     assert read_ids(sqlite_sink) == [0, 1, 2]

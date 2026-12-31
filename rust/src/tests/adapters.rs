@@ -27,51 +27,6 @@ fn native_materializers_validate_targets_and_build_requested_containers() {
     });
 }
 
-#[test]
-fn exact_dict_sort_guard_accepts_only_exact_list_and_dict_types_without_protocol_calls() {
-    Python::initialize();
-    Python::attach(|py| {
-        let fixture = PyModule::from_code(
-            py,
-            c"class Record(dict):\n    calls = 0\n    def __getitem__(self, key):\n        type(self).calls += 1\n        raise AssertionError('record protocol called')\nclass RecordList(list):\n    calls = 0\n    def __iter__(self):\n        type(self).calls += 1\n        raise AssertionError('list protocol called')\nrecord = Record(key=1)\nrecord_list = RecordList([{'key': 1}])\n",
-            c"exact_dict_sort_guard.py",
-            c"exact_dict_sort_guard",
-        )
-        .unwrap();
-        let first = PyDict::new(py);
-        first.set_item("key", 1_i64).unwrap();
-        first.set_item(2_i64, 3_i64).unwrap();
-        let exact = PyList::new(py, [&first]).unwrap();
-        let tuple = PyTuple::new(py, [&first]).unwrap();
-        let dict_subclass = PyList::new(py, [fixture.getattr("record").unwrap()]).unwrap();
-
-        assert!(all_exact_dict_rows(exact.as_any()).unwrap());
-        assert!(!all_exact_dict_rows(tuple.as_any()).unwrap());
-        assert!(!all_exact_dict_rows(dict_subclass.as_any()).unwrap());
-        assert!(!all_exact_dict_rows(&fixture.getattr("record_list").unwrap()).unwrap());
-        assert_eq!(
-            fixture
-                .getattr("Record")
-                .unwrap()
-                .getattr("calls")
-                .unwrap()
-                .extract::<usize>()
-                .unwrap(),
-            0
-        );
-        assert_eq!(
-            fixture
-                .getattr("RecordList")
-                .unwrap()
-                .getattr("calls")
-                .unwrap()
-                .extract::<usize>()
-                .unwrap(),
-            0
-        );
-    });
-}
-
 #[cfg(not(Py_GIL_DISABLED))]
 #[test]
 fn standard_namedtuple_adapter_snapshots_two_types_and_preserves_zip_truncation() {

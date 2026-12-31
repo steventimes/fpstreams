@@ -19,19 +19,10 @@ _BUILTIN_TYPE = type
 
 @dataclass(frozen=True, slots=True)
 class ClosedPairAggregations:
-    """One revalidated native-compatible set of whole-value aggregation lanes."""
+    """One project-built native-compatible set of whole-value aggregation lanes."""
 
     items: AggregationItems
     kinds: tuple[PairAggregationKind, ...]
-
-    def is_live(self) -> bool:
-        """Revalidate public collector lifecycle state after the source has opened."""
-        return all(
-            _closed_kind(aggregation) == expected
-            for (_name, aggregation), expected in zip(
-                self.items, self.kinds, strict=True
-            )
-        )
 
 
 def _closed_kind(aggregation: Any) -> PairAggregationKind | None:
@@ -54,7 +45,7 @@ def _closed_kind(aggregation: Any) -> PairAggregationKind | None:
 def compile_closed_pair_aggregations(
     items: AggregationItems,
 ) -> ClosedPairAggregations | None:
-    """Compile unchanged project factories or decline to the canonical collectors."""
+    """Compile project-built factory metadata or decline to canonical collectors."""
     kinds: list[PairAggregationKind] = []
     for name, aggregation in items:
         # Generic states index every lane by its output name on every row. A string

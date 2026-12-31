@@ -83,9 +83,7 @@ def step_collectors(states: dict[str, Any], items: CollectorItems, value: Any) -
             states[name] = collector.step(state, value)
 
 
-def finish_collectors(
-    states: Mapping[str, Any], items: CollectorItems
-) -> dict[str, Any]:
+def finish_collectors(states: Mapping[str, Any], items: CollectorItems) -> dict[str, Any]:
     """Finish every named state and return results in collector order."""
     return {name: collector.finish(states[name]) for name, collector in items}
 
@@ -463,9 +461,7 @@ class Collectors(Generic[_Bound]):
     def grouping_by(
         cls,
         classifier: Selector,
-        downstream: (
-            Collector[_Bound, Any, R] | Callable[[Iterable[_Bound]], R] | None
-        ) = None,
+        downstream: (Collector[_Bound, Any, R] | Callable[[Iterable[_Bound]], R] | None) = None,
     ) -> Collector[_Bound, dict[Any, Any], dict[Any, R | list[_Bound]]]: ...
 
     @classmethod
@@ -489,9 +485,7 @@ class Collectors(Generic[_Bound]):
             A collector that finishes every encountered group's state into a dictionary.
         """
         classify = compile_selector(classifier)
-        reduction = _as_collector(
-            Collectors.to_list() if downstream is None else downstream
-        )
+        reduction = _as_collector(Collectors.to_list() if downstream is None else downstream)
         missing = object()
 
         def step(groups: dict[Any, Any], value: T) -> dict[Any, Any]:
@@ -522,9 +516,7 @@ class Collectors(Generic[_Bound]):
     def partitioning_by(
         cls,
         predicate: Selector,
-        downstream: (
-            Collector[_Bound, Any, R] | Callable[[Iterable[_Bound]], R] | None
-        ) = None,
+        downstream: (Collector[_Bound, Any, R] | Callable[[Iterable[_Bound]], R] | None) = None,
     ) -> Collector[_Bound, dict[bool, Any], dict[bool, R | list[_Bound]]]: ...
 
     @classmethod
@@ -548,9 +540,7 @@ class Collectors(Generic[_Bound]):
             A collector returning `{False: false_result, True: true_result}`.
         """
         test = compile_selector(predicate)
-        reduction = _as_collector(
-            Collectors.to_list() if downstream is None else downstream
-        )
+        reduction = _as_collector(Collectors.to_list() if downstream is None else downstream)
 
         def initialize() -> dict[bool, Any]:
             """Create separate downstream identity states for both Boolean keys."""
@@ -820,9 +810,7 @@ class Collectors(Generic[_Bound]):
 
         def initialize() -> _TeeState:
             """Initialize independent left and right downstream states."""
-            return _TeeState(
-                left_reduction.initializer(), right_reduction.initializer()
-            )
+            return _TeeState(left_reduction.initializer(), right_reduction.initializer())
 
         def step(state: _TeeState, value: T) -> _TeeState:
             """Offer `value` to each downstream state that is not complete."""
@@ -846,18 +834,12 @@ class Collectors(Generic[_Bound]):
         def combine(first: _TeeState, second: _TeeState) -> _TeeState:
             """Merge the two downstream states without invoking finishers or the merger."""
             if left_reduction.combine is None or right_reduction.combine is None:
-                raise ValueError(
-                    "both teeing downstream collectors must provide combine functions"
-                )
+                raise ValueError("both teeing downstream collectors must provide combine functions")
             combined_left = left_reduction.combine(first.left, second.left)
             # The left callback may replace or remove the right combiner.
             if right_reduction.combine is None:
-                raise ValueError(
-                    "both teeing downstream collectors must provide combine functions"
-                )
-            return _TeeState(
-                combined_left, right_reduction.combine(first.right, second.right)
-            )
+                raise ValueError("both teeing downstream collectors must provide combine functions")
+            return _TeeState(combined_left, right_reduction.combine(first.right, second.right))
 
         return Collector(
             initialize,
@@ -865,8 +847,7 @@ class Collectors(Generic[_Bound]):
             finish,
             combine=(
                 combine
-                if left_reduction.combine is not None
-                and right_reduction.combine is not None
+                if left_reduction.combine is not None and right_reduction.combine is not None
                 else None
             ),
             done=done,
@@ -942,9 +923,7 @@ class Collectors(Generic[_Bound]):
 
     @overload
     @classmethod
-    def summing(
-        cls, selector: Selector | None = None
-    ) -> Collector[_Bound, Any, Any]: ...
+    def summing(cls, selector: Selector | None = None) -> Collector[_Bound, Any, Any]: ...
 
     @classmethod
     def summing(cls, selector: Selector | None = None) -> Collector[T, Any, Any]:
@@ -976,9 +955,7 @@ class Collectors(Generic[_Bound]):
     ) -> Collector[_Bound, tuple[Any, int], object]: ...
 
     @classmethod
-    def averaging(
-        cls, selector: Selector | None = None
-    ) -> Collector[T, tuple[Any, int], object]:
+    def averaging(cls, selector: Selector | None = None) -> Collector[T, tuple[Any, int], object]:
         """Build a collector that tracks selected-value sum and count for a mean.
 
         Empty input returns `0.0`. Nonempty input divides the accumulated sum by count during
@@ -1147,9 +1124,7 @@ class Collectors(Generic[_Bound]):
 
     @overload
     @classmethod
-    def head(
-        cls, count: SupportsIndex
-    ) -> Collector[_Bound, list[_Bound], list[_Bound]]: ...
+    def head(cls, count: SupportsIndex) -> Collector[_Bound, list[_Bound], list[_Bound]]: ...
 
     @classmethod
     def head(cls, count: SupportsIndex) -> Collector[T, list[T], list[T]]:
@@ -1187,9 +1162,7 @@ class Collectors(Generic[_Bound]):
 
     @overload
     @classmethod
-    def tail(
-        cls, count: SupportsIndex
-    ) -> Collector[_Bound, deque[_Bound], list[_Bound]]: ...
+    def tail(cls, count: SupportsIndex) -> Collector[_Bound, deque[_Bound], list[_Bound]]: ...
 
     @classmethod
     def tail(cls, count: SupportsIndex) -> Collector[T, deque[T], list[T]]:
@@ -1316,9 +1289,7 @@ class Collectors(Generic[_Bound]):
         return Collector(dict, step)
 
     @staticmethod
-    def to_columns() -> (
-        Collector[Mapping[str, Any], _ColumnsState, dict[str, list[Any]]]
-    ):
+    def to_columns() -> Collector[Mapping[str, Any], _ColumnsState, dict[str, list[Any]]]:
         """Build a collector that transposes variably shaped mapping rows into columns.
 
         Columns retain field encounter order. Fields introduced by later rows are backfilled

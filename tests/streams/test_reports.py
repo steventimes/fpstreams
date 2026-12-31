@@ -195,9 +195,27 @@ def test_run_with_report_events_are_bounded_for_each_terminal(count: int) -> Non
     assert subsequent.report.events_truncated is False
 
 
-def test_execution_report_keeps_the_existing_positional_constructor() -> None:
+def test_execution_report_accepts_its_current_public_fields() -> None:
     report = fpstreams.ExecutionReport(
-        "count", "auto", "not_compiled", "metadata", "size", 0, 0, 0, 0
+        terminal="count",
+        requested_engine="auto",
+        compiler_engine="not_compiled",
+        strategy="metadata",
+        reason="size",
+        elapsed_ns=0,
+        peak_owned_async_tasks=0,
+        peak_spill_files=0,
+        spill_bytes_written=0,
+        retained_spill_bytes=0,
+        peak_retained_spill_bytes=0,
+        working_memory_environment_source="test",
+        observed_physical_available_bytes=0,
+        observed_address_space_available_bytes=0,
+        observed_process_rss_bytes=0,
+        working_memory_ceiling_bytes=0,
+        working_memory_headroom_bytes=0,
+        peak_working_memory_reserved_bytes=0,
+        peak_reclaimable_working_memory_bytes=0,
     )
 
     assert report.events == ()
@@ -448,7 +466,7 @@ def test_report_metadata_export_is_detached_and_never_inspects_terminal_values()
     metadata = observed.report.to_dict()
     assert json.loads(json.dumps(metadata)) == metadata
     assert metadata["kind"] == "fpstreams.execution_report"
-    assert metadata["schema_version"] == 1
+    assert metadata["schema_version"] == 3
     assert metadata["resource_scope"] == "query_owned"
     assert metadata["metric_units"]["elapsed_ns"] == "nanoseconds"
     assert "value" not in metadata and calls == [id(value)]

@@ -121,9 +121,7 @@ class _RowsFactory:
 
     def from_jsonl(
         self,
-        path: (
-            str | os.PathLike[str] | TextIO | BinaryIO | Callable[[], TextIO | BinaryIO]
-        ),
+        path: (str | os.PathLike[str] | TextIO | BinaryIO | Callable[[], TextIO | BinaryIO]),
         *,
         encoding: str = "utf-8",
         max_record_bytes: int | None = 8 * 1024 * 1024,
@@ -146,9 +144,7 @@ class _RowsFactory:
             max_record_bytes=max_record_bytes,
         )
 
-    def from_arrow(
-        self, source: Any, *, batch_size: int = 65_536
-    ) -> Rows[dict[str, Any]]:
+    def from_arrow(self, source: Any, *, batch_size: int = 65_536) -> Rows[dict[str, Any]]:
         """Adapt an Arrow object or C Stream provider to dictionary rows.
 
         Args:

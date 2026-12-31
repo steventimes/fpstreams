@@ -7,7 +7,7 @@ Use `aflow(source)` with an iterable or async iterable.
 
 ## Consumption and cleanup
 
-In the 2.5.0 async uniqueness path, `distinct` and `distinct_by` compare
+In the async uniqueness path, `distinct` and `distinct_by` compare
 hashable and unhashable keys across categories. The first accepted equal key
 wins; additional equality callbacks and their errors are observable. State uses
 O(H + U) references and cross-category comparisons can take O(H × U) time for
@@ -21,16 +21,16 @@ boundary occurs before the previous group is emitted. It holds the whole
 current group in memory and keeps original item references in the tuple. An
 infinite run with no key change cannot produce a completed group.
 
-In the 2.5.0 async `concat` path, an additional source is opened only
+In the async `concat` path, an additional source is opened only
 when reached and is closed on completion or early exit. A directly supplied
 one-shot iterator shared with the input keeps one owner, including when it is a
 synchronous iterator adapted for async iteration.
 
-In the 2.5.0 async grouping path, `reduce_by` and `frequencies` propagate
+In the async grouping path, `reduce_by` and `frequencies` propagate
 errors raised by a key's custom hash or equality operation unchanged. An
 unhashable key raises `TypeError`.
 
-In the 2.5.0 source, async `chunk(size, strict=True)` reads an
+Async `chunk(size, strict=True)` reads an
 incomplete tail before raising `ValueError` and does not emit that tail. The
 default emits the shorter tuple. Stopping before the tail does not validate it;
 when the error occurs, the operation closes the owned source when it supports
@@ -38,6 +38,8 @@ closing. Async `batch_by_size` checks the next item
 and its size before emitting a pending batch, including when `max_count` has
 been reached. A source error, size error, or strict oversized item can prevent
 that pending batch from being emitted. Normal exhaustion emits a nonempty tail.
+Retained batches participate in the active query's estimated working-memory budget;
+an indivisible batch item that cannot reserve room raises `BufferLimitError`.
 
 Async `zip` and `zip_longest` await their left and right inputs in order, not
 concurrently. A left input that waits for the right input to start can stall.
@@ -97,12 +99,12 @@ returns itself from `__iter__` or `__aiter__`, the current implementation calls
 that method once to acquire it and again when entering the iteration loop.
 Side effects in these methods can therefore be observed twice.
 
-## Statistics and rolling windows (2.5.0)
+## Statistics and rolling windows
 
 `rolling_statistics(size, selector=..., ddof=0)` returns an AsyncFlow of
 `(count, mean, variance)` tuples. The selector remains synchronous. Missing
 values, warmup output, configuration errors, and fresh-state rules match
-[Flow statistics](flow.md#statistical-pipelines-250).
+[Flow statistics](flow.md#statistical-pipelines).
 
 ```python
 import asyncio
@@ -122,8 +124,7 @@ asyncio.run(summarize())
 Collector state callbacks follow their synchronous contract; await the async
 terminal that consumes the flow. Cancellation closes the owned upstream
 iterator. The optional sketches use the same `collect()` entry point; see
-[Collector statistics](collecting.md#shared-and-approximate-statistics-250).
-These additions require the source version.
+[Collector statistics](collecting.md#shared-and-approximate-statistics).
 
 ## Creating an async flow
 
@@ -131,7 +132,7 @@ These additions require the source version.
 | --- | --- |
 | `aflow(source)` | Wrap a synchronous or asynchronous iterable |
 | `aflow.defer(factory)` | Call the source factory for each execution |
-| `aflow.unfold(seed, function)` (2.4.0) | Resolve `(value, next_state)` transitions until `None` is returned |
+| `aflow.unfold(seed, function)` | Resolve `(value, next_state)` transitions until `None` is returned |
 | `aflow.from_queue(queue, stop=...)` | Read a caller-owned `asyncio.Queue` once, optionally until an identity sentinel |
 | `aflow.from_file(path)` | Read text lines without blocking the event loop |
 | `aflow.interval(seconds)` | Emit increasing integers on a timer |
@@ -142,7 +143,7 @@ Avoid `prefetch()` when `Queue.join()` or per-item acknowledgements must track
 each `get()` exactly.
 
 File sources own their handles and use the optional `async` extra (`aiofiles`).
-In the 2.5.0 source, cancellation waits for in-flight file operations and
+Cancellation waits for in-flight file operations and
 any required close attempt before propagating. If close fails, cancellation is
 preserved and the close failure is added to its notes. Cancelling an await does
 not stop a filesystem call running in a thread: a stalled call can delay
@@ -180,7 +181,7 @@ async def main():
 asyncio.run(main())
 ```
 
-### Explicit asynchronous accumulator contract (2.5.0)
+### Explicit asynchronous accumulator contract
 
 `fold_async(initializer, function)` returns a lazy `AsyncFlow[R]`. Both hooks
 must return awaitables under this typed contract. Each hook result is awaited
@@ -228,7 +229,7 @@ Execution reuses `fold`; it does not add runtime checks for hook awaitability
 or state types, and nested `Any` remains unknown. Use a
 caller-owned runtime check when accepting untrusted dynamic callback results.
 
-## Thread state through async callbacks (2.4.0) {#thread-state-through-async-callbacks-unreleased}
+## Thread state through async callbacks {#thread-state-through-async-callbacks}
 
 `AsyncFlow.unfold` and `aflow.unfold` accept synchronous, asynchronous, or mixed
 callbacks. Each call resolves before the next transition starts. Returning
@@ -268,13 +269,13 @@ Neither operation starts background work or prefetches the next transition.
 Cancellation propagates to the active callback and closes the owned iterator
 chain. Each evaluation begins with the supplied seed by reference; use
 `aflow.defer` when mutable state needs a new instance. See the
-[synchronous state examples](flow.md#state-driven-generation-and-mapping-unreleased)
+[synchronous state examples](flow.md#state-driven-generation-and-mapping)
 for tuple ordering and empty-input behavior.
 
-## Reuse sliding-window aggregates (2.4.0) {#reuse-sliding-window-aggregates-unreleased}
+## Reuse sliding-window aggregates {#reuse-sliding-window-aggregates}
 
 `AsyncFlow.window_reduce(size, combine, step=1)` uses the same ordered aggregation
-strategies and [algebraic contract](flow.md#reuse-sliding-window-aggregates-unreleased)
+strategies and [algebraic contract](flow.md#reuse-sliding-window-aggregates)
 as the synchronous operation. The combine function is synchronous. It must be
 associative and must not modify its arguments; source values and emitted
 aggregates must remain unchanged during iteration. Awaitable combine functions
@@ -295,10 +296,59 @@ waiting for the next source item propagates upstream and closes the iterator
 chain. A stack transfer runs synchronously and can take linear work in the
 window size; this operation adds no scheduling checkpoint inside a combine call.
 
-## Reduce adjacent runs with a Collector (2.4.0) {#reduce-adjacent-runs-with-a-collector-unreleased}
+## Tumbling event-time windows
+
+`AsyncFlow.window_aggregate_by_event_time(timestamp, size, collector, key=None)`
+consumes data events and explicit `Watermark(integer_timestamp)` control values in
+one input stream. Timestamps and window size use the same application-defined
+integer unit. Windows are half-open, `[start, start + size)`. A watermark must not
+move backward; an event earlier than the latest watermark raises `ValueError`,
+while an event equal to it is accepted. A watermark closes windows whose end is at
+most its timestamp. Finite source exhaustion closes all remaining windows.
+
+Each output is `(start, end, key, value)`. `key=None` creates one unkeyed aggregate
+per window. Keys within a window follow first encounter; windows emit in ascending
+start order. Timestamp and key selectors run once per data event, and collector
+callbacks run in encounter order. Each state is finished once when its window
+closes. The collector state is estimated against QueryMemory; an indivisible or
+growing state that cannot reserve more memory raises `BufferLimitError`. A stalled
+watermark can retain an unbounded number of windows and keys until that limit is
+reached. The operator does not spill collector state.
+
+`map`, `filter`, `filter_map`, `tap`, `flat_map`, `take`, `drop`,
+`take_while`, `take_while_inclusive`, and `drop_while` pass watermarks through
+without giving them to ordinary callbacks or counting them as data. `map_async`
+waits for earlier admitted callbacks before emitting a watermark, then admits
+later data. `merge` emits the minimum latest watermark after each live input has
+sent one; completed inputs leave that coordination. `combine_latest` coordinates
+watermarks separately and never puts them in latest-value tuples. `concat` keeps
+its sequential message order, so all sources must use a nondecreasing watermark
+domain. Other operators do not promise event-time propagation.
+
+```python
+from fpstreams import Collectors, Watermark, aflow
+
+events = aflow([
+    {"at": 2, "kind": "a"},
+    {"at": 8, "kind": "a"},
+    Watermark(10),
+    {"at": 12, "kind": "a"},
+    Watermark(20),
+])
+counts = events.window_aggregate_by_event_time(
+    "at", 10, Collectors.counting(), key="kind"
+)
+```
+
+`window_count_by_event_time` is the count-specialized form of this operation. These
+are in-process tumbling windows; they do not provide late-event retractions, durable
+recovery, or a guarantee that arbitrary callback allocations fit within the
+engine-managed budget.
+
+## Reduce adjacent runs with a Collector {#reduce-adjacent-runs-with-a-collector}
 
 `AsyncFlow.collapse(predicate, collector)` follows the same
-[run and Collector rules](flow.md#reduce-adjacent-runs-with-a-collector-unreleased).
+[run and Collector rules](flow.md#reduce-adjacent-runs-with-a-collector).
 The adjacent predicate may be synchronous or awaitable:
 
 ```python
@@ -327,6 +377,13 @@ for the predicate closes upstream without finishing the pending run.
 `capacity` accepted values. It preserves encounter order and cancels its owned
 producer task when downstream stops or fails.
 
+Accepted values hold an estimated QueryMemory reservation from the source pull
+through downstream handoff. Admission waits for this operator's queued values
+to be released; if the minimum 4 KiB slot cannot fit and no local value can
+release capacity, prefetch raises `BufferLimitError`. The estimate uses the
+value's shallow Python size and does not include arbitrary referenced objects
+or allocations inside a source or callback.
+
 ~~~python
 values = await aflow(source).prefetch(32).map_async(transform, concurrency=8).to_list()
 ~~~
@@ -334,6 +391,13 @@ values = await aflow(source).prefetch(32).map_async(transform, concurrency=8).to
 Prefetch is useful when upstream latency and downstream work overlap. It is not
 a concurrency setting for `map_async`, and increasing the capacity also
 increases the maximum retained input.
+
+Concurrent `map_async` reserves an estimated 4 KiB slot before each input pull,
+then adjusts the reservation to the shallow size of its completed result (up to
+1 MiB per item). If one minimum slot cannot be reserved, it raises
+`BufferLimitError` before pulling another item. When an input callback returns a
+larger result than can be admitted, the query fails after that callback has
+completed; arbitrary callback allocations are outside this estimate.
 
 On normal completion, accepted values are emitted in order. If the producer
 fails, values already accepted by the buffer are emitted before its error.
@@ -354,7 +418,7 @@ tasks to stop before upstream resources close. The caller that encountered the
 rejection still receives that submission error. No replacement task is created
 for this fallback; later close calls can observe that cleanup has finished.
 
-In the 2.5.0 source, cancelling a caller that is already waiting for a
+Cancelling a caller that is already waiting for a
 cancelled child to stop does not cancel that child again. The wait finishes
 before caller cancellation propagates, including when a timeout has cancelled
 an upstream pull. A child that never finishes can delay this wait indefinitely.
@@ -390,7 +454,7 @@ results = await (
 Use `spaceout(seconds)` when every pair of emissions needs a minimum gap. `delay(seconds)` waits
 once, before the first upstream item is requested.
 
-In the 2.5.0 source, NaN durations raise `ValueError` when configuring
+NaN durations raise `ValueError` when configuring
 `interval`, `delay`, `throttle`, `spaceout`, `timeout`, `debounce`,
 `buffer_timeout` (also `batch_timeout`), `map_async`, and `map_batches`.
 `session_window` already rejects NaN. Zero remains valid for `interval` and
@@ -420,7 +484,7 @@ Cancellation and cleanup apply to work owned by the pipeline. Whether an
 external request, thread, or independently created task actually stops depends
 on that work's implementation.
 
-In the 2.5.0 source, the concurrency limits of `map_async` and `merge_map`,
+The concurrency limits of `map_async` and `merge_map`,
 and the result buffer of `map_async`, must be positive integers.
 Integer-like values use `__index__` and
 are normalized when configuring the flow, before it opens its source.
@@ -445,7 +509,7 @@ total = await aflow(amounts).sum(start=opening_balance)
 The extreme-value terminals raise `EmptyFlowError` on an empty source. `sum` returns `start` for an
 empty source. Exceptions and cancellation close the owned upstream iterator before propagating.
 
-## Bounded ranking (2.6.0)
+## Bounded ranking
 
 `top(count, key=...)` and `bottom(count, key=...)` return up to `count` original items in
 descending or ascending key order. They retain at most `count` items, preserve encounter order for

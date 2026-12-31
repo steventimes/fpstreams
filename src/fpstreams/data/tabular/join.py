@@ -112,8 +112,7 @@ class _JoinTargetCache:
                 (name2, target2 if target2 is not None else f"{name2}{suffix}"),
             )
         return tuple(
-            (name, target if target is not None else f"{name}{suffix}")
-            for name, target in plan
+            (name, target if target is not None else f"{name}{suffix}") for name, target in plan
         )
 
     def target_plan(
@@ -138,9 +137,7 @@ class _JoinTargetCache:
             and type(left_names) is dict
             and tuple is _BUILTIN_TUPLE
         ):
-            if len(left_names) == len(last_shape) and all(
-                map(_is, left_names, last_shape)
-            ):
+            if len(left_names) == len(last_shape) and all(map(_is, left_names, last_shape)):
                 return self._last_plan
             shape = tuple(left_names)
         else:
@@ -251,10 +248,7 @@ def _compose_composite_selector(
     direct = (
         type(selector) is tuple
         and len(selector) in {2, 3}
-        and all(
-            type(part) is int or (type(part) is str and "." not in part)
-            for part in selector
-        )
+        and all(type(part) is int or (type(part) is str and "." not in part) for part in selector)
     )
     if direct and len(selector) == 2:
         first, second = cast(tuple[str | int, str | int], selector)
@@ -330,11 +324,7 @@ def _normalize_join_selectors(
     elif left_on is None or right_on is None:
         raise ValueError("join requires on or both left_on and right_on")
 
-    if (
-        isinstance(left_on, tuple)
-        and isinstance(right_on, tuple)
-        and len(left_on) != len(right_on)
-    ):
+    if isinstance(left_on, tuple) and isinstance(right_on, tuple) and len(left_on) != len(right_on):
         raise ValueError("left_on and right_on must contain the same number of keys")
     return left_on, right_on
 
@@ -399,10 +389,7 @@ def _join_key_set(
             if row_type is MappingProxyType:
                 dict(row)
             elif row_type is not dict:
-                if (
-                    row_type is cached_mapping_type
-                    and row_type.__mro__ is cached_mapping_mro
-                ):
+                if row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro:
                     dict(row)
                 else:
                     _as_record(row)
@@ -459,8 +446,7 @@ def _join_record_index(
                 record = row.copy()
                 direct_mapping = True
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type
-                and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
             ):
                 record = dict(row)
                 direct_mapping = row_type is MappingProxyType or (
@@ -472,9 +458,7 @@ def _join_record_index(
                 if mapping_mro is not None:
                     cached_mapping_type = row_type
                     cached_mapping_mro = mapping_mro
-                direct_mapping = (
-                    mapping_mro is not None and row_type.__mro__ is mapping_mro
-                )
+                direct_mapping = mapping_mro is not None and row_type.__mro__ is mapping_mro
             key = (
                 _select_direct_mapping_field(row, direct_field)
                 if direct_field is not None and direct_mapping
@@ -527,8 +511,7 @@ def _join_position_index(
             if row_type is dict:
                 record = row.copy()
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type
-                and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
             ):
                 record = dict(row)
             else:
@@ -580,8 +563,7 @@ def _materialize_join_rows(
             if row_type is dict:
                 record = row.copy()
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type
-                and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
             ):
                 record = dict(row)
             else:
@@ -712,6 +694,20 @@ def _semi_or_anti_join(
 ) -> Iterator[dict[str, Any]]:
     """Execute a key-only semi or anti join while streaming the left side."""
     keys = _join_key_set(right_source, right_key, validate=validate)
+    yield from _semi_or_anti_join_from_keys(
+        left_source, keys, left_key=left_key, how=how, validate=validate
+    )
+
+
+def _semi_or_anti_join_from_keys(
+    left_source: Iterable[Any],
+    keys: set[Any],
+    *,
+    left_key: Callable[[Any], Any],
+    how: str,
+    validate: str,
+) -> Iterator[dict[str, Any]]:
+    """Probe a previously built key set while preserving left encounter order."""
     seen_left: set[Any] | None = set() if _requires_unique_left(validate) else None
     cached_mapping_type: type[Any] | None = None
     cached_mapping_mro: tuple[type[Any], ...] | None = None
@@ -725,8 +721,7 @@ def _semi_or_anti_join(
             if row_type is dict:
                 left = row.copy()
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type
-                and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
             ):
                 left = dict(row)
             else:
@@ -783,8 +778,7 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
                 left = row.copy()
                 direct_mapping = True
             elif row_type is MappingProxyType or (
-                row_type is cached_mapping_type
-                and row_type.__mro__ is cached_mapping_mro
+                row_type is cached_mapping_type and row_type.__mro__ is cached_mapping_mro
             ):
                 left = dict(row)
                 direct_mapping = row_type is MappingProxyType or (
@@ -796,9 +790,7 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
                 if mapping_mro is not None:
                     cached_mapping_type = row_type
                     cached_mapping_mro = mapping_mro
-                direct_mapping = (
-                    mapping_mro is not None and row_type.__mro__ is mapping_mro
-                )
+                direct_mapping = mapping_mro is not None and row_type.__mro__ is mapping_mro
             key = (
                 _select_direct_mapping_field(row, left_field)
                 if left_field is not None and direct_mapping
@@ -818,9 +810,7 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
             )
             if position is None:
                 if plan is not None:
-                    yield _fill_unmatched_join_plan(
-                        dict(left), plan, shared_names, suffix
-                    )
+                    yield _fill_unmatched_join_plan(dict(left), plan, shared_names, suffix)
                     continue
                 targets = _join_targets(
                     left, right_columns, shared_names=shared_names, suffix=suffix
@@ -849,9 +839,7 @@ def execute_left_join(  # noqa: C901 - keep guarded record snapshots inline in t
                 )
                 yield _merge_join_snapshot(left, record_match, targets, shared_names)
             else:
-                yield _merge_join_plan_snapshot(
-                    left, record_match, plan, shared_names, suffix
-                )
+                yield _merge_join_plan_snapshot(left, record_match, plan, shared_names, suffix)
     except BaseException as error:
         active_error = error
         raise

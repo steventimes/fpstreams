@@ -1,16 +1,12 @@
 //! Shared exact-container guards, native-kernel errors, and one-pass aggregate state.
 
 use pyo3::buffer::{Element, PyBuffer, PyUntypedBuffer};
-use pyo3::exceptions::{
-    PyAttributeError, PyKeyError, PyMemoryError, PyOverflowError, PyTypeError, PyValueError,
-    PyZeroDivisionError,
-};
+use pyo3::exceptions::{PyOverflowError, PyTypeError, PyValueError, PyZeroDivisionError};
 use pyo3::ffi;
 use pyo3::prelude::*;
 #[cfg(Py_GIL_DISABLED)]
 use pyo3::sync::critical_section::with_critical_section;
-use pyo3::types::{PyFloat, PyInt, PyList, PySet, PyString, PyTuple};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use pyo3::types::{PyFloat, PyInt, PyList, PySet, PyTuple};
 
 /// Read a contiguous exported buffer without forming a Rust reference to its contents.
 ///
@@ -56,50 +52,6 @@ pub(crate) fn validate_aggregate_mask(mask: u8) -> Result<u8, KernelError> {
         ));
     }
     Ok(mask)
-}
-
-/// Prove an exact list contains only exact dictionaries without protocol dispatch.
-#[pyfunction]
-pub(crate) fn all_exact_dict_rows(source: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let Ok(rows) = source.cast_exact::<PyList>() else {
-        return Ok(false);
-    };
-
-    #[cfg(not(Py_GIL_DISABLED))]
-    {
-        let row_count = rows.len();
-        for index in 0..row_count {
-            // SAFETY: an attached GIL build prevents exact-list mutation during this call, and
-            // index is below the unchanged list length. PyDict_CheckExact cannot dispatch.
-            let row = unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) };
-            if row.is_null() {
-                return Err(PyErr::fetch(source.py()));
-            }
-            if unsafe { ffi::PyDict_CheckExact(row) } == 0 {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    }
-
-    #[cfg(Py_GIL_DISABLED)]
-    with_critical_section(source, || {
-        let row_count = rows.len();
-        for index in 0..row_count {
-            // SAFETY: the exact list stays locked and index is below its locked length. Take a
-            // strong reference before any later API access so a suspended free-threaded critical
-            // section cannot turn this list-item borrow into a dangling pointer.
-            let row = unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) };
-            if row.is_null() {
-                return Err(PyErr::fetch(source.py()));
-            }
-            let row = unsafe { Borrowed::from_ptr(source.py(), row).to_owned() };
-            if unsafe { ffi::PyDict_CheckExact(row.as_ptr()) } == 0 {
-                return Ok(false);
-            }
-        }
-        Ok(true)
-    })
 }
 
 /// Accept only the builtin list and tuple iterator implementations.
@@ -186,133 +138,6 @@ fn exact_dict_has_only_string_keys_impl(
         }
     }
     Ok(true)
-}
-
-/// Translate only failures raised while the direct dict lookup callable is active.
-pub(crate) fn direct_field_selection_error(
-    field: &Bound<'_, PyAny>,
-    selection_error_type: &Bound<'_, PyAny>,
-    error: PyErr,
-) -> PyResult<PyErr> {
-    let py = field.py();
-    if !error.is_instance_of::<PyAttributeError>(py)
-        && !error.is_instance_of::<PyKeyError>(py)
-        && !error.is_instance_of::<PyTypeError>(py)
-    {
-        return Ok(error);
-    }
-
-    let prefix = PyString::new(py, "Could not resolve selector ");
-    let middle = PyString::new(py, "; failed at ");
-    let representation = field.repr()?;
-    // SAFETY: every operand is a live Unicode object. PyUnicode_Concat returns a new owned
-    // reference or sets an exception, preserving the canonical Python f-string representation.
-    let message = unsafe { ffi::PyUnicode_Concat(prefix.as_ptr(), representation.as_ptr()) };
-    let message = unsafe { Bound::from_owned_ptr_or_err(py, message)? };
-    let message = unsafe { ffi::PyUnicode_Concat(message.as_ptr(), middle.as_ptr()) };
-    let message = unsafe { Bound::from_owned_ptr_or_err(py, message)? };
-    let message = unsafe { ffi::PyUnicode_Concat(message.as_ptr(), representation.as_ptr()) };
-    let message = unsafe { Bound::from_owned_ptr_or_err(py, message)? };
-    let translated = PyErr::from_value(selection_error_type.call1((message,))?);
-    translated.set_context(py, Some(error.clone_ref(py)));
-    translated.set_cause(py, Some(error));
-    Ok(translated)
-}
-
-/// METH_O key callback: exact-dict lookup failures are translated here, before comparisons begin.
-unsafe fn direct_dict_field_key_call(
-    py: Python<'_>,
-    state: *mut ffi::PyObject,
-    row: *mut ffi::PyObject,
-) -> PyResult<*mut ffi::PyObject> {
-    // SAFETY: PyCFunction owns its exact two-item tuple self for the full call.
-    let field = unsafe { ffi::PyTuple_GetItem(state, 0) };
-    if field.is_null() {
-        return Err(PyErr::fetch(py));
-    }
-    // SAFETY: the state tuple and Python call keep these borrowed objects live. The caller uses
-    // this key only after proving an exact dict, and PyDict_GetItemRef returns an owned reference
-    // while providing the dict's synchronization on no-GIL builds.
-    let field = unsafe { Borrowed::from_ptr(py, field) };
-    let mut selected = core::ptr::null_mut();
-    let status = unsafe { ffi::compat::PyDict_GetItemRef(row, field.as_ptr(), &mut selected) };
-    let error = match status {
-        1..=core::ffi::c_int::MAX => return Ok(selected),
-        0 => PyKeyError::new_err(field.to_owned().unbind()),
-        core::ffi::c_int::MIN..=-1 => PyErr::fetch(py),
-    };
-    // The error class is cold-path state: avoid a second tuple lookup for every successful row.
-    let selection_error_type = unsafe { ffi::PyTuple_GetItem(state, 1) };
-    if selection_error_type.is_null() {
-        return Err(PyErr::fetch(py));
-    }
-    let selection_error_type = unsafe { Borrowed::from_ptr(py, selection_error_type) };
-    Err(direct_field_selection_error(
-        field.as_any(),
-        selection_error_type.as_any(),
-        error,
-    )?)
-}
-
-// PyCFunction retains its method-definition pointer for the callable's lifetime. Allocate one
-// immutable process-lifetime definition through Python's fallible allocator; AtomicPtr avoids a
-// mutable Rust static and makes concurrent free-threaded first use race-free.
-static DIRECT_DICT_FIELD_KEY_METHOD: AtomicPtr<ffi::PyMethodDef> =
-    AtomicPtr::new(core::ptr::null_mut());
-
-fn direct_dict_field_key_method() -> PyResult<*mut ffi::PyMethodDef> {
-    let retained = DIRECT_DICT_FIELD_KEY_METHOD.load(Ordering::Acquire);
-    if !retained.is_null() {
-        return Ok(retained);
-    }
-    // SAFETY: PyMem_Malloc returns storage suitably aligned for any Python/C object, or null.
-    let candidate =
-        unsafe { ffi::PyMem_Malloc(size_of::<ffi::PyMethodDef>()) }.cast::<ffi::PyMethodDef>();
-    if candidate.is_null() {
-        return Err(PyMemoryError::new_err(
-            "could not allocate native direct-field method definition",
-        ));
-    }
-    // SAFETY: candidate points to writable storage for exactly one PyMethodDef.
-    unsafe {
-        candidate.write(ffi::PyMethodDef {
-            ml_name: c"_fpstreams_direct_dict_field_key".as_ptr(),
-            ml_meth: ffi::PyMethodDefPointer {
-                PyCFunction: pyo3::get_trampoline_function!(binaryfunc, direct_dict_field_key_call),
-            },
-            ml_flags: ffi::METH_O,
-            ml_doc: core::ptr::null(),
-        });
-    }
-    match DIRECT_DICT_FIELD_KEY_METHOD.compare_exchange(
-        core::ptr::null_mut(),
-        candidate,
-        Ordering::AcqRel,
-        Ordering::Acquire,
-    ) {
-        Ok(_) => Ok(candidate),
-        Err(retained) => {
-            // SAFETY: this losing candidate was never published or passed to Python.
-            unsafe { ffi::PyMem_Free(candidate.cast()) };
-            Ok(retained)
-        }
-    }
-}
-
-/// Build the direct exact-dict key callable used only after all_exact_dict_rows succeeds.
-#[pyfunction]
-pub(crate) fn direct_dict_field_key(
-    py: Python<'_>,
-    field: &Bound<'_, PyAny>,
-    selection_error_type: &Bound<'_, PyAny>,
-) -> PyResult<Py<PyAny>> {
-    let state = PyTuple::new(py, [field, selection_error_type])?;
-    let method = direct_dict_field_key_method()?;
-    // SAFETY: the static method definition matches METH_O, and PyCFunction_NewEx takes a strong
-    // reference to the exact tuple that owns field and the canonical SelectionError class.
-    let callable = unsafe { ffi::PyCFunction_NewEx(method, state.as_ptr(), core::ptr::null_mut()) };
-    // SAFETY: a successful PyCFunction_NewEx returns one owned reference.
-    Ok(unsafe { Bound::from_owned_ptr_or_err(py, callable)? }.unbind())
 }
 
 #[cfg(Py_GIL_DISABLED)]

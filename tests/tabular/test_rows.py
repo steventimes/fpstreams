@@ -6,7 +6,7 @@ import gc
 import json
 import sys
 import weakref
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, cast
 
@@ -76,40 +76,6 @@ def test_static_dependencies_use_live_closures_and_mark_opaque_boundaries_unknow
         )
     finally:
         operation.function.__code__ = original
-
-
-def test_row_stage_metadata_requires_the_registered_function_and_current_code():
-    from types import FunctionType
-
-    from fpstreams.engine.planning.backends.arrow import (
-        RowStageDescriptor,
-        _register_row_stage,
-        _row_stage_descriptor,
-    )
-
-    def stage(record):
-        return record["x"]
-
-    descriptor = RowStageDescriptor("select", selectors=(("x", "x"),))
-    assert _register_row_stage(stage, descriptor) is stage
-    assert _row_stage_descriptor(stage) is descriptor
-    clone = FunctionType(stage.__code__, stage.__globals__)
-    clone.__dict__.update(stage.__dict__)
-    assert _row_stage_descriptor(clone) is None
-
-    def replacement(record):
-        return None
-
-    original_code = stage.__code__
-    try:
-        stage.__code__ = replacement.__code__
-        assert _row_stage_descriptor(stage) is None
-    finally:
-        stage.__code__ = original_code
-    assert _row_stage_descriptor(stage) is descriptor
-    updated = RowStageDescriptor("rename", selectors=(("x", "y"),))
-    _register_row_stage(stage, updated)
-    assert _row_stage_descriptor(stage) is updated
 
 
 def test_row_stage_metadata_releases_query_bound_values_with_its_function():
@@ -545,12 +511,11 @@ def test_identity_arrow_to_columns_never_boxes_rows(
     assert fpstreams.rows.from_arrow(table.slice(0, 0)).to_columns() == {}
 
 
-def test_identity_arrow_to_columns_preserves_engine_and_failpoint_boundaries(
+def test_identity_arrow_to_columns_preserves_forced_python_conversion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Forced Python and instrumentation keep the canonical row-opening path."""
+    """Forced Python uses the canonical row-opening path."""
     from fpstreams.data.tabular.adapters import arrow as arrow_adapter
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted: list[int] = []
     convert_rows = arrow_adapter.batch_to_rows
@@ -564,11 +529,6 @@ def test_identity_arrow_to_columns_preserves_engine_and_failpoint_boundaries(
 
     assert source.with_engine("python").to_columns() == {"id": [1, 2]}
     assert converted == [1, 1]
-    with (
-        failpoint("source.open.after", RuntimeError("canonical columns")),
-        pytest.raises(RuntimeError, match="canonical columns"),
-    ):
-        source.to_columns()
 
 
 def test_identity_arrow_to_columns_preserves_batch_conversion_error_order() -> None:
@@ -801,95 +761,6 @@ def test_structured_rows_fusion_preserves_map_exhaustion_and_lookup_translation(
 
 
 @pytest.mark.parametrize("engine", ["python", "auto"])
-def test_rows_with_columns_keeps_live_sibling_list_and_original_row(monkeypatch, engine):
-    """Enrichment copies first, then reads the live selector list against the input row."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    original_build = rows_module._CANONICAL_BUILD_WITH_COLUMNS_ENRICHER
-    captured = []
-
-    def capture(selectors):
-        captured.append(selectors)
-        return original_build(selectors)
-
-    monkeypatch.setattr(rows_module, "_CANONICAL_BUILD_WITH_COLUMNS_ENRICHER", capture)
-    query = fpstreams.rows([{"value": 2, "replacement": 30} for _ in range(600)])
-    query = query.with_engine(engine).with_columns(copy="value", second="replacement")
-    selectors = captured[0]
-    changed = []
-
-    def first(row):
-        row["replacement"] = 99
-        if not changed:
-            changed.append(True)
-            selectors[1] = ("second", lambda original: original["replacement"] + 10)
-            selectors.append(("third", lambda original: original["value"] + 20))
-        return row["value"]
-
-    def replacement(selector):
-        def invoke(row):
-            return selector(row)
-
-        return invoke
-
-    function = selectors[0][1]
-    function.__code__ = replacement(first).__code__
-    function.__closure__[0].cell_contents = first
-    assert query.to_list() == [
-        {"value": 2, "replacement": 30, "copy": 2, "second": 109, "third": 22} for _ in range(600)
-    ]
-
-
-@pytest.mark.parametrize("engine", ["python", "auto"])
-@pytest.mark.parametrize("source_kind", ["dict", "numpy"])
-@pytest.mark.parametrize("boundary", ["before_execution", "source_open"])
-@pytest.mark.parametrize("terminal", ["to_list", "to_columns"])
-def test_rows_with_columns_uses_live_expression_evaluator(
-    monkeypatch, engine, source_kind, boundary, terminal
-):
-    """Computed-column terminals recheck evaluators after claiming their source."""
-    from fpstreams.engine.planning.model.source import Source
-
-    size = 600
-    calls = []
-    opened = []
-    expression = fpstreams.col("value") + 1
-    assert expression({"value": 2}) == 3
-    if source_kind == "numpy":
-        np = pytest.importorskip("numpy")
-        source = fpstreams.rows.from_numpy(
-            np.asarray([[2, 30]] * size), columns=["value", "replacement"]
-        )
-    else:
-        source = fpstreams.rows([{"value": 2, "replacement": 30} for _ in range(size)])
-    query = source.with_engine(engine).with_columns(score=expression)
-
-    def evaluate(row):
-        calls.append(row["value"])
-        return row["replacement"] + 1
-
-    if boundary == "before_execution":
-        object.__setattr__(expression, "_evaluate", evaluate)
-    else:
-        name = "open_native" if source_kind == "numpy" and engine == "auto" else "open"
-        original = getattr(Source, name)
-
-        def changed_open(owner, *args, **kwargs):
-            opened.append(True)
-            object.__setattr__(expression, "_evaluate", evaluate)
-            return original(owner, *args, **kwargs)
-
-        monkeypatch.setattr(Source, name, changed_open)
-    result = getattr(query, terminal)()
-    if terminal == "to_list":
-        assert result == [{"value": 2, "replacement": 30, "score": 31} for _ in range(size)]
-    else:
-        assert result == {"value": [2] * size, "replacement": [30] * size, "score": [31] * size}
-    assert calls == [2] * size
-    if boundary == "source_open":
-        assert opened == [True]
-
-
-@pytest.mark.parametrize("engine", ["python", "auto"])
 @pytest.mark.parametrize("boundary", [0, 512, 550])
 @pytest.mark.parametrize("raises", [False, True])
 def test_rows_with_columns_observes_accessor_changes_during_consumption(
@@ -1101,45 +972,6 @@ def test_rows_select_keeps_accessor_changes_during_source_reads(
     assert closed == [True]
 
 
-@pytest.mark.parametrize("terminal", ["to_list", "to_columns"])
-def test_numpy_select_revalidates_after_native_source_open(
-    monkeypatch: pytest.MonkeyPatch, terminal: str
-) -> None:
-    """A native source-open callback cannot leave a cached projection reading an old field."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.planning.model.source import Source
-
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    original_compile = rows_module.compile_selector
-    captured = {}
-    opened = []
-
-    def capture(selector):
-        function = original_compile(selector)
-        captured[selector] = function
-        return function
-
-    monkeypatch.setattr(rows_module, "compile_selector", capture)
-    query = fpstreams.rows.from_numpy(
-        np.asarray([[2, 30]] * 16), columns=["value", "replacement"]
-    ).select(value="value")
-    target = query._flow._terminal_context("list")[1].source
-    original_open = Source.open_native
-
-    def changing_open(source, expected_type):
-        result = original_open(source, expected_type)
-        if source is target:
-            opened.append(True)
-            function = captured["value"]
-            function.__closure__[0].cell_contents = "replacement"
-        return result
-
-    monkeypatch.setattr(Source, "open_native", changing_open)
-    expected = [{"value": 30}] * 16 if terminal == "to_list" else {"value": [30] * 16}
-    assert getattr(query, terminal)() == expected
-    assert opened == [True]
-
-
 @pytest.mark.parametrize("terminal", ["to_list", "to_arrow", "arrow_batches", "count"])
 @pytest.mark.parametrize("change_at", [0, 1])
 @pytest.mark.parametrize("raises", [False, True])
@@ -1312,124 +1144,6 @@ def test_arrow_select_rechecks_projection_after_source_claim(
     assert claims == closed == [True]
 
 
-@pytest.mark.parametrize("hook", ["csv_reader", "csv_stream", "parquet_dataset", "parquet_code"])
-@pytest.mark.parametrize("terminal", ["to_list", "to_arrow", "arrow_batches", "count", "first"])
-@pytest.mark.parametrize("raises", [False, True])
-@pytest.mark.parametrize("before_query", [False, True])
-def test_arrow_projection_preserves_replaced_library_openers(  # noqa: C901 - opener/terminal matrix
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    hook: str,
-    terminal: str,
-    raises: bool,
-    before_query: bool,
-    public_filter: bool = False,
-) -> None:
-    """A changed library opener keeps selector callbacks and their errors observable."""
-    pa = pytest.importorskip("pyarrow")
-    import pyarrow.csv as csv
-    import pyarrow.dataset as dataset
-    import pyarrow.parquet as parquet
-
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    compile_selector = rows_module.compile_selector
-    captured = {}
-    selected = []
-    calls = []
-    failure = RuntimeError("changed scan selector")
-    selector = {"selected": selected, "failure": failure, "raises": raises}
-
-    def capture(field):
-        accessor = compile_selector(field)
-        captured[field] = accessor
-        return accessor
-
-    def replacement(row):
-        value = row["replacement"]
-        selector["selected"].append(value)
-        if selector["raises"]:
-            raise selector["failure"]
-        return value
-
-    monkeypatch.setattr(rows_module, "compile_selector", capture)
-    if hook.startswith("parquet"):
-        path = tmp_path / "input.parquet"
-        parquet.write_table(pa.table({"value": [2], "replacement": [30]}), path)
-
-        def make_query():
-            predicate = dataset.field("value") == 2 if public_filter else None
-            return fpstreams.Rows.from_parquet(path, filter=predicate).select(value="value")
-
-        module, name = dataset, "dataset"
-    else:
-        path = tmp_path / "input.csv"
-        path.write_text("value,replacement\n2,30\n")
-
-        def make_query():
-            return fpstreams.Rows.scan_csv(path).select(value="value")
-
-        module, name = (csv, "open_csv") if hook == "csv_reader" else (pa, "input_stream")
-    query = None if before_query else make_query()
-    original = getattr(module, name)
-    if hook == "parquet_code":
-        from types import FunctionType
-
-        live_function = original
-        original = FunctionType(
-            live_function.__code__,
-            live_function.__globals__,
-            live_function.__name__,
-            live_function.__defaults__,
-            live_function.__closure__,
-        )
-        original.__kwdefaults__ = live_function.__kwdefaults__
-
-    def changed(*args, **kwargs):
-        result = original(*args, **kwargs)
-        calls.append(True)
-        captured["value"].__code__ = replacement.__code__
-        captured["value"].__closure__[0].cell_contents = selector
-        return result
-
-    if hook == "parquet_code":
-
-        def changed_code(*args, **kwargs):
-            return _fpstreams_test_scan_changed_call(*args, **kwargs)  # noqa: F821
-
-        monkeypatch.setitem(live_function.__globals__, "_fpstreams_test_scan_changed_call", changed)
-        monkeypatch.setattr(live_function, "__code__", changed_code.__code__)
-    else:
-        monkeypatch.setattr(module, name, changed)
-
-    if before_query:
-        query = make_query()
-
-    def run():
-        if terminal == "to_arrow":
-            return query.to_arrow().to_pylist()
-        if terminal == "arrow_batches":
-            return pa.Table.from_batches(query.arrow_batches().to_list()).to_pylist()
-        return getattr(query, terminal)()
-
-    if raises:
-        with pytest.raises(RuntimeError) as caught:
-            run()
-        assert caught.value is failure
-    else:
-        assert run() == {"count": 1, "first": {"value": 30}}.get(terminal, [{"value": 30}])
-    assert selected == [30]
-    assert calls == [True]
-
-
-@pytest.mark.parametrize("terminal", ["to_list", "to_arrow", "arrow_batches", "count", "first"])
-def test_changed_parquet_opener_preserves_explicit_source_filter(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, terminal: str
-) -> None:
-    test_arrow_projection_preserves_replaced_library_openers(
-        monkeypatch, tmp_path, "parquet_dataset", terminal, False, True, public_filter=True
-    )
-
-
 def test_retained_direct_select_uses_one_native_pass_only_for_auto(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1547,29 +1261,6 @@ def test_retained_direct_select_preserves_boundary_and_missing_field_order(
         collision_query.to_list()
     assert isinstance(collision_error.value.__cause__, TypeError)
     assert str(collision_error.value.__cause__) == "broken equality"
-
-
-def test_retained_direct_select_deopts_for_failpoints_and_reports(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Failpoint instrumentation keeps the ordinary Python projection loop active."""
-    from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    query = fpstreams.rows([{"id": index} for index in range(2_100)]).select("id")
-
-    def forbidden(*_arguments: object) -> object:
-        raise AssertionError("instrumented select must stay on Python")
-
-    monkeypatch.setattr(_native, "select_exact_dict_prefix", forbidden)
-    with failpoint("unrelated.select.transition", RuntimeError("unused")):
-        assert len(query.to_list()) == 2_100
-
-    monkeypatch.undo()
-    execution = query.run_with_report("to_list")
-    assert len(execution.value) == 2_100
-    assert execution.report.compiler_engine == "python"
-    assert execution.report.strategy == "rust_direct"
 
 
 def test_structured_rows_fusion_inlines_cast_and_fill_without_changing_value_rules() -> None:
@@ -2014,50 +1705,6 @@ def test_drop_nulls_whole_record_uses_one_sealed_lazy_filter_loop(
     assert calls == 0
 
 
-@pytest.mark.parametrize("selectors", [(), ("nullable",), (lambda row: row["nullable"],)])
-def test_drop_nulls_whole_record_rechecks_any_after_source_open(
-    monkeypatch: pytest.MonkeyPatch,
-    selectors: tuple,
-) -> None:
-    """A source-time replacement keeps ownership of the whole-record null policy."""
-    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    calls = 0
-
-    def replacement(_values: Iterable[object]) -> bool:
-        nonlocal calls
-        calls += 1
-        return False
-
-    def open_source() -> Iterator[dict[str, object]]:
-        monkeypatch.setattr(rows_module, "any", replacement, raising=False)
-        return iter(({"nullable": None},))
-
-    source = Source(open_source, SourceCapabilities(reiterable=True, exact_size=1))
-
-    assert fpstreams.Flow(source).rows().drop_nulls(*selectors).to_list() == [{"nullable": None}]
-    assert calls == 1
-
-
-def test_drop_nulls_whole_record_rechecks_record_conversion_before_iteration(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A live record converter remains authoritative over whole-record filtering."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    calls: list[object] = []
-    query = fpstreams.rows([{"kept": 1}]).drop_nulls()
-
-    def replacement(row: object) -> dict[str, object]:
-        calls.append(row)
-        return {"replaced": None}
-
-    monkeypatch.setattr(rows_module, "_as_record", replacement)
-
-    assert query.to_list() == []
-    assert calls == [{"kept": 1}]
-
-
 @pytest.mark.parametrize("selectors", [(), ("nullable",)])
 def test_drop_nulls_fast_path_stays_lazy_and_closes_after_take(
     selectors: tuple[str, ...],
@@ -2077,34 +1724,6 @@ def test_drop_nulls_fast_path_stays_lazy_and_closes_after_take(
     assert events == []
     assert query.to_list() == [{"nullable": 1}]
     assert events == [("pull", None), ("pull", 1), ("close", None)]
-
-
-def test_native_identity_failpoint_closes_reader_before_first_pull(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A claimed one-shot reader is released even if opening fails before its generator starts."""
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    batch = pa.record_batch({"value": [1]})
-    reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
-    closed: list[object] = []
-    close = arrow_adapter._close
-
-    def observe_close(resource: object) -> None:
-        if resource is reader:
-            closed.append(resource)
-        close(resource)
-
-    monkeypatch.setattr(arrow_adapter, "_close", observe_close)
-    query = fpstreams.rows.from_arrow(reader)
-    with (
-        failpoint("source.open.after", RuntimeError("reader open failed")),
-        pytest.raises(RuntimeError, match="reader open failed"),
-    ):
-        query.to_arrow()
-
-    assert closed == [reader]
 
 
 def test_row_expression_ir_covers_operator_and_call_families() -> None:

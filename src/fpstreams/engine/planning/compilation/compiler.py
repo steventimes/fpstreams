@@ -6,13 +6,12 @@ from hashlib import sha256
 from typing import Any
 
 from fpstreams.core.collecting.aggregate_program import native_mean_only
-from fpstreams.core.expressions.program import ExprProgram, compile_expression
-from fpstreams.core.expressions.selectors import _direct_field
 from fpstreams.core.expressions.lowering import (
     Effect,
     ExpressionSource,
     lower_expression,
 )
+from fpstreams.core.expressions.program import ExprProgram, compile_expression
 from fpstreams.engine.physical.compiled import ProgramFingerprint
 from fpstreams.engine.physical.kernel_cache import KernelCache
 from fpstreams.engine.physical.plan import (
@@ -29,7 +28,6 @@ from fpstreams.engine.planning.backends.arrow import (
     plan_arrow_prefix,
     plan_arrow_reduction_prefix,
 )
-from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 from fpstreams.engine.planning.backends.native import (
     EngineDecision,
     select_materializing_engine,
@@ -53,7 +51,6 @@ from fpstreams.engine.planning.model.logical import (
     linear_pipeline,
     unary_chain,
 )
-from fpstreams.engine.planning.model.source import Source
 from fpstreams.engine.planning.model.sync import (
     FilterOp,
     MapOp,
@@ -90,9 +87,7 @@ _PHYSICAL_TEMPLATE_CACHE: PlanCache[
         BackendPayload,
     ]
 ] = PlanCache()
-_STREAMING_ITERATION_REASON = (
-    "streaming iteration uses low-latency Python row execution"
-)
+_STREAMING_ITERATION_REASON = "streaming iteration uses low-latency Python row execution"
 _ITERATE_TERMINAL = TerminalSpec("iterate")
 
 
@@ -121,6 +116,7 @@ def _compile_streaming_iteration(logical: LogicalPlan) -> PhysicalPlan | None:
         logical.parallel,
         BackendPayload(decision),
         cache_reason="streaming iteration is compiled without materializing backends",
+        limits=logical.limits,
     )
 
 
@@ -155,16 +151,11 @@ def compile_query(query: Query) -> PhysicalPlan:
     pipeline = linear_pipeline(query.logical)
     terminal = query.terminal.name
     native_terminal = (
-        "mean"
-        if terminal == "aggregate" and native_mean_only(query.terminal.options)
-        else terminal
+        "mean" if terminal == "aggregate" and native_mean_only(query.terminal.options) else terminal
     )
     arrow_reduction_allowed = terminal in _ARROW_REDUCTION_TERMINALS and (
         terminal != "sum"
-        or (
-            len(query.terminal.arguments) == 1
-            and type(query.terminal.arguments[0]) is int
-        )
+        or (len(query.terminal.arguments) == 1 and type(query.terminal.arguments[0]) is int)
     )
     arrow_prefix = (
         plan_arrow_prefix(pipeline)
@@ -172,12 +163,14 @@ def compile_query(query: Query) -> PhysicalPlan:
         else (
             plan_arrow_reduction_prefix(pipeline)
             if arrow_reduction_allowed
-            else plan_arrow_first_prefix(pipeline) if terminal == "first" else None
+            else plan_arrow_first_prefix(pipeline)
+            if terminal == "first"
+            else None
         )
     )
     numpy_prefix = plan_numpy_prefix(pipeline) if terminal == "list" else None
     native_decision = (
-        select_materializing_engine(pipeline)
+        select_materializing_engine(pipeline, terminal)
         if terminal in _MATERIALIZING_TERMINALS
         else (
             select_terminal_engine(pipeline, validate_terminal(native_terminal))
@@ -189,7 +182,7 @@ def compile_query(query: Query) -> PhysicalPlan:
         _compile_node(index, operation_for_engine(node.operation, query.logical.engine))
         for index, node in enumerate(unary_nodes)
     )
-    nodes = _select_direct_arrow_sort(compiled_nodes, source.source, query)
+    nodes = compiled_nodes
     guards = (
         ("row_mode: low_latency_terminal",)
         if query.terminal.name in {"first", "any", "all", "none", "find", "nth"}
@@ -227,6 +220,7 @@ def compile_query(query: Query) -> PhysicalPlan:
                 cache_hit=True,
                 cacheable=True,
                 cache_reason="reused source-free physical template",
+                limits=query.logical.limits,
             )
     physical = PhysicalPlan(
         source.source,
@@ -238,6 +232,7 @@ def compile_query(query: Query) -> PhysicalPlan:
         payload,
         cacheable=cache_key is not None,
         cache_reason=cache_reason,
+        limits=query.logical.limits,
     )
     if cache_key is not None:
         _PHYSICAL_TEMPLATE_CACHE.put(
@@ -247,58 +242,15 @@ def compile_query(query: Query) -> PhysicalPlan:
     return physical
 
 
-def _select_direct_arrow_sort(
-    nodes: tuple[
-        RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...
-    ],
-    source: Source[Any],
-    query: Query,
-) -> tuple[RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...]:
-    """Select one guarded retained-Arrow stable sort without inspecting source values."""
-    if (
-        query.logical.engine != "auto"
-        or query.logical.parallel is not None
-        or len(nodes) != 1
-        or not isinstance(node := nodes[0], SortPhysicalNode)
-        or node.strategy is not SortStrategy.IN_MEMORY
-        or type(node.operation.reverse) is not bool
-        or _direct_field(node.operation.key) is None
-        or not source.capabilities.reiterable
-    ):
-        return nodes
-    descriptor = source.native_data
-    if (
-        not isinstance(descriptor, ArrowBatchSource)
-        or descriptor.kind not in {"table", "record_batch"}
-        or descriptor.materialized_data is None
-    ):
-        return nodes
-    return (
-        SortPhysicalNode(
-            node.logical_ids,
-            "arrow",
-            node.operation,
-            SortStrategy.ARROW_STABLE,
-        ),
-    )
-
-
 def _physical_cache_key(
     query: Query,
-    compiled_nodes: tuple[
-        RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...
-    ],
-    physical_nodes: tuple[
-        RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...
-    ],
+    compiled_nodes: tuple[RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...],
+    physical_nodes: tuple[RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode, ...],
     decision: PlanDecision,
     payload: BackendPayload,
 ) -> tuple[PlanCacheKey | None, str]:
     """Return a source-free cache key only for structurally fingerprintable Python templates."""
-    if (
-        payload.native_decision is not None
-        and payload.native_decision.program is not None
-    ):
+    if payload.native_decision is not None and payload.native_decision.program is not None:
         return None, "native program retains source data"
     node_descriptors: list[str] = []
     for node in compiled_nodes:
@@ -340,12 +292,14 @@ def _physical_cache_key(
         else (
             31
             if exact_size <= 31
-            else 255 if exact_size <= 255 else 4095 if exact_size <= 4095 else 4096
+            else 255
+            if exact_size <= 255
+            else 4095
+            if exact_size <= 4095
+            else 4096
         )
     )
-    physical_shape = ",".join(
-        f"{type(node).__name__}:{node.engine}" for node in physical_nodes
-    )
+    physical_shape = ",".join(f"{type(node).__name__}:{node.engine}" for node in physical_nodes)
     decision_signature = (
         f"decision_engine:{decision.selected_engine}",
         f"decision_reason:{decision.reason}",
@@ -416,9 +370,7 @@ def _compile_node(
 ) -> RowPhysicalNode | CompiledExpressionPhysicalNode | SortPhysicalNode:
     """Compile only analyzable map/filter expressions; preserve opaque callbacks as barriers."""
     if isinstance(operation, (MapOp, FilterOp)):
-        candidate = (
-            operation.function if isinstance(operation, MapOp) else operation.predicate
-        )
+        candidate = operation.function if isinstance(operation, MapOp) else operation.predicate
         try:
             expression = lower_expression(candidate)
         except TypeError:
@@ -452,15 +404,5 @@ def _compile_node(
                 )
                 return node
     if isinstance(operation, SortOp):
-        if operation.buffer_size is None:
-            strategy = SortStrategy.IN_MEMORY
-        elif (
-            operation.key is None
-            or operation.key.__module__ == "fpstreams.core.expressions.selectors"
-        ):
-            strategy = SortStrategy.CACHED_EXTERNAL_MERGE
-        else:
-            strategy = SortStrategy.OPAQUE_CALLBACK
-        engine = "python" if strategy is SortStrategy.IN_MEMORY else "python-spill"
-        return SortPhysicalNode((index,), engine, operation, strategy)
+        return SortPhysicalNode((index,), "python-adaptive-sort", operation, SortStrategy.ADAPTIVE)
     return RowPhysicalNode((index,), "python-row", operation)

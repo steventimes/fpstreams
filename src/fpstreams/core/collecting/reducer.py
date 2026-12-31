@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import operator
+import sys
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
@@ -14,8 +15,10 @@ from fpstreams.core.collecting._collector_base import (
     _identity,
     _never_done,
 )
-from fpstreams.engine.planning.model.semantics import StateProfile
+from fpstreams.engine.planning.model.semantics import StateKind, StateProfile
+from fpstreams.engine.runtime.memory import current_query_memory
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
+from fpstreams.errors import BufferLimitError
 
 T = TypeVar("T")
 S = TypeVar("S")
@@ -212,33 +215,150 @@ def run_partitioned_reducer(
     The input is fully consumed without consulting the reducer's early-completion predicate.
     Empty input still contributes one identity state. `partition_size` must provide a positive
     integer index. It is normalized before creating state or opening the input. `reducer` must
-    be a :class:`Reducer`. The opened iterator is closed before merging and finishing, including
-    when source iteration or a partition callback fails.
+    be a :class:`Reducer`. Full partitions are merged as input arrives; the source iterator is
+    closed before the final frontier merge and finish.
     """
     size = operator.index(partition_size)
     if size <= 0:
         raise ValueError("partition_size must be positive")
     if not isinstance(reducer, Reducer):
         raise TypeError("reducer must be a Reducer")
-    states: list[S] = []
-    state = reducer.initializer()
-    count = 0
-    iterator = iter(values)
-    with closing_iterators((iterator,)):
-        while True:
-            try:
-                value = next(iterator)
-            except StopIteration:
+    combine = reducer.combine
+    if combine is None:
+        raise ReducerLawError("reducer does not provide a merge function")
+    memory = current_query_memory()
+    grows_state = reducer.laws.state.kind in {
+        StateKind.GROWS_WITH_KEYS,
+        StateKind.GROWS_WITH_INPUT,
+    }
+    frontier: list[tuple[S, int] | None] = []
+    reserved_bytes = 0
+    pending: S
+
+    def push() -> None:
+        nonlocal pending, reserved_bytes
+        state, owned_bytes = pending, state_bytes
+        del pending
+        level = 0
+        while level < len(frontier):
+            partial = frontier[level]
+            if partial is None:
                 break
-            state = reducer.step(state, value)
-            count += 1
-            if count == size:
-                states.append(state)
-                state = reducer.initializer()
-                count = 0
-    if count or not states:
-        states.append(state)
-    return reducer.finish(merge_reducer_states(states, reducer))
+            earlier, earlier_bytes = partial
+            frontier[level] = None
+            merged = combine(earlier, state)
+            merged_bytes = sys.getsizeof(merged)
+            del partial, earlier, state
+            if memory is not None:
+                released = earlier_bytes + owned_bytes
+                memory.release(released, reclaimable=True)
+                memory.return_reservation(released)
+                reserved_bytes -= released
+                if not memory.reserve(merged_bytes):
+                    del merged
+                    raise BufferLimitError(
+                        "partition reducer merge state exceeds available working memory"
+                    )
+                memory.account(merged_bytes, reclaimable=True)
+                reserved_bytes += merged_bytes
+            state = merged
+            del merged
+            owned_bytes = merged_bytes
+            level += 1
+        if level == len(frontier):
+            frontier.append((state, owned_bytes))
+        else:
+            frontier[level] = (state, owned_bytes)
+
+    pending = reducer.initializer()
+    state_bytes = sys.getsizeof(pending)
+    if memory is not None:
+        if not memory.reserve(state_bytes):
+            raise BufferLimitError("partition reducer cannot reserve its initial state")
+        memory.account(state_bytes, reclaimable=True)
+        reserved_bytes = state_bytes
+    count = 0
+    processed = 0
+    next_refresh = 4_096
+    iterator: Any = None
+    try:
+        iterator = iter(values)
+        with closing_iterators((iterator,)):
+            while True:
+                try:
+                    value = next(iterator)
+                except StopIteration:
+                    break
+                if count == size:
+                    pending = reducer.initializer()
+                    count = 0
+                    state_bytes = sys.getsizeof(pending)
+                    if memory is not None:
+                        if not memory.reserve(state_bytes):
+                            raise BufferLimitError(
+                                "partition reducer cannot reserve its next state"
+                            )
+                        memory.account(state_bytes, reclaimable=True)
+                        reserved_bytes += state_bytes
+                pending = reducer.step(pending, value)
+                if memory is not None and grows_state:
+                    measured = sys.getsizeof(pending)
+                    delta = measured - state_bytes
+                    if delta > 0:
+                        if not memory.reserve(delta):
+                            raise BufferLimitError(
+                                "partition reducer state exceeds available working memory"
+                            )
+                        memory.account(delta, reclaimable=True)
+                        reserved_bytes += delta
+                    elif delta < 0:
+                        memory.release(-delta, reclaimable=True)
+                        memory.return_reservation(-delta)
+                        reserved_bytes += delta
+                    state_bytes = measured
+                count += 1
+                processed += 1
+                if count == size:
+                    if memory is not None and processed >= next_refresh:
+                        memory.refresh()
+                        next_refresh = (processed // 4_096 + 1) * 4_096
+                    push()
+        if count != size:
+            push()
+        first = frontier.pop()
+        assert first is not None
+        result_state, result_bytes = first
+        del first
+        while frontier:
+            partial = frontier.pop()
+            if partial is None:
+                continue
+            next_state, next_bytes = partial
+            del partial
+            merged = combine(result_state, next_state)
+            merged_bytes = sys.getsizeof(merged)
+            del result_state, next_state
+            if memory is not None:
+                memory.release(result_bytes + next_bytes, reclaimable=True)
+                memory.return_reservation(result_bytes + next_bytes)
+                reserved_bytes -= result_bytes + next_bytes
+                if not memory.reserve(merged_bytes):
+                    raise BufferLimitError(
+                        "partition reducer merge state exceeds available working memory"
+                    )
+                memory.account(merged_bytes, reclaimable=True)
+                reserved_bytes += merged_bytes
+            result_state, result_bytes = merged, merged_bytes
+            del merged
+        try:
+            return reducer.finish(result_state)
+        finally:
+            del result_state
+    finally:
+        frontier.clear()
+        if memory is not None and reserved_bytes:
+            memory.release(reserved_bytes, reclaimable=True)
+            memory.return_reservation(reserved_bytes)
 
 
 COUNT_LAWS = ReducerLaws(

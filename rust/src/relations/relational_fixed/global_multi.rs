@@ -1,10 +1,7 @@
 //! Global count/sum/min/max kernels for exact tuple and dictionary record sources.
 
 use super::group_multi::{
-    MultiDictLane,
-    MultiI64LaneKind,
-    MultiTupleLane,
-    parse_multi_dict_lanes,
+    MultiDictLane, MultiI64LaneKind, MultiTupleLane, parse_multi_dict_lanes,
     parse_multi_tuple_lanes,
 };
 use super::*;
@@ -13,16 +10,12 @@ use super::*;
 mod same_field;
 
 use same_field::{
-    materialize_same_dict_global,
-    materialize_same_tuple_global,
-    reduce_same_dict_global,
-    reduce_same_tuple_global,
-    same_dict_field_plan,
-    same_tuple_field_plan,
+    materialize_same_dict_global, materialize_same_tuple_global, reduce_same_dict_global,
+    reduce_same_tuple_global, same_dict_field_plan, same_tuple_field_plan,
 };
 
 #[cfg(test)]
-use same_field::{ GLOBAL_COUNT, GLOBAL_MAX, GLOBAL_MIN, GLOBAL_SUM, SameFieldGlobalPlan };
+use same_field::{GLOBAL_COUNT, GLOBAL_MAX, GLOBAL_MIN, GLOBAL_SUM, SameFieldGlobalPlan};
 
 struct GlobalI64Extremum {
     value: Option<i64>,
@@ -46,13 +39,15 @@ impl GlobalI64Extremum {
         &mut self,
         _py: Python<'_>,
         value: i64,
-        value_object: *mut ffi::PyObject
+        value_object: *mut ffi::PyObject,
     ) {
-        if
-            self.value.is_some_and(|current| {
-                if MAXIMUM { value <= current } else { value >= current }
-            })
-        {
+        if self.value.is_some_and(|current| {
+            if MAXIMUM {
+                value <= current
+            } else {
+                value >= current
+            }
+        }) {
             return;
         }
         debug_assert!(!value_object.is_null());
@@ -67,9 +62,8 @@ impl GlobalI64Extremum {
         {
             // A row dictionary can change after its critical section on free-threaded Python, so
             // every selected extremum must remain independently owned during the scan.
-            self.object = Some(unsafe {
-                Borrowed::from_ptr(_py, value_object).to_owned().unbind()
-            });
+            self.object =
+                Some(unsafe { Borrowed::from_ptr(_py, value_object).to_owned().unbind() });
         }
         self.value = Some(value);
     }
@@ -88,7 +82,9 @@ impl GlobalI64Extremum {
             // owns every row. Py_INCREF cannot call Python, so promotion completes before result
             // allocation introduces any possible callback or collection boundary.
             self.object = Some(unsafe {
-                Borrowed::from_ptr(_py, self.pending_object).to_owned().unbind()
+                Borrowed::from_ptr(_py, self.pending_object)
+                    .to_owned()
+                    .unbind()
             });
             self.pending_object = core::ptr::null_mut();
         }
@@ -102,7 +98,7 @@ impl GlobalI64Extremum {
         &self,
         py: Python<'_>,
         row: &Bound<'_, PyDict>,
-        name: &Bound<'_, PyString>
+        name: &Bound<'_, PyString>,
     ) -> PyResult<()> {
         #[cfg(not(Py_GIL_DISABLED))]
         debug_assert!(self.pending_object.is_null());
@@ -135,7 +131,7 @@ impl GlobalI64LaneValue {
         &mut self,
         py: Python<'_>,
         value: i64,
-        value_object: *mut ffi::PyObject
+        value_object: *mut ffi::PyObject,
     ) -> Option<()> {
         match self {
             Self::Count(count) => {
@@ -162,7 +158,7 @@ impl GlobalI64LaneValue {
         &self,
         py: Python<'_>,
         row: &Bound<'_, PyDict>,
-        name: &Bound<'_, PyString>
+        name: &Bound<'_, PyString>,
     ) -> PyResult<()> {
         match self {
             Self::Count(count) => row.set_item(name, count),
@@ -177,9 +173,14 @@ struct GlobalI64State {
 }
 
 impl GlobalI64State {
-    fn new<I>(kinds: I) -> PyResult<Self> where I: ExactSizeIterator<Item = MultiI64LaneKind> {
+    fn new<I>(kinds: I) -> PyResult<Self>
+    where
+        I: ExactSizeIterator<Item = MultiI64LaneKind>,
+    {
         let mut lanes = Vec::new();
-        lanes.try_reserve_exact(kinds.len()).map_err(group_allocation_error)?;
+        lanes
+            .try_reserve_exact(kinds.len())
+            .map_err(group_allocation_error)?;
         lanes.extend(kinds.map(GlobalI64LaneValue::new));
         Ok(Self { lanes })
     }
@@ -190,7 +191,7 @@ impl GlobalI64State {
         py: Python<'_>,
         lane_index: usize,
         value: i64,
-        value_object: *mut ffi::PyObject
+        value_object: *mut ffi::PyObject,
     ) -> Option<()> {
         self.lanes[lane_index].accept(py, value, value_object)
     }
@@ -240,7 +241,7 @@ fn global_multi_exact_tuple_row(
     lanes: &[MultiTupleLane<'_>],
     layout: &mut GlobalTupleLayout,
     state: &mut GlobalI64State,
-    scratch: &mut GlobalValueScratch
+    scratch: &mut GlobalValueScratch,
 ) -> PyResult<Option<()>> {
     // SAFETY: the outer exact sequence or owned free-threaded snapshot keeps row live.
     if (unsafe { ffi::PyTuple_CheckExact(row) }) == 0 {
@@ -254,9 +255,13 @@ fn global_multi_exact_tuple_row(
     let width = width as usize;
     if layout.width != width {
         let mut value_positions = Vec::new();
-        value_positions.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
+        value_positions
+            .try_reserve_exact(lanes.len())
+            .map_err(group_allocation_error)?;
         let mut lane_slots = Vec::new();
-        lane_slots.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
+        lane_slots
+            .try_reserve_exact(lanes.len())
+            .map_err(group_allocation_error)?;
         for lane in lanes {
             let position = match lane.value_index {
                 Some(index) => {
@@ -268,15 +273,14 @@ fn global_multi_exact_tuple_row(
                 None => None,
             };
             let slot = match position {
-                Some(position) =>
-                    match value_positions.iter().position(|&item| item == position) {
-                        Some(slot) => Some(slot),
-                        None => {
-                            let slot = value_positions.len();
-                            value_positions.push(position);
-                            Some(slot)
-                        }
+                Some(position) => match value_positions.iter().position(|&item| item == position) {
+                    Some(slot) => Some(slot),
+                    None => {
+                        let slot = value_positions.len();
+                        value_positions.push(position);
+                        Some(slot)
                     }
+                },
                 None => None,
             };
             lane_slots.push(slot);
@@ -303,12 +307,23 @@ fn global_multi_exact_tuple_row(
     for (lane_index, slot) in layout.lane_slots.iter().enumerate() {
         let Some(slot) = slot else {
             debug_assert!(matches!(lanes[lane_index].kind, MultiI64LaneKind::Count));
-            if state.accept(py, lane_index, 0, core::ptr::null_mut()).is_none() {
+            if state
+                .accept(py, lane_index, 0, core::ptr::null_mut())
+                .is_none()
+            {
                 return Ok(None);
             }
             continue;
         };
-        if state.accept(py, lane_index, scratch.values[*slot], scratch.objects[*slot]).is_none() {
+        if state
+            .accept(
+                py,
+                lane_index,
+                scratch.values[*slot],
+                scratch.objects[*slot],
+            )
+            .is_none()
+        {
             return Ok(None);
         }
     }
@@ -319,7 +334,7 @@ fn global_multi_exact_tuple_sequence(
     py: Python<'_>,
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
-    lanes: &[MultiTupleLane<'_>]
+    lanes: &[MultiTupleLane<'_>],
 ) -> PyResult<Option<GlobalI64State>> {
     let mut state = GlobalI64State::new(lanes.iter().map(|lane| lane.kind))?;
     let mut layout = GlobalTupleLayout {
@@ -336,15 +351,8 @@ fn global_multi_exact_tuple_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if
-            global_multi_exact_tuple_row(
-                py,
-                row,
-                lanes,
-                &mut layout,
-                &mut state,
-                &mut scratch
-            )?.is_none()
+        if global_multi_exact_tuple_row(py, row, lanes, &mut layout, &mut state, &mut scratch)?
+            .is_none()
         {
             return Ok(None);
         }
@@ -354,7 +362,7 @@ fn global_multi_exact_tuple_sequence(
 
 fn global_multi_i64_tuple_source(
     source: &Bound<'_, PyAny>,
-    lanes: &[MultiTupleLane<'_>]
+    lanes: &[MultiTupleLane<'_>],
 ) -> PyResult<Option<GlobalI64State>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -363,11 +371,9 @@ fn global_multi_i64_tuple_source(
             rows.len(),
             |index| {
                 // SAFETY: a GIL build prevents exact-list mutation during this attached call.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            lanes
+            lanes,
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -376,7 +382,7 @@ fn global_multi_i64_tuple_source(
                 source.py(),
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
-                lanes
+                lanes,
             );
         }
     }
@@ -386,11 +392,9 @@ fn global_multi_i64_tuple_source(
             rows.len(),
             |index| {
                 // SAFETY: exact outer tuples are immutable and index is within fixed length.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            lanes
+            lanes,
         );
     }
     Ok(None)
@@ -398,9 +402,13 @@ fn global_multi_i64_tuple_source(
 
 fn global_multi_dict_layout<'py>(lanes: &[MultiDictLane<'py>]) -> PyResult<GlobalDictLayout<'py>> {
     let mut lane_slots = Vec::new();
-    lane_slots.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
+    lane_slots
+        .try_reserve_exact(lanes.len())
+        .map_err(group_allocation_error)?;
     let mut selectors: Vec<Bound<'py, PyString>> = Vec::new();
-    selectors.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
+    selectors
+        .try_reserve_exact(lanes.len())
+        .map_err(group_allocation_error)?;
     for lane in lanes {
         let Some(field) = &lane.value_field else {
             lane_slots.push(None);
@@ -435,7 +443,7 @@ fn global_multi_exact_dict_row(
     layout: &GlobalDictLayout<'_>,
     state: &mut GlobalI64State,
     selected: &mut [*mut ffi::PyObject],
-    scratch: &mut GlobalValueScratch
+    scratch: &mut GlobalValueScratch,
 ) -> PyResult<Option<()>> {
     // SAFETY: the outer exact sequence or owned free-threaded snapshot keeps row live.
     if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
@@ -447,8 +455,7 @@ fn global_multi_exact_dict_row(
         if field_count < 0 {
             return Err(PyErr::fetch(py));
         }
-        let field_count = usize
-            ::try_from(field_count)
+        let field_count = usize::try_from(field_count)
             .map_err(|_| PyMemoryError::new_err("native record field count is too large"))?;
         if field_count > RECORD_GROUP_SUM_MAX_FIELDS {
             return Ok(None);
@@ -459,7 +466,8 @@ fn global_multi_exact_dict_row(
         let mut field_value = core::ptr::null_mut();
         for _ in 0..field_count {
             // SAFETY: the exact dict is protected by its critical section and its size is fixed.
-            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0 {
+            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0
+            {
                 return Ok(None);
             }
             // SAFETY: PyDict_Next returned a live key.
@@ -492,12 +500,18 @@ fn global_multi_exact_dict_row(
         for (lane_index, lane) in lanes.iter().enumerate() {
             let Some(slot) = layout.lane_slots[lane_index] else {
                 debug_assert!(lane.value_field.is_none());
-                if state.accept(py, lane_index, 0, core::ptr::null_mut()).is_none() {
+                if state
+                    .accept(py, lane_index, 0, core::ptr::null_mut())
+                    .is_none()
+                {
                     return Ok(None);
                 }
                 continue;
             };
-            if state.accept(py, lane_index, scratch.values[slot], scratch.objects[slot]).is_none() {
+            if state
+                .accept(py, lane_index, scratch.values[slot], scratch.objects[slot])
+                .is_none()
+            {
                 return Ok(None);
             }
         }
@@ -509,12 +523,14 @@ fn global_multi_exact_dict_sequence(
     py: Python<'_>,
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
-    lanes: &[MultiDictLane<'_>]
+    lanes: &[MultiDictLane<'_>],
 ) -> PyResult<Option<GlobalI64State>> {
     let mut state = GlobalI64State::new(lanes.iter().map(|lane| lane.kind))?;
     let layout = global_multi_dict_layout(lanes)?;
     let mut selected = Vec::new();
-    selected.try_reserve_exact(layout.selectors.len()).map_err(group_allocation_error)?;
+    selected
+        .try_reserve_exact(layout.selectors.len())
+        .map_err(group_allocation_error)?;
     selected.resize(layout.selectors.len(), core::ptr::null_mut());
     let mut scratch = GlobalValueScratch {
         values: Vec::new(),
@@ -526,16 +542,16 @@ fn global_multi_exact_dict_sequence(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if
-            global_multi_exact_dict_row(
-                py,
-                row,
-                lanes,
-                &layout,
-                &mut state,
-                &mut selected,
-                &mut scratch
-            )?.is_none()
+        if global_multi_exact_dict_row(
+            py,
+            row,
+            lanes,
+            &layout,
+            &mut state,
+            &mut selected,
+            &mut scratch,
+        )?
+        .is_none()
         {
             return Ok(None);
         }
@@ -545,7 +561,7 @@ fn global_multi_exact_dict_sequence(
 
 fn global_multi_i64_dict_source(
     source: &Bound<'_, PyAny>,
-    lanes: &[MultiDictLane<'_>]
+    lanes: &[MultiDictLane<'_>],
 ) -> PyResult<Option<GlobalI64State>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -554,11 +570,9 @@ fn global_multi_i64_dict_source(
             rows.len(),
             |index| {
                 // SAFETY: a GIL build prevents exact-list mutation during this attached call.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            lanes
+            lanes,
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -567,7 +581,7 @@ fn global_multi_i64_dict_source(
                 source.py(),
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
-                lanes
+                lanes,
             );
         }
     }
@@ -577,11 +591,9 @@ fn global_multi_i64_dict_source(
             rows.len(),
             |index| {
                 // SAFETY: exact outer tuples are immutable and index is within fixed length.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            lanes
+            lanes,
         );
     }
     Ok(None)
@@ -590,7 +602,7 @@ fn global_multi_i64_dict_source(
 fn materialize_global_multi<'py>(
     py: Python<'py>,
     state: GlobalI64State,
-    output_names: &[Bound<'py, PyString>]
+    output_names: &[Bound<'py, PyString>],
 ) -> PyResult<Py<PyAny>> {
     let row = new_dict_fallible(py)?;
     for (value, name) in state.lanes.iter().zip(output_names) {
@@ -603,7 +615,7 @@ fn materialize_global_multi<'py>(
 /// Reduce exact tuple rows through ordered count/sum/min/max lanes in one scan.
 pub(crate) fn global_multi_i64_rows(
     source: &Bound<'_, PyAny>,
-    lanes: &Bound<'_, PyAny>
+    lanes: &Bound<'_, PyAny>,
 ) -> PyResult<Option<Py<PyAny>>> {
     let Some(lanes) = parse_multi_tuple_lanes(lanes)? else {
         return Ok(None);
@@ -619,7 +631,9 @@ pub(crate) fn global_multi_i64_rows(
     };
     state.promote_extrema(source.py());
     let mut output_names = Vec::new();
-    output_names.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
+    output_names
+        .try_reserve_exact(lanes.len())
+        .map_err(group_allocation_error)?;
     output_names.extend(lanes.iter().map(|lane| lane.output_name.clone()));
     materialize_global_multi(source.py(), state, &output_names).map(Some)
 }
@@ -628,7 +642,7 @@ pub(crate) fn global_multi_i64_rows(
 /// Reduce exact dictionary rows through ordered count/sum/min/max lanes in one scan.
 pub(crate) fn global_multi_i64_dict_rows(
     source: &Bound<'_, PyAny>,
-    lanes: &Bound<'_, PyAny>
+    lanes: &Bound<'_, PyAny>,
 ) -> PyResult<Option<Py<PyAny>>> {
     let Some(lanes) = parse_multi_dict_lanes(lanes)? else {
         return Ok(None);
@@ -644,7 +658,9 @@ pub(crate) fn global_multi_i64_dict_rows(
     };
     state.promote_extrema(source.py());
     let mut output_names = Vec::new();
-    output_names.try_reserve_exact(lanes.len()).map_err(group_allocation_error)?;
+    output_names
+        .try_reserve_exact(lanes.len())
+        .map_err(group_allocation_error)?;
     output_names.extend(lanes.iter().map(|lane| lane.output_name.clone()));
     materialize_global_multi(source.py(), state, &output_names).map(Some)
 }
@@ -663,9 +679,7 @@ mod tests {
     #[cfg(not(Py_GIL_DISABLED))]
     fn ref_count(value: &Bound<'_, PyAny>) -> ffi::Py_ssize_t {
         // SAFETY: Bound proves that value is a live Python object for this attached test scope.
-        unsafe {
-            ffi::Py_REFCNT(value.as_ptr())
-        }
+        unsafe { ffi::Py_REFCNT(value.as_ptr()) }
     }
 
     #[test]
@@ -700,7 +714,7 @@ mod tests {
                     kind: MultiI64LaneKind::Max,
                     value_field: Some(value.clone()),
                     output_name: PyString::new(py, "high"),
-                }
+                },
             ];
 
             let plan = same_dict_field_plan(&lanes)
@@ -708,7 +722,10 @@ mod tests {
                 .expect("one shared field should specialize");
 
             assert_eq!(plan.selector, value.as_ptr());
-            assert_eq!(plan.mask, GLOBAL_COUNT | GLOBAL_SUM | GLOBAL_MIN | GLOBAL_MAX);
+            assert_eq!(
+                plan.mask,
+                GLOBAL_COUNT | GLOBAL_SUM | GLOBAL_MIN | GLOBAL_MAX
+            );
         });
     }
 
@@ -736,13 +753,16 @@ mod tests {
                     kind: MultiI64LaneKind::Max,
                     value_index: Some(-1),
                     output_name: PyString::new(py, "high"),
-                }
+                },
             ];
 
             let plan = same_tuple_field_plan(&lanes).expect("one shared index should specialize");
 
             assert_eq!(plan.selector, -1);
-            assert_eq!(plan.mask, GLOBAL_COUNT | GLOBAL_SUM | GLOBAL_MIN | GLOBAL_MAX);
+            assert_eq!(
+                plan.mask,
+                GLOBAL_COUNT | GLOBAL_SUM | GLOBAL_MIN | GLOBAL_MAX
+            );
         });
     }
 
@@ -762,7 +782,7 @@ mod tests {
                     kind: MultiI64LaneKind::Min,
                     value_field: Some(right),
                     output_name: PyString::new(py, "low"),
-                }
+                },
             ];
             let tuple_lanes = vec![
                 MultiTupleLane {
@@ -774,7 +794,7 @@ mod tests {
                     kind: MultiI64LaneKind::Min,
                     value_index: Some(1),
                     output_name: PyString::new(py, "low"),
-                }
+                },
             ];
 
             assert!(same_dict_field_plan(&dict_lanes).unwrap().is_none());
@@ -806,25 +826,31 @@ mod tests {
                 GLOBAL_MIN | GLOBAL_MAX,
                 GLOBAL_SUM | GLOBAL_MIN | GLOBAL_MAX,
             ] {
-                let dict_state = reduce_same_dict_global(dict_source.as_any(), SameFieldGlobalPlan {
-                    selector: field.as_ptr(),
-                    mask: GLOBAL_COUNT | value_mask,
-                })
-                    .unwrap()
-                    .expect("every dictionary value mask should specialize");
+                let dict_state = reduce_same_dict_global(
+                    dict_source.as_any(),
+                    SameFieldGlobalPlan {
+                        selector: field.as_ptr(),
+                        mask: GLOBAL_COUNT | value_mask,
+                    },
+                )
+                .unwrap()
+                .expect("every dictionary value mask should specialize");
                 let tuple_state = reduce_same_tuple_global(
                     tuple_source.as_any(),
                     SameFieldGlobalPlan {
                         selector: 0,
                         mask: GLOBAL_COUNT | value_mask,
-                    }
+                    },
                 )
-                    .unwrap()
-                    .expect("every tuple value mask should specialize");
+                .unwrap()
+                .expect("every tuple value mask should specialize");
 
                 for state in [&dict_state, &tuple_state] {
                     assert_eq!(state.row_count, 2);
-                    assert_eq!(state.total, if (value_mask & GLOBAL_SUM) != 0 { 4 } else { 0 });
+                    assert_eq!(
+                        state.total,
+                        if (value_mask & GLOBAL_SUM) != 0 { 4 } else { 0 }
+                    );
                     assert_eq!(
                         state.minimum.as_ref().map(|(value, _object)| *value),
                         ((value_mask & GLOBAL_MIN) != 0).then_some(-3)
@@ -863,7 +889,7 @@ mod tests {
                     kind: MultiI64LaneKind::Max,
                     value_field: Some(value.clone()),
                     output_name: PyString::new(py, "high"),
-                }
+                },
             ];
             let plan = same_dict_field_plan(&lanes).unwrap().unwrap();
             let first_value = pyo3::types::PyInt::new(py, i64::MAX);
@@ -912,21 +938,23 @@ mod tests {
                     kind: MultiI64LaneKind::Max,
                     value_index: Some(-1),
                     output_name: PyString::new(py, "high"),
-                }
+                },
             ];
             let plan = same_tuple_field_plan(&lanes).unwrap();
             let first_value = pyo3::types::PyInt::new(py, i64::MAX);
             let equal_value = pyo3::types::PyInt::new(py, i64::MAX);
             assert!(!first_value.is(&equal_value));
-            let first = PyTuple::new(py, [
-                pyo3::types::PyInt::new(py, 1),
-                first_value.clone(),
-            ]).unwrap();
-            let second = PyTuple::new(py, [
-                pyo3::types::PyInt::new(py, 2),
-                pyo3::types::PyInt::new(py, 3),
-                equal_value.clone(),
-            ]).unwrap();
+            let first =
+                PyTuple::new(py, [pyo3::types::PyInt::new(py, 1), first_value.clone()]).unwrap();
+            let second = PyTuple::new(
+                py,
+                [
+                    pyo3::types::PyInt::new(py, 2),
+                    pyo3::types::PyInt::new(py, 3),
+                    equal_value.clone(),
+                ],
+            )
+            .unwrap();
             let source = PyList::new(py, [&first, &second]).unwrap();
 
             let state = reduce_same_tuple_global(source.as_any(), plan)
@@ -975,7 +1003,7 @@ mod tests {
                     kind: MultiI64LaneKind::Max,
                     value_field: Some(value.clone()),
                     output_name: high_name.clone(),
-                }
+                },
             ];
             let first_value = pyo3::types::PyInt::new(py, i64::MAX);
             let equal_value = pyo3::types::PyInt::new(py, i64::MAX);
@@ -986,27 +1014,49 @@ mod tests {
             let source = PyList::new(py, [&first, &second]).unwrap();
             let state = reduce_same_dict_global(
                 source.as_any(),
-                same_dict_field_plan(&lanes).unwrap().unwrap()
+                same_dict_field_plan(&lanes).unwrap().unwrap(),
             )
-                .unwrap()
-                .unwrap();
+            .unwrap()
+            .unwrap();
 
             let result = materialize_same_dict_global(py, state, &lanes).unwrap();
             let result = result.bind(py).cast_exact::<PyDict>().unwrap();
 
             assert_eq!(
-                result.get_item(&rows_name).unwrap().unwrap().extract::<usize>().unwrap(),
+                result
+                    .get_item(&rows_name)
+                    .unwrap()
+                    .unwrap()
+                    .extract::<usize>()
+                    .unwrap(),
                 2
             );
             let expected_total = i128::from(i64::MAX) * 2;
             for name in [&total_name, &repeated_total_name] {
                 assert_eq!(
-                    result.get_item(name).unwrap().unwrap().extract::<i128>().unwrap(),
+                    result
+                        .get_item(name)
+                        .unwrap()
+                        .unwrap()
+                        .extract::<i128>()
+                        .unwrap(),
                     expected_total
                 );
             }
-            assert!(result.get_item(&low_name).unwrap().unwrap().is(&first_value));
-            assert!(result.get_item(&high_name).unwrap().unwrap().is(&first_value));
+            assert!(
+                result
+                    .get_item(&low_name)
+                    .unwrap()
+                    .unwrap()
+                    .is(&first_value)
+            );
+            assert!(
+                result
+                    .get_item(&high_name)
+                    .unwrap()
+                    .unwrap()
+                    .is(&first_value)
+            );
         });
     }
 
@@ -1038,25 +1088,33 @@ mod tests {
                     kind: MultiI64LaneKind::Max,
                     value_index: Some(-1),
                     output_name: high_name.clone(),
-                }
+                },
             ];
             let source = PyTuple::empty(py);
-            let state = reduce_same_tuple_global(
-                source.as_any(),
-                same_tuple_field_plan(&lanes).unwrap()
-            )
-                .unwrap()
-                .unwrap();
+            let state =
+                reduce_same_tuple_global(source.as_any(), same_tuple_field_plan(&lanes).unwrap())
+                    .unwrap()
+                    .unwrap();
 
             let result = materialize_same_tuple_global(py, state, &lanes).unwrap();
             let result = result.bind(py).cast_exact::<PyDict>().unwrap();
 
             assert_eq!(
-                result.get_item(&rows_name).unwrap().unwrap().extract::<usize>().unwrap(),
+                result
+                    .get_item(&rows_name)
+                    .unwrap()
+                    .unwrap()
+                    .extract::<usize>()
+                    .unwrap(),
                 0
             );
             assert_eq!(
-                result.get_item(&total_name).unwrap().unwrap().extract::<i128>().unwrap(),
+                result
+                    .get_item(&total_name)
+                    .unwrap()
+                    .unwrap()
+                    .extract::<i128>()
+                    .unwrap(),
                 0
             );
             assert!(result.get_item(&low_name).unwrap().unwrap().is_none());
@@ -1077,14 +1135,30 @@ mod tests {
             let final_minimum_refs = ref_count(final_minimum.as_any());
             let initial_maximum_refs = ref_count(initial_maximum.as_any());
             let final_maximum_refs = ref_count(final_maximum.as_any());
-            let mut state = GlobalI64State::new(
-                [MultiI64LaneKind::Min, MultiI64LaneKind::Max].into_iter()
-            ).unwrap();
+            let mut state =
+                GlobalI64State::new([MultiI64LaneKind::Min, MultiI64LaneKind::Max].into_iter())
+                    .unwrap();
 
-            assert!(state.accept(py, 0, 10_000, initial_minimum.as_ptr()).is_some());
-            assert!(state.accept(py, 1, -20_000, initial_maximum.as_ptr()).is_some());
-            assert!(state.accept(py, 0, -10_000, final_minimum.as_ptr()).is_some());
-            assert!(state.accept(py, 1, 20_000, final_maximum.as_ptr()).is_some());
+            assert!(
+                state
+                    .accept(py, 0, 10_000, initial_minimum.as_ptr())
+                    .is_some()
+            );
+            assert!(
+                state
+                    .accept(py, 1, -20_000, initial_maximum.as_ptr())
+                    .is_some()
+            );
+            assert!(
+                state
+                    .accept(py, 0, -10_000, final_minimum.as_ptr())
+                    .is_some()
+            );
+            assert!(
+                state
+                    .accept(py, 1, 20_000, final_maximum.as_ptr())
+                    .is_some()
+            );
 
             assert_eq!(ref_count(initial_minimum.as_any()), initial_minimum_refs);
             assert_eq!(ref_count(final_minimum.as_any()), final_minimum_refs);
@@ -1113,10 +1187,14 @@ mod tests {
             let high = PyString::new(py, "high");
             let low_name = PyString::new(py, "minimum");
             let high_name = PyString::new(py, "maximum");
-            let lanes = PyTuple::new(py, [
-                PyTuple::new(py, [min.as_any(), low.as_any(), low_name.as_any()]).unwrap(),
-                PyTuple::new(py, [max.as_any(), high.as_any(), high_name.as_any()]).unwrap(),
-            ]).unwrap();
+            let lanes = PyTuple::new(
+                py,
+                [
+                    PyTuple::new(py, [min.as_any(), low.as_any(), low_name.as_any()]).unwrap(),
+                    PyTuple::new(py, [max.as_any(), high.as_any(), high_name.as_any()]).unwrap(),
+                ],
+            )
+            .unwrap();
             let first_low = pyo3::types::PyInt::new(py, -10_000_i64);
             let first_high = pyo3::types::PyInt::new(py, 10_000_i64);
             let first = PyDict::new(py);
@@ -1126,7 +1204,11 @@ mod tests {
             invalid.set_item(&low, -20_000_i64).unwrap();
             invalid.set_item(&high, "not-an-exact-int").unwrap();
             let source = PyList::new(py, [&first, &invalid]).unwrap();
-            assert!(global_multi_i64_dict_rows(source.as_any(), lanes.as_any()).unwrap().is_none());
+            assert!(
+                global_multi_i64_dict_rows(source.as_any(), lanes.as_any())
+                    .unwrap()
+                    .is_none()
+            );
             assert!(first.get_item(&low).unwrap().unwrap().is(&first_low));
             assert!(first.get_item(&high).unwrap().unwrap().is(&first_high));
         });
@@ -1148,12 +1230,16 @@ mod tests {
             let low_name = PyString::new(py, "minimum");
             let high_name = PyString::new(py, "maximum");
             let none = py.None();
-            let lanes = PyTuple::new(py, [
-                PyTuple::new(py, [count.as_any(), none.bind(py), rows_name.as_any()]).unwrap(),
-                PyTuple::new(py, [sum.as_any(), amount.as_any(), total_name.as_any()]).unwrap(),
-                PyTuple::new(py, [min.as_any(), low.as_any(), low_name.as_any()]).unwrap(),
-                PyTuple::new(py, [max.as_any(), high.as_any(), high_name.as_any()]).unwrap(),
-            ]).unwrap();
+            let lanes = PyTuple::new(
+                py,
+                [
+                    PyTuple::new(py, [count.as_any(), none.bind(py), rows_name.as_any()]).unwrap(),
+                    PyTuple::new(py, [sum.as_any(), amount.as_any(), total_name.as_any()]).unwrap(),
+                    PyTuple::new(py, [min.as_any(), low.as_any(), low_name.as_any()]).unwrap(),
+                    PyTuple::new(py, [max.as_any(), high.as_any(), high_name.as_any()]).unwrap(),
+                ],
+            )
+            .unwrap();
             let first_low = pyo3::types::PyInt::new(py, -1_000_i64);
             let equal_low = pyo3::types::PyInt::new(py, -1_000_i64);
             let first_high = pyo3::types::PyInt::new(py, 1_000_i64);
@@ -1174,11 +1260,22 @@ mod tests {
             let result = result.bind(py).cast_exact::<PyDict>().unwrap();
 
             assert_eq!(
-                result.get_item(&total_name).unwrap().unwrap().extract::<i128>().unwrap(),
+                result
+                    .get_item(&total_name)
+                    .unwrap()
+                    .unwrap()
+                    .extract::<i128>()
+                    .unwrap(),
                 i128::from(i64::MAX) * 2
             );
             assert!(result.get_item(&low_name).unwrap().unwrap().is(&first_low));
-            assert!(result.get_item(&high_name).unwrap().unwrap().is(&first_high));
+            assert!(
+                result
+                    .get_item(&high_name)
+                    .unwrap()
+                    .unwrap()
+                    .is(&first_high)
+            );
 
             let empty = PyTuple::empty(py);
             let empty_result = global_multi_i64_dict_rows(empty.as_any(), lanes.as_any())
@@ -1186,7 +1283,12 @@ mod tests {
                 .unwrap();
             let empty_result = empty_result.bind(py).cast_exact::<PyDict>().unwrap();
             assert_eq!(
-                empty_result.get_item(&rows_name).unwrap().unwrap().extract::<usize>().unwrap(),
+                empty_result
+                    .get_item(&rows_name)
+                    .unwrap()
+                    .unwrap()
+                    .extract::<usize>()
+                    .unwrap(),
                 0
             );
             assert!(empty_result.get_item(&low_name).unwrap().unwrap().is_none());

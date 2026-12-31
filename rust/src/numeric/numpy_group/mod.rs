@@ -7,14 +7,14 @@ use self::buffer::native_endian_for_test as is_native_endian;
 use self::buffer::prepare_contiguous_partial;
 #[cfg(not(Py_GIL_DISABLED))]
 use self::buffer::prepare_strided_partial;
-use crate::common::{ AGGREGATE_COUNT, AGGREGATE_MAXIMUM, AGGREGATE_MINIMUM, AGGREGATE_TOTAL };
-use pyo3::exceptions::{ PyMemoryError, PyOverflowError, PyRuntimeError, PyValueError };
+use crate::common::{AGGREGATE_COUNT, AGGREGATE_MAXIMUM, AGGREGATE_MINIMUM, AGGREGATE_TOTAL};
+use pyo3::exceptions::{PyMemoryError, PyOverflowError, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use pyo3::types::{ PyInt, PyList, PyTuple };
+use pyo3::types::{PyInt, PyList, PyTuple};
 use std::collections::hash_map::RandomState;
-use std::collections::{ HashMap, TryReserveError };
+use std::collections::{HashMap, TryReserveError};
 use std::convert::Infallible;
-use std::hash::{ BuildHasher, Hash, Hasher };
+use std::hash::{BuildHasher, Hash, Hasher};
 
 const SUPPORTED_LANES: u8 =
     AGGREGATE_COUNT | AGGREGATE_TOTAL | AGGREGATE_MINIMUM | AGGREGATE_MAXIMUM;
@@ -32,17 +32,17 @@ fn overflow_error() -> PyErr {
 
 fn validate_lane_mask(mask: u8) -> PyResult<u8> {
     if mask == 0 || (mask & !SUPPORTED_LANES) != 0 {
-        return Err(
-            PyValueError::new_err(
-                "native NumPy group mask must contain only count, sum, min, or max"
-            )
-        );
+        return Err(PyValueError::new_err(
+            "native NumPy group mask must contain only count, sum, min, or max",
+        ));
     }
     Ok(mask)
 }
 
 fn dense_limit(row_count: usize) -> usize {
-    row_count.saturating_mul(DENSE_SLOTS_PER_ROW).clamp(INITIAL_DENSE_SLOTS, MAX_DENSE_SLOTS)
+    row_count
+        .saturating_mul(DENSE_SLOTS_PER_ROW)
+        .clamp(INITIAL_DENSE_SLOTS, MAX_DENSE_SLOTS)
 }
 
 /// Per-state randomized integer hashing without SipHash's cost on proven numeric keys.
@@ -189,10 +189,7 @@ type FastPositionMap<T> = HashMap<T, usize, NumericBuildHasher>;
 
 enum AdaptiveIndex<T> {
     Empty,
-    Dense {
-        minimum: i128,
-        slots: Vec<usize>,
-    },
+    Dense { minimum: i128, slots: Vec<usize> },
     Hash(FastPositionMap<T>),
 }
 
@@ -214,24 +211,24 @@ impl<T: GroupScalar> AdaptiveIndex<T> {
         &mut self,
         new_keys: &[T],
         limit: usize,
-        existing_keys: &[T]
+        existing_keys: &[T],
     ) -> PyResult<()> {
         if new_keys.is_empty() {
             return Ok(());
         }
         if let Self::Hash(positions) = self {
-            positions.try_reserve(new_keys.len()).map_err(allocation_error)?;
+            positions
+                .try_reserve(new_keys.len())
+                .map_err(allocation_error)?;
             return Ok(());
         }
         if let Self::Dense { minimum, slots } = self {
             let maximum =
                 *minimum + i128::try_from(slots.len().saturating_sub(1)).unwrap_or(i128::MAX);
-            if
-                new_keys.iter().all(|key| {
-                    let coordinate = key.coordinate();
-                    (*minimum..=maximum).contains(&coordinate)
-                })
-            {
+            if new_keys.iter().all(|key| {
+                let coordinate = key.coordinate();
+                (*minimum..=maximum).contains(&coordinate)
+            }) {
                 return Ok(());
             }
         }
@@ -278,32 +275,31 @@ impl<T: GroupScalar> AdaptiveIndex<T> {
         let slack = target_len - required_span;
         let slack = i128::try_from(slack).unwrap_or(0);
         let next_minimum = match (current_minimum, current_maximum) {
-            (Some(current_minimum), Some(current_maximum)) if
-                new_minimum >= current_minimum &&
-                new_maximum > current_maximum
-            => {
+            (Some(current_minimum), Some(current_maximum))
+                if new_minimum >= current_minimum && new_maximum > current_maximum =>
+            {
                 current_minimum
             }
-            (Some(current_minimum), Some(current_maximum)) if
-                new_minimum < current_minimum &&
-                new_maximum <= current_maximum
-            => {
+            (Some(current_minimum), Some(current_maximum))
+                if new_minimum < current_minimum && new_maximum <= current_maximum =>
+            {
                 required_minimum - slack
             }
-            (None, None) if
-                required_minimum >= 0 &&
-                required_maximum < i128::try_from(target_len).unwrap_or(0)
-            => {
+            (None, None)
+                if required_minimum >= 0
+                    && required_maximum < i128::try_from(target_len).unwrap_or(0) =>
+            {
                 0
             }
             _ => required_minimum - slack / 2,
         };
         let mut next_slots = Vec::new();
-        next_slots.try_reserve_exact(target_len).map_err(allocation_error)?;
+        next_slots
+            .try_reserve_exact(target_len)
+            .map_err(allocation_error)?;
         next_slots.resize(target_len, usize::MAX);
         if let Self::Dense { minimum, slots } = self {
-            let offset = usize
-                ::try_from(*minimum - next_minimum)
+            let offset = usize::try_from(*minimum - next_minimum)
                 .expect("the expanded dense range contains the previous range");
             next_slots[offset..offset + slots.len()].copy_from_slice(slots);
         }
@@ -318,8 +314,7 @@ impl<T: GroupScalar> AdaptiveIndex<T> {
         match self {
             Self::Empty => unreachable!("an index must reserve a new key before insertion"),
             Self::Dense { minimum, slots } => {
-                let offset = usize
-                    ::try_from(key.coordinate() - *minimum)
+                let offset = usize::try_from(key.coordinate() - *minimum)
                     .expect("the dense range was prepared before insertion");
                 debug_assert_eq!(slots[offset], usize::MAX);
                 slots[offset] = position;
@@ -355,7 +350,9 @@ impl<T: GroupScalar> GroupData<T> {
     }
 
     fn from_iterators<K, V>(keys: K, values: Option<V>, mask: u8) -> PyResult<Self>
-        where K: ExactSizeIterator<Item = T>, V: Iterator<Item = T>
+    where
+        K: ExactSizeIterator<Item = T>,
+        V: Iterator<Item = T>,
     {
         let row_count = keys.len();
         let mut groups = Self::empty(mask);
@@ -371,7 +368,9 @@ impl<T: GroupScalar> GroupData<T> {
             }
 
             groups.try_reserve_groups(1)?;
-            groups.index.try_reserve_new(std::slice::from_ref(&key), limit, &groups.keys)?;
+            groups
+                .index
+                .try_reserve_new(std::slice::from_ref(&key), limit, &groups.keys)?;
             let position = groups.keys.len();
             groups.index.insert(key, position);
             groups.keys.push(key);
@@ -387,7 +386,9 @@ impl<T: GroupScalar> GroupData<T> {
     }
 
     fn try_reserve_groups(&mut self, additional: usize) -> PyResult<()> {
-        self.keys.try_reserve(additional).map_err(allocation_error)?;
+        self.keys
+            .try_reserve(additional)
+            .map_err(allocation_error)?;
         if let Some(values) = &mut self.counts {
             values.try_reserve(additional).map_err(allocation_error)?;
         }
@@ -410,18 +411,17 @@ impl<T: GroupScalar> GroupData<T> {
         if let Some(sums) = &mut self.sums {
             sums[position] = T::checked_sum(
                 sums[position],
-                value.expect("sum lanes require a value buffer").widened()
-            ).ok_or_else(overflow_error)?;
+                value.expect("sum lanes require a value buffer").widened(),
+            )
+            .ok_or_else(overflow_error)?;
         }
         if let Some(minima) = &mut self.minima {
-            minima[position] = minima[position].min(
-                value.expect("minimum lanes require a value buffer")
-            );
+            minima[position] =
+                minima[position].min(value.expect("minimum lanes require a value buffer"));
         }
         if let Some(maxima) = &mut self.maxima {
-            maxima[position] = maxima[position].max(
-                value.expect("maximum lanes require a value buffer")
-            );
+            maxima[position] =
+                maxima[position].max(value.expect("maximum lanes require a value buffer"));
         }
         Ok(())
     }
@@ -442,11 +442,18 @@ impl<T: GroupScalar> GroupData<T> {
     }
 
     fn merge(&mut self, partial: &Self) -> PyResult<()> {
-        let next_rows = self.rows.checked_add(partial.rows).ok_or_else(overflow_error)?;
+        let next_rows = self
+            .rows
+            .checked_add(partial.rows)
+            .ok_or_else(overflow_error)?;
         let mut positions = Vec::new();
-        positions.try_reserve_exact(partial.keys.len()).map_err(allocation_error)?;
+        positions
+            .try_reserve_exact(partial.keys.len())
+            .map_err(allocation_error)?;
         let mut new_keys = Vec::new();
-        new_keys.try_reserve(partial.keys.len()).map_err(allocation_error)?;
+        new_keys
+            .try_reserve(partial.keys.len())
+            .map_err(allocation_error)?;
 
         for (partial_position, &key) in partial.keys.iter().enumerate() {
             let position = self.index.get(key);
@@ -459,7 +466,8 @@ impl<T: GroupScalar> GroupData<T> {
         }
 
         self.try_reserve_groups(new_keys.len())?;
-        self.index.try_reserve_new(&new_keys, dense_limit(next_rows), &self.keys)?;
+        self.index
+            .try_reserve_new(&new_keys, dense_limit(next_rows), &self.keys)?;
 
         for (partial_position, (&key, position)) in partial.keys.iter().zip(positions).enumerate() {
             if let Some(position) = position {
@@ -479,15 +487,16 @@ impl<T: GroupScalar> GroupData<T> {
         &self,
         position: usize,
         partial: &Self,
-        partial_position: usize
+        partial_position: usize,
     ) -> PyResult<()> {
         if let (Some(current), Some(incoming)) = (&self.counts, &partial.counts) {
-            current[position].checked_add(incoming[partial_position]).ok_or_else(overflow_error)?;
+            current[position]
+                .checked_add(incoming[partial_position])
+                .ok_or_else(overflow_error)?;
         }
         if let (Some(current), Some(incoming)) = (&self.sums, &partial.sums) {
-            T::checked_sum(current[position], incoming[partial_position]).ok_or_else(
-                overflow_error
-            )?;
+            T::checked_sum(current[position], incoming[partial_position])
+                .ok_or_else(overflow_error)?;
         }
         Ok(())
     }
@@ -499,10 +508,8 @@ impl<T: GroupScalar> GroupData<T> {
                 .expect("commit preflight proved the count merge fits");
         }
         if let (Some(current), Some(incoming)) = (&mut self.sums, &partial.sums) {
-            current[position] = T::checked_sum(
-                current[position],
-                incoming[partial_position]
-            ).expect("commit preflight proved the sum merge fits");
+            current[position] = T::checked_sum(current[position], incoming[partial_position])
+                .expect("commit preflight proved the sum merge fits");
         }
         if let (Some(current), Some(incoming)) = (&mut self.minima, &partial.minima) {
             current[position] = current[position].min(incoming[partial_position]);
@@ -571,7 +578,7 @@ pub(crate) fn numpy_group_state(lane_mask: u8) -> PyResult<NumpyGroupState> {
 pub(crate) fn numpy_group_partial(
     keys: &Bound<'_, PyAny>,
     values: Option<&Bound<'_, PyAny>>,
-    lane_mask: u8
+    lane_mask: u8,
 ) -> PyResult<Option<NumpyGroupPartial>> {
     let mask = validate_lane_mask(lane_mask)?;
     Ok(
@@ -579,7 +586,7 @@ pub(crate) fn numpy_group_partial(
             mask,
             data: Some(data),
             committed: false,
-        })
+        }),
     )
 }
 
@@ -589,7 +596,7 @@ pub(crate) fn numpy_group_partial(
 pub(crate) fn numpy_group_strided_partial(
     keys: &Bound<'_, PyAny>,
     values: Option<&Bound<'_, PyAny>>,
-    lane_mask: u8
+    lane_mask: u8,
 ) -> PyResult<Option<NumpyGroupPartial>> {
     let mask = validate_lane_mask(lane_mask)?;
     Ok(
@@ -597,23 +604,29 @@ pub(crate) fn numpy_group_strided_partial(
             mask,
             data: Some(data),
             committed: false,
-        })
+        }),
     )
 }
 
 #[pyfunction]
 pub(crate) fn numpy_group_commit(
     mut state: PyRefMut<'_, NumpyGroupState>,
-    mut partial: PyRefMut<'_, NumpyGroupPartial>
+    mut partial: PyRefMut<'_, NumpyGroupPartial>,
 ) -> PyResult<()> {
     if state.finalized {
-        return Err(PyRuntimeError::new_err("native NumPy grouped state is already finalized"));
+        return Err(PyRuntimeError::new_err(
+            "native NumPy grouped state is already finalized",
+        ));
     }
     if partial.committed {
-        return Err(PyRuntimeError::new_err("native NumPy grouped partial is already committed"));
+        return Err(PyRuntimeError::new_err(
+            "native NumPy grouped partial is already committed",
+        ));
     }
     if state.mask != partial.mask {
-        return Err(PyValueError::new_err("native NumPy grouped state and partial masks differ"));
+        return Err(PyValueError::new_err(
+            "native NumPy grouped state and partial masks differ",
+        ));
     }
 
     if state.data.is_none() {
@@ -622,24 +635,26 @@ pub(crate) fn numpy_group_commit(
         return Ok(());
     }
 
-    let state_kind = state.data
+    let state_kind = state
+        .data
         .as_ref()
         .expect("the non-empty state was checked above")
         .kind_name();
-    let partial_kind = partial.data
+    let partial_kind = partial
+        .data
         .as_ref()
         .expect("an uncommitted partial retains its grouped data")
         .kind_name();
     if state_kind != partial_kind {
-        return Err(PyValueError::new_err("native NumPy grouped state and partial dtypes differ"));
+        return Err(PyValueError::new_err(
+            "native NumPy grouped state and partial dtypes differ",
+        ));
     }
 
-    match
-        (
-            state.data.as_mut().expect("state data exists"),
-            partial.data.as_ref().expect("partial data exists"),
-        )
-    {
+    match (
+        state.data.as_mut().expect("state data exists"),
+        partial.data.as_ref().expect("partial data exists"),
+    ) {
         (TypedGroupData::Bool(state), TypedGroupData::Bool(partial)) => state.merge(partial)?,
         (TypedGroupData::I64(state), TypedGroupData::I64(partial)) => state.merge(partial)?,
         (TypedGroupData::U64(state), TypedGroupData::U64(partial)) => state.merge(partial)?,
@@ -651,13 +666,15 @@ pub(crate) fn numpy_group_commit(
 }
 
 fn list_object<'py, T>(py: Python<'py>, values: &[T]) -> PyResult<Py<PyAny>>
-    where T: Copy + IntoPyObject<'py>
+where
+    T: Copy + IntoPyObject<'py>,
 {
     Ok(PyList::new(py, values.iter().copied())?.into_any().unbind())
 }
 
 fn lane_object<'py, T>(py: Python<'py>, values: Option<&Vec<T>>) -> PyResult<Py<PyAny>>
-    where T: Copy + IntoPyObject<'py>
+where
+    T: Copy + IntoPyObject<'py>,
 {
     match values {
         Some(values) => list_object(py, values),
@@ -703,19 +720,23 @@ trait WidePythonInteger: Copy {
 
 impl WidePythonInteger for i128 {
     fn list_object(py: Python<'_>, values: &[Self]) -> PyResult<Py<PyAny>> {
-        Ok(PyList::new(py, values.iter().copied().map(FastI128))?.into_any().unbind())
+        Ok(PyList::new(py, values.iter().copied().map(FastI128))?
+            .into_any()
+            .unbind())
     }
 }
 
 impl WidePythonInteger for u128 {
     fn list_object(py: Python<'_>, values: &[Self]) -> PyResult<Py<PyAny>> {
-        Ok(PyList::new(py, values.iter().copied().map(FastU128))?.into_any().unbind())
+        Ok(PyList::new(py, values.iter().copied().map(FastU128))?
+            .into_any()
+            .unbind())
     }
 }
 
 fn wide_lane_object<T: WidePythonInteger>(
     py: Python<'_>,
-    values: Option<&Vec<T>>
+    values: Option<&Vec<T>>,
 ) -> PyResult<Py<PyAny>> {
     match values {
         Some(values) => T::list_object(py, values),
@@ -724,7 +745,9 @@ fn wide_lane_object<T: WidePythonInteger>(
 }
 
 fn materialize_data<'py, T>(py: Python<'py>, data: &GroupData<T>) -> PyResult<Py<PyTuple>>
-    where T: GroupScalar + IntoPyObject<'py>, T::Sum: WidePythonInteger
+where
+    T: GroupScalar + IntoPyObject<'py>,
+    T::Sum: WidePythonInteger,
 {
     let keys = list_object(py, &data.keys)?;
     let counts = wide_lane_object(py, data.counts.as_ref())?;
@@ -737,7 +760,11 @@ fn materialize_data<'py, T>(py: Python<'py>, data: &GroupData<T>) -> PyResult<Py
 fn materialize_empty(py: Python<'_>, mask: u8) -> PyResult<Py<PyTuple>> {
     let keys = PyList::empty(py).into_any().unbind();
     let lane = |requested: bool| {
-        if requested { PyList::empty(py).into_any().unbind() } else { py.None() }
+        if requested {
+            PyList::empty(py).into_any().unbind()
+        } else {
+            py.None()
+        }
     };
     let counts = lane((mask & AGGREGATE_COUNT) != 0);
     let sums = lane((mask & AGGREGATE_TOTAL) != 0);
@@ -749,10 +776,12 @@ fn materialize_empty(py: Python<'_>, mask: u8) -> PyResult<Py<PyTuple>> {
 #[pyfunction]
 pub(crate) fn numpy_group_finalize(
     py: Python<'_>,
-    mut state: PyRefMut<'_, NumpyGroupState>
+    mut state: PyRefMut<'_, NumpyGroupState>,
 ) -> PyResult<Py<PyTuple>> {
     if state.finalized {
-        return Err(PyRuntimeError::new_err("native NumPy grouped state is already finalized"));
+        return Err(PyRuntimeError::new_err(
+            "native NumPy grouped state is already finalized",
+        ));
     }
     let output = match state.data.as_ref() {
         Some(TypedGroupData::Bool(data)) => materialize_data(py, data)?,
@@ -774,14 +803,14 @@ mod tests {
         state.keys.push(1);
         state.sums.as_mut().unwrap().push(u128::MAX);
         state.rows = 1;
-        state.index.try_reserve_new(&[1], dense_limit(1), &[]).unwrap();
+        state
+            .index
+            .try_reserve_new(&[1], dense_limit(1), &[])
+            .unwrap();
         state.index.insert(1, 0);
 
-        let partial = GroupData::from_snapshots(
-            vec![1_u64],
-            Some(vec![1_u64]),
-            AGGREGATE_TOTAL
-        ).unwrap();
+        let partial =
+            GroupData::from_snapshots(vec![1_u64], Some(vec![1_u64]), AGGREGATE_TOTAL).unwrap();
         assert!(state.merge(&partial).is_err());
         assert_eq!(state.sums.unwrap(), vec![u128::MAX]);
         assert_eq!(state.rows, 1);

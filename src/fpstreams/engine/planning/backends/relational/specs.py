@@ -20,6 +20,8 @@ from fpstreams.engine.physical.plan import (
     SortPhysicalNode,
 )
 from fpstreams.engine.physical.relational import (
+    AdaptiveGroupLaneSpec,
+    AdaptiveGroupSpec,
     ArrowGlobalAggregateSpec,
     ArrowGlobalSumSpec,
     ArrowGroupAggregateSpec,
@@ -50,7 +52,10 @@ from fpstreams.engine.physical.relational import (
     SourcePhysicalNode,
     SpillCountSpec,
 )
-from fpstreams.engine.planning.backends.arrow import plan_arrow_table_prefix
+from fpstreams.engine.planning.backends.arrow import (
+    plan_arrow_prefix,
+    plan_arrow_table_prefix,
+)
 from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
 from fpstreams.engine.planning.backends.numpy import (
     NumpyColumnSource,
@@ -69,7 +74,7 @@ from fpstreams.engine.planning.model.logical import (
     Query,
 )
 from fpstreams.engine.planning.model.source import Source
-from fpstreams.engine.planning.model.sync import Operation
+from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation
 
 _ARROW_UNIQUE_JOIN_MIN_ROWS = 128
 _NATIVE_PAIR_I64_EXPR_GROUP_MIN_ROWS = 32
@@ -89,11 +94,7 @@ def _is_exact_field_selector(value: object) -> TypeGuard[str | int]:
 
 def _simple_group_sum_spec(spec: GroupAggregateSpec) -> SimpleGroupSumSpec | None:
     """Recognize one non-spilling selected sum without evaluating either selector."""
-    if (
-        spec.partitions is not None
-        or len(spec.keys) != 1
-        or len(spec.aggregations) != 1
-    ):
+    if spec.partitions is not None or len(spec.keys) != 1 or len(spec.aggregations) != 1:
         return None
     _key_name, raw_key_selector = spec.keys[0]
     key_selector = _normalize_direct_row_selector(raw_key_selector)
@@ -129,18 +130,12 @@ def _closed_group_spec(spec: GroupAggregateSpec) -> ClosedGroupSpec | None:
             lanes.append(GroupLane(output_name, "count", None, None))
             continue
         native = native_group_aggregation(aggregation)
-        # ``mean`` carries a marker so direct columnar global aggregation can prove its
-        # lifecycle, but grouped mean still requires the ordinary collector state.
-        if native is None or native.kind == "mean":
+        if native is None or native.kind not in {"sum", "min", "max", "mean"}:
             return None
         selector = (
-            None
-            if native.selector is None
-            else _normalize_direct_row_selector(native.selector)
+            None if native.selector is None else _normalize_direct_row_selector(native.selector)
         )
-        if selector is not None and not (
-            callable(selector) or _is_exact_field_selector(selector)
-        ):
+        if selector is not None and not (callable(selector) or _is_exact_field_selector(selector)):
             return None
         lanes.append(
             GroupLane(
@@ -155,18 +150,11 @@ def _closed_group_spec(spec: GroupAggregateSpec) -> ClosedGroupSpec | None:
 
 def _composite_count_sum_spec(spec: GroupAggregateSpec) -> CompositeCountSumSpec | None:
     """Recognize two direct keys with the common count-then-sum aggregation shape."""
-    if (
-        spec.partitions is not None
-        or len(spec.keys) != 2
-        or len(spec.aggregations) != 2
-    ):
+    if spec.partitions is not None or len(spec.keys) != 2 or len(spec.aggregations) != 2:
         return None
-    key_selectors = tuple(
-        _normalize_direct_row_selector(selector) for _name, selector in spec.keys
-    )
+    key_selectors = tuple(_normalize_direct_row_selector(selector) for _name, selector in spec.keys)
     if any(
-        not _is_exact_field_selector(selector)
-        or (type(selector) is str and "." in selector)
+        not _is_exact_field_selector(selector) or (type(selector) is str and "." in selector)
         for selector in key_selectors
     ):
         return None
@@ -243,15 +231,13 @@ def _native_fixed_i64_group_spec(
             continue
         value_selector = lane.selector
         if (
-            lane.kind not in {"sum", "min", "max"}
+            lane.kind not in {"sum", "min", "max", "mean"}
             or not _is_exact_field_selector(value_selector)
             or type(value_selector) is not type(key_selector)
             or (type(value_selector) is str and "." in value_selector)
         ):
             return None
-        lanes.append(
-            NativeMultiI64GroupLaneSpec(lane.output_name, lane.kind, value_selector)
-        )
+        lanes.append(NativeMultiI64GroupLaneSpec(lane.output_name, lane.kind, value_selector))
     return NativeMultiI64GroupSpec(
         "tuple" if type(key_selector) is int else "dict",
         key_selector,
@@ -261,7 +247,7 @@ def _native_fixed_i64_group_spec(
 
 def _spill_count_spec(spec: GroupAggregateSpec) -> SpillCountSpec | None:
     """Recognize the one closed count shape whose partial state is proven mergeable."""
-    if spec.partitions is None or len(spec.keys) != 1 or len(spec.aggregations) != 1:
+    if len(spec.keys) != 1 or len(spec.aggregations) != 1:
         return None
     _key_name, raw_key_selector = spec.keys[0]
     key_selector = _normalize_direct_row_selector(raw_key_selector)
@@ -274,6 +260,42 @@ def _spill_count_spec(spec: GroupAggregateSpec) -> SpillCountSpec | None:
     ):
         return None
     return SpillCountSpec(key_selector, output_name)
+
+
+def _adaptive_group_spec(spec: GroupAggregateSpec) -> AdaptiveGroupSpec | None:
+    """Recognize direct primitive keys and project-owned mergeable aggregate lanes."""
+    key_fields: list[str] = []
+    for _name, selector in spec.keys:
+        field = _normalize_direct_row_selector(selector)
+        if type(field) is not str or "." in field:
+            return None
+        key_fields.append(field)
+    if not key_fields:
+        return None
+    lanes: list[AdaptiveGroupLaneSpec] = []
+    for output_name, aggregation in spec.aggregations:
+        if type(output_name) is not str:
+            return None
+        if project_count_aggregation(aggregation):
+            lanes.append(AdaptiveGroupLaneSpec(output_name, "count", None))
+            continue
+        hint = native_group_aggregation(aggregation)
+        if hint is None or hint.kind not in {
+            "sum",
+            "min",
+            "max",
+            "mean",
+            "variance",
+            "std",
+        }:
+            return None
+        if hint.selector is None:
+            return None
+        value_field = _normalize_direct_row_selector(hint.selector)
+        if type(value_field) is not str or "." in value_field:
+            return None
+        lanes.append(AdaptiveGroupLaneSpec(output_name, hint.kind, value_field, hint.ddof))
+    return AdaptiveGroupSpec(tuple(key_fields), tuple(lanes))
 
 
 def _native_group_sum_spec(
@@ -368,9 +390,7 @@ def _arrow_group_sum_spec(
     if retained_arrow or reopenable_columnar or reopenable_batches:
         if not input_node.source.capabilities.reiterable:
             return None
-        return ArrowGroupSumSpec(
-            spec.key_selector, spec.value_selector, spec.output_name
-        )
+        return ArrowGroupSumSpec(spec.key_selector, spec.value_selector, spec.output_name)
     if (
         descriptor.kind != "reader"
         or descriptor.reiterable
@@ -411,11 +431,7 @@ def _closed_arrow_group_spec(
     closed: ClosedGroupSpec | None,
 ) -> ArrowGroupAggregateSpec | None:
     """Narrow one direct-field closed group to the retained Arrow lane vocabulary."""
-    if (
-        closed is None
-        or type(closed.key_selector) is not str
-        or "." in closed.key_selector
-    ):
+    if closed is None or type(closed.key_selector) is not str or "." in closed.key_selector:
         return None
     lanes: list[ArrowGroupLaneSpec] = []
     for lane in closed.lanes:
@@ -425,7 +441,7 @@ def _closed_arrow_group_spec(
             lanes.append(ArrowGroupLaneSpec(lane.output_name, "count", None))
             continue
         if (
-            lane.kind not in {"sum", "min", "max"}
+            lane.kind not in {"sum", "min", "max", "mean"}
             or type(lane.selector) is not str
             or "." in lane.selector
         ):
@@ -580,9 +596,7 @@ def _numpy_group_aggregate_spec(
             or "." in lane.selector
         ):
             return None
-        value_field = (
-            lane.selector if field_mapping is None else field_mapping.get(lane.selector)
-        )
+        value_field = lane.selector if field_mapping is None else field_mapping.get(lane.selector)
         if type(value_field) is not str:
             return None
         lanes.append(NumpyGroupLaneSpec(lane.output_name, lane.kind, value_field))
@@ -614,9 +628,7 @@ def _numpy_global_aggregate_spec(
     dtype_kind = getattr(dtype, "kind", None)
     itemsize = getattr(dtype, "itemsize", 0)
     integer_dtype = dtype_kind in {"b", "i", "u"} and 1 <= itemsize <= 8
-    float64_dtype = (
-        dtype_kind == "f" and itemsize == 8 and bool(getattr(dtype, "isnative", False))
-    )
+    float64_dtype = dtype_kind == "f" and itemsize == 8 and bool(getattr(dtype, "isnative", False))
     if not (integer_dtype or float64_dtype) or row_count < _NUMPY_GLOBAL_MIN_ROWS:
         return None
 
@@ -633,11 +645,7 @@ def _numpy_global_aggregate_spec(
         if native.kind == "mean":
             if not (
                 float64_dtype
-                or (
-                    dtype_kind == "i"
-                    and itemsize == 8
-                    and bool(getattr(dtype, "isnative", False))
-                )
+                or (dtype_kind == "i" and itemsize == 8 and bool(getattr(dtype, "isnative", False)))
             ):
                 return None
         elif native.kind == "sum":
@@ -665,10 +673,7 @@ def _has_stable_arrow_table_prefix(input_node: PhysicalRelNode, query: Query) ->
     descriptor = source.native_data
     if not isinstance(descriptor, ArrowBatchSource):
         return False
-    if (
-        descriptor.kind not in {"table", "record_batch"}
-        or descriptor.materialized_data is None
-    ):
+    if descriptor.kind not in {"table", "record_batch"} or descriptor.materialized_data is None:
         return False
     operations: list[Operation] = []
     for stage in input_node.stages:
@@ -762,28 +767,62 @@ def _arrow_global_multi_spec(
     input_node: PhysicalRelNode,
     query: Query,
 ) -> ArrowGlobalAggregateSpec | None:
-    """Narrow direct retained or one-shot Arrow input to closed global lanes."""
-    if (
-        query.logical.engine != "auto"
-        or len(aggregations) <= 1
-        or not isinstance(input_node, SourcePhysicalNode)
-    ):
+    """Narrow direct Arrow input and structured filters to closed global lanes."""
+    if query.logical.engine != "auto" or not aggregations:
         return None
-    descriptor = input_node.source.native_data
+    prefix = None
+    pipeline_input = input_node if isinstance(input_node, PipelinePhysicalNode) else None
+    source_node = input_node if pipeline_input is None else pipeline_input.input
+    if not isinstance(source_node, SourcePhysicalNode):
+        return None
+    if pipeline_input is not None:
+        operations_list: list[Operation] = []
+        for stage in pipeline_input.stages:
+            if not isinstance(
+                stage,
+                (RowPhysicalNode, CompiledExpressionPhysicalNode, SortPhysicalNode),
+            ):
+                return None
+            operations_list.append(stage.operation)
+        operations = tuple(operations_list)
+        if not operations or any(
+            not isinstance(operation, (FilterOp, MapOp)) for operation in operations
+        ):
+            return None
+        pipeline = Pipeline(
+            source_node.source,
+            operations,
+            pipeline_input.engine,
+            pipeline_input.parallel,
+        )
+        prefix = plan_arrow_prefix(pipeline)
+        if prefix is None or prefix.operation_count != len(operations):
+            return None
+    descriptor = source_node.source.native_data
     if not isinstance(descriptor, ArrowBatchSource):
         return None
+    if len(aggregations) == 1:
+        aggregation = aggregations[0][1]
+        if project_count_aggregation(aggregation):
+            if descriptor.kind != "parquet":
+                return None
+        else:
+            native = native_group_aggregation(aggregation)
+            if native is None or native.kind not in {"mean", "sum"}:
+                return None
     retained = descriptor.kind in {"table", "record_batch"}
     reopened_columnar = descriptor.kind in {"dataframe", "polars"} and (
         descriptor.columnar_opener is not None
     )
+    reopened_parquet = descriptor.kind == "parquet" and descriptor.schema_opener is not None
     one_shot_reader = (
         descriptor.kind == "reader"
         and not descriptor.reiterable
-        and not input_node.source.capabilities.reiterable
+        and not source_node.source.capabilities.reiterable
     )
     if not one_shot_reader and (
-        not input_node.source.capabilities.reiterable
-        or (not retained and not reopened_columnar)
+        not source_node.source.capabilities.reiterable
+        or (not retained and not reopened_columnar and not reopened_parquet)
     ):
         return None
 
@@ -797,13 +836,13 @@ def _arrow_global_multi_spec(
         native = native_group_aggregation(aggregation)
         if (
             native is None
-            or native.kind not in {"sum", "min", "max"}
+            or native.kind not in {"sum", "min", "max", "mean"}
             or type(native.selector) is not str
             or "." in native.selector
         ):
             return None
         lanes.append(ArrowGroupLaneSpec(output_name, native.kind, native.selector))
-    return ArrowGlobalAggregateSpec(tuple(lanes))
+    return ArrowGlobalAggregateSpec(tuple(lanes), prefix)
 
 
 def _native_record_global_sum_spec(
@@ -847,10 +886,7 @@ def _native_global_i64_aggregate_spec(
     ):
         return None
     retained = input_node.source.native_data
-    if (
-        type(retained) not in (list, tuple)
-        or len(retained) < _NATIVE_GLOBAL_I64_MIN_ROWS
-    ):
+    if type(retained) not in (list, tuple) or len(retained) < _NATIVE_GLOBAL_I64_MIN_ROWS:
         return None
 
     selector_type: type[int] | type[str] | None = None
@@ -979,9 +1015,7 @@ def _native_i64_join_spec(
     if direct is None:
         return None
     implicit_shared = (
-        frozenset((direct.left_field,))
-        if direct.left_field == direct.right_field
-        else frozenset()
+        frozenset((direct.left_field,)) if direct.left_field == direct.right_field else frozenset()
     )
     return direct if compiled.shared_names == implicit_shared else None
 

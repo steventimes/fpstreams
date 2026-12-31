@@ -21,6 +21,7 @@ from fpstreams.engine.planning.model.async_ import (
     _Drop,
     _DropWhile,
     _Enumerate,
+    _EventTimeAggregate,
     _Filter,
     _FilterMap,
     _FlatMap,
@@ -137,9 +138,7 @@ def _facts(
     )
 
 
-def _source_end(
-    source: StreamFacts, _operation: Any
-) -> tuple[CompletionDependency, ...]:
+def _source_end(source: StreamFacts, _operation: Any) -> tuple[CompletionDependency, ...]:
     """Declare that completion requires exhaustion of the upstream stream."""
     return (CompletionDependency("upstream", source),)
 
@@ -174,13 +173,9 @@ def _filter(source: StreamFacts, _operation: Any) -> StreamFacts:
 def _surround(source: StreamFacts, operation: Any) -> StreamFacts:
     cardinality = source.cardinality
     if cardinality.kind is CardinalityKind.EXACT:
-        cardinality = Cardinality.exact(
-            (cardinality.value or 0) + len(operation.values)
-        )
+        cardinality = Cardinality.exact((cardinality.value or 0) + len(operation.values))
     elif cardinality.kind is CardinalityKind.UPPER_BOUND:
-        cardinality = Cardinality.upper_bound(
-            (cardinality.value or 0) + len(operation.values)
-        )
+        cardinality = Cardinality.upper_bound((cardinality.value or 0) + len(operation.values))
     return _facts(source, cardinality=cardinality)
 
 
@@ -195,10 +190,7 @@ def _intersperse(source: StreamFacts, _operation: Any) -> StreamFacts:
 
 def _flat_map(source: StreamFacts, _operation: Any) -> StreamFacts:
     """Preserve known emptiness; otherwise forget termination and cardinality after expansion."""
-    if (
-        source.cardinality.kind is CardinalityKind.EXACT
-        and source.cardinality.value == 0
-    ):
+    if source.cardinality.kind is CardinalityKind.EXACT and source.cardinality.value == 0:
         return _facts(source, cardinality=Cardinality.exact(0))
     return _facts(
         source,
@@ -271,9 +263,7 @@ def _chunk(source: StreamFacts, operation: Any) -> StreamFacts:
         if operation.strict and count % operation.size:
             cardinality = Cardinality.upper_bound(count // operation.size)
         else:
-            cardinality = Cardinality.exact(
-                (count + operation.size - 1) // operation.size
-            )
+            cardinality = Cardinality.exact((count + operation.size - 1) // operation.size)
     elif cardinality.kind is CardinalityKind.UPPER_BOUND:
         count = cardinality.value or 0
         cardinality = Cardinality.upper_bound(
@@ -398,10 +388,7 @@ def _zip_longest(source: StreamFacts, operation: Any) -> StreamFacts:
 def _cross(source: StreamFacts, operation: Any) -> StreamFacts:
     """Derive Cartesian-product finiteness and multiply two exact finite counts."""
     right = operation.source.current_facts()
-    if (
-        source.cardinality.kind is CardinalityKind.EXACT
-        and source.cardinality.value == 0
-    ):
+    if source.cardinality.kind is CardinalityKind.EXACT and source.cardinality.value == 0:
         return _facts(
             source,
             termination=TerminationEvidence.PROVEN_FINITE,
@@ -460,13 +447,10 @@ def _cross(source: StreamFacts, operation: Any) -> StreamFacts:
     )
 
 
-def _cross_dependencies(
-    source: StreamFacts, operation: Any
-) -> tuple[CompletionDependency, ...]:
+def _cross_dependencies(source: StreamFacts, operation: Any) -> tuple[CompletionDependency, ...]:
     """The right side is exhausted only after a left value, unless a cap fails first."""
     if operation.max_right is not None or (
-        source.cardinality.kind is CardinalityKind.EXACT
-        and source.cardinality.value == 0
+        source.cardinality.kind is CardinalityKind.EXACT and source.cardinality.value == 0
     ):
         return ()
     right = operation.source.current_facts()
@@ -605,9 +589,7 @@ _SYNC_RULE_ITEMS = [
         state=_state_bounded,
         transfer=lambda s, o: _facts(
             s,
-            ordering=(
-                OrderingGuarantee.ORDERED if o.ordered else OrderingGuarantee.UNORDERED
-            ),
+            ordering=(OrderingGuarantee.ORDERED if o.ordered else OrderingGuarantee.UNORDERED),
         ),
     ),
     _rule(FilterOp, transfer=_filter),
@@ -670,9 +652,7 @@ _SYNC_RULE_ITEMS = [
     _rule(
         SortOp,
         progress=ProgressKind.GLOBAL_FINAL,
-        state=lambda o: StateProfile.grows_with_input(
-            spillable=o.buffer_size is not None
-        ),
+        state=lambda _o: StateProfile.grows_with_input(spillable=True),
         requires_order=True,
     ),
     _rule(
@@ -725,6 +705,7 @@ _ASYNC_NAMES: dict[type[Any], str] = {
     _BatchBySize: "batch_by_size",
     _Window: "window",
     _WindowReduce: "window_reduce",
+    _EventTimeAggregate: "event_time_aggregate",
     _Pairwise: "pairwise",
     _GroupRuns: "group_runs",
     _Fold: "fold",
@@ -752,11 +733,7 @@ def _async_map_transfer(source: StreamFacts, operation: Any) -> StreamFacts:
     """Preserve async-map facts except for ordered versus completion-order output."""
     return _facts(
         source,
-        ordering=(
-            OrderingGuarantee.ORDERED
-            if operation.ordered
-            else OrderingGuarantee.UNORDERED
-        ),
+        ordering=(OrderingGuarantee.ORDERED if operation.ordered else OrderingGuarantee.UNORDERED),
     )
 
 
@@ -791,6 +768,10 @@ def _unknown_cardinality(source: StreamFacts, _operation: Any) -> StreamFacts:
 
 def _fold_cardinality(source: StreamFacts, _operation: Any) -> StreamFacts:
     return _facts(source, cardinality=Cardinality.upper_bound(1))
+
+
+def _event_time_state(_operation: Any) -> StateProfile:
+    return StateProfile.grows_with_keys()
 
 
 for _class, _name in _ASYNC_NAMES.items():
@@ -852,6 +833,11 @@ for _class, _name in _ASYNC_NAMES.items():
         _state = _window_reduce_state
         _transfer = _window
         _requires_order = True
+    elif _class is _EventTimeAggregate:
+        _progress = ProgressKind.PREFIX_EMITTING
+        _state = _event_time_state
+        _transfer = _unknown_cardinality
+        _requires_order = True
     elif _class is _Pairwise:
         _progress = ProgressKind.PREFIX_EMITTING
         _transfer = _pairwise
@@ -902,11 +888,7 @@ for _class, _name in _ASYNC_NAMES.items():
                 _progress,
                 _state,
                 _transfer,
-                (
-                    _cross_dependencies
-                    if _class is _Cross
-                    else _dependencies_for(_progress)
-                ),
+                (_cross_dependencies if _class is _Cross else _dependencies_for(_progress)),
                 _requires_order,
             ),
         )
@@ -937,9 +919,7 @@ def _analyse(
     for index, operation in enumerate(operations):
         rule = rules.get(type(operation))
         if rule is None:
-            raise TypeError(
-                f"no semantic rule registered for {type(operation).__name__}"
-            )
+            raise TypeError(f"no semantic rule registered for {type(operation).__name__}")
         output = rule.transfer(current, operation)
         analyses.append(
             OperatorAnalysis(
@@ -949,9 +929,7 @@ def _analyse(
                 output=output,
                 progress=rule.progress,
                 state=rule.state(operation),
-                completion_dependencies=rule.completion_dependencies(
-                    current, operation
-                ),
+                completion_dependencies=rule.completion_dependencies(current, operation),
                 requires_order=rule.requires_order,
             )
         )

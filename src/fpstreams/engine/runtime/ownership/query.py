@@ -6,6 +6,7 @@ import asyncio
 from typing import Literal
 
 from fpstreams.engine.runtime.limits import QueryLimits
+from fpstreams.engine.runtime.memory import QueryMemory
 from fpstreams.engine.runtime.metrics import QueryMetrics
 from fpstreams.engine.runtime.ownership.files import FileManager
 from fpstreams.engine.runtime.ownership.resources import (
@@ -29,9 +30,11 @@ class QueryRuntime:
     def __init__(self, limits: QueryLimits | None = None) -> None:
         self.limits = limits or QueryLimits()
         self.metrics = QueryMetrics()
+        self.memory = QueryMemory(self.limits, self.metrics)
         self.resources = ResourceRegistry()
         self.files = FileManager(self.limits, self.metrics, self.resources)
         self.spills = SpillFileRegistry(self.resources, self.metrics)
+        self.spills.set_limit(self.limits.max_spill_bytes)
         self.tasks = TaskRuntime(self.limits, self.metrics)
         self._closed = False
         self._close_task: asyncio.Future[None] | None = None
@@ -63,18 +66,16 @@ class QueryRuntime:
         """Close synchronous ownership; active async tasks or scopes require ``aclose``."""
         if self._closed:
             return
-        if self.tasks.live_count or any(
-            not scope._closed for scope in self.tasks._scopes
-        ):
-            _add_cleanup_failure(
-                active_error, [RuntimeError("async tasks require aclose()")]
-            )
+        if self.tasks.live_count or any(not scope._closed for scope in self.tasks._scopes):
+            _add_cleanup_failure(active_error, [RuntimeError("async tasks require aclose()")])
             return
         self._closed = True
         try:
             self.files.close()
             self.resources.close(active_error)
         finally:
+            if self.resources.closed:
+                self.memory.close()
             if not self.resources.closed:
                 self._closed = False
             self._record_report_metrics()
@@ -106,6 +107,7 @@ class QueryRuntime:
         self.files.close()
         await _close_from_owner(self.tasks)
         await self.resources.aclose()
+        self.memory.close()
 
     def _record_report_metrics(self) -> None:
         """Copy metrics to the execution-local recorder at most once."""

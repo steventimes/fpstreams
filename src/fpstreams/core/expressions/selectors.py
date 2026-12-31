@@ -17,9 +17,7 @@ def _raise_lookup_error(error: Exception, selector: str, part: str) -> NoReturn:
     """Preserve existing selection errors and chain generated lookup failures."""
     if isinstance(error, SelectionError):
         raise error
-    raise SelectionError(
-        f"Could not resolve selector {selector!r}; failed at {part!r}"
-    ) from error
+    raise SelectionError(f"Could not resolve selector {selector!r}; failed at {part!r}") from error
 
 
 def _call_row_selector(selector: Callable[[Any], Any], row: Any) -> Any:
@@ -61,9 +59,7 @@ def _normalize_direct_row_selector(selector: Selector) -> Selector:
         return node.index
     if type(node) is Path and all(type(part) is str for part in node.parts):
         path = ".".join(node.parts)
-        if node.selector is None or (
-            type(node.selector) is str and node.selector == path
-        ):
+        if node.selector is None or (type(node.selector) is str and node.selector == path):
             return path
     return selector
 
@@ -104,17 +100,13 @@ def compile_selector(selector: Selector) -> Callable[[Any], Any]:
         def select_field(value: Any) -> Any:
             """Read one field with a fast exact-dict path and full protocol fallback."""
             try:
-                attribute_access = type(value) is not dict and not isinstance(
-                    value, Mapping
-                )
+                attribute_access = type(value) is not dict and not isinstance(value, Mapping)
                 return getattr(value, selector) if attribute_access else value[selector]
             except (AttributeError, KeyError, TypeError, SelectionError) as error:
                 _raise_lookup_error(error, selector, selector)
 
         if type(selector) is str:
-            setattr(
-                select_field, _DIRECT_FIELD_ATTRIBUTE, (_DIRECT_FIELD_TOKEN, selector)
-            )
+            setattr(select_field, _DIRECT_FIELD_ATTRIBUTE, (_DIRECT_FIELD_TOKEN, selector))
         return select_field
 
     def select_path(value: Any) -> Any:

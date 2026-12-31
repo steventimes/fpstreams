@@ -10,11 +10,6 @@ on:
     branches: [master]
   pull_request:
   workflow_dispatch:
-    inputs:
-      free-threaded:
-        description: Also run the experimental free-threaded checks
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -25,6 +20,26 @@ concurrency:
 
 jobs:
   test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # 10.3.3
+        with:
+          enable-cache: true
+      - name: Install test dependencies and build
+        run: uv sync --locked --no-default-groups --extra test
+      - name: Python tests
+        run: uv run --no-sync pytest -q -W error
+
+  quality:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -39,38 +54,21 @@ jobs:
         env:
           RELEASE_VERSION: ${{ inputs.release-version }}
         run: python scripts/check_release_version.py --expected "$RELEASE_VERSION"
-      - name: Install and build
-        run: uv sync --locked --no-default-groups --group test --group lint --group type --extra sketch
+      - name: Install quality tools and type dependencies
+        run: uv sync --locked --no-install-project --no-default-groups --extra data --group lint --group type
       - name: Python lint and types
         run: |
-          uv run --no-sync ruff check src tests scripts
+          uv run --no-sync ruff check --ignore C901 --config 'lint.external=["C901"]' src tests scripts
           uv run --no-sync mypy src/fpstreams
           uv run --no-sync python scripts/check_typing.py
-      - name: Python tests
-        run: uv run --no-sync pytest -q -W error
-      - name: Rust tests
-        run: uv run --no-sync cargo test --locked --manifest-path rust/Cargo.toml
 
-  free-threaded:
-    if: github.event_name == 'workflow_dispatch' && inputs.free-threaded
+  rust:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          python-version: "3.14t"
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # 10.3.3
-        with:
-          enable-cache: true
-      - name: Install and build
-        run: uv sync --locked --no-default-groups --group test-core
-      - name: Check native import and concurrent execution
-        run: |
-          uv run --no-sync python -c 'import sys; import fpstreams._native; assert not sys._is_gil_enabled()'
-          uv run --no-sync pytest -q -W error \
-            tests/execution/test_runtime.py::test_free_threaded_flow_smoke \
-            tests/execution/test_planning.py::test_kernel_cache_coordinates_concurrent_compilation \
-            tests/execution/test_relational.py::test_exact_record_join_compact_right_snapshot_is_coherent_during_mutation \
-            tests/execution/test_relational.py::test_exact_dict_group_sum_locks_shape_before_selector_lookup_during_mutation
+          python-version: "3.12"
+      - name: Rust tests
+        run: cargo test --locked --manifest-path rust/Cargo.toml

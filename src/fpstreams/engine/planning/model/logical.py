@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TypeAlias
 
 from fpstreams.engine.planning.model.source import Source
@@ -13,6 +13,7 @@ from fpstreams.engine.planning.model.sync import (
     ParallelSettings,
     operation_for_engine,
 )
+from fpstreams.engine.runtime.limits import QueryLimits
 
 if TYPE_CHECKING:
     from fpstreams.core.collecting.aggregation import AggregationItems
@@ -143,6 +144,7 @@ class LogicalPlan:
     root: LogicalNode
     engine: Engine = "auto"
     parallel: ParallelSettings | None = None
+    limits: QueryLimits = field(default_factory=QueryLimits)
 
     def append(self, operation: Operation) -> LogicalPlan:
         """Return a plan with ``operation`` added after the current root."""
@@ -162,6 +164,10 @@ class LogicalPlan:
         """Return a plan with plan-level parallel settings replaced or cleared."""
         return replace(self, parallel=settings)
 
+    def with_limits(self, limits: QueryLimits) -> LogicalPlan:
+        """Return a plan with one query-wide set of runtime limits."""
+        return replace(self, limits=limits)
+
 
 def _join_plan(
     left: LogicalPlan,
@@ -172,9 +178,7 @@ def _join_plan(
 ) -> LogicalPlan:
     """Compose validated join inputs while retaining the left execution preferences."""
     operation = "join" if row_limits is None else "join_sorted"
-    joined = left.with_engine(
-        merge_engine_requests(left.engine, right.engine, operation=operation)
-    )
+    joined = left.with_engine(merge_engine_requests(left.engine, right.engine, operation=operation))
     root: LogicalNode
     if row_limits is None:
         root = JoinNode(left.root, right.root, spec)

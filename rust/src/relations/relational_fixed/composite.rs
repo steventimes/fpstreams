@@ -13,7 +13,7 @@ fn group_composite_sequence(
     py: Python<'_>,
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
-    indices: [isize; 3]
+    indices: [isize; 3],
 ) -> PyResult<Option<Vec<CompositeGroup>>> {
     // The single-i64 hasher overwrites its state on each integer write. A pair
     // needs a hasher that combines both components, including a repeated second key.
@@ -96,7 +96,7 @@ fn group_composite_sequence(
 
 fn group_composite_source(
     source: &Bound<'_, PyAny>,
-    indices: [isize; 3]
+    indices: [isize; 3],
 ) -> PyResult<Option<Vec<CompositeGroup>>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -105,11 +105,9 @@ fn group_composite_source(
             rows.len(),
             |index| {
                 // SAFETY: attached GIL execution prevents list mutation during the scan.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            indices
+            indices,
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -118,7 +116,7 @@ fn group_composite_source(
                 source.py(),
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
-                indices
+                indices,
             );
         }
     }
@@ -128,11 +126,9 @@ fn group_composite_source(
             rows.len(),
             |index| {
                 // SAFETY: the exact outer tuple is immutable and index is in bounds.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            indices
+            indices,
         );
     }
     Ok(None)
@@ -143,7 +139,7 @@ fn group_composite_source(
 pub(crate) fn group_count_sum_i64_two_key_rows(
     source: &Bound<'_, PyAny>,
     indices: &Bound<'_, PyAny>,
-    output_names: &Bound<'_, PyAny>
+    output_names: &Bound<'_, PyAny>,
 ) -> PyResult<Option<Py<PyList>>> {
     let Ok(indices) = indices.cast_exact::<PyTuple>() else {
         return Ok(None);
@@ -176,7 +172,8 @@ pub(crate) fn group_count_sum_i64_two_key_rows(
         return Ok(None);
     };
     let mut rows = Vec::new();
-    rows.try_reserve_exact(groups.len()).map_err(group_allocation_error)?;
+    rows.try_reserve_exact(groups.len())
+        .map_err(group_allocation_error)?;
     for group in groups {
         let row = new_dict_fallible(source.py())?;
         row.set_item(&names[0], group.first)?;

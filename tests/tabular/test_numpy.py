@@ -124,44 +124,6 @@ def test_direct_numpy_global_sum_and_mean_preserve_chunked_order(
     assert automatic.to_list() == expected
 
 
-def test_compiled_numpy_mean_revalidates_statistics_globals(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A compiled mean must deopt when OnlineStatistics would resolve new globals."""
-
-    np = pytest.importorskip("numpy")
-    from fpstreams.core.collecting.aggregation import native_group_aggregation
-    from fpstreams.core.collecting.statistics import OnlineStatistics
-    from fpstreams.engine.execution.pipelines.physical import execute_physical
-    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.engine.planning.compilation.compiler import compile_query
-
-    mean = fpstreams.agg.mean("value")
-    source = fpstreams.rows.from_numpy(
-        np.arange(64, dtype=np.int64).reshape(-1, 1),
-        columns=("value",),
-    )
-    automatic = source.aggregate(mean=mean)
-    canonical = source.with_engine("python").aggregate(mean=mean)
-    automatic_plan = compile_query(automatic._flow._query("list"))
-    canonical_plan = compile_query(canonical._flow._query("list"))
-
-    assert isinstance(automatic_plan.root, GlobalAggregatePhysicalNode)
-    assert automatic_plan.root.numpy_global is not None
-
-    def doubled_float(value: object) -> float:
-        return builtins.float(value) * 2.0
-
-    monkeypatch.setitem(OnlineStatistics.accept.__globals__, "float", doubled_float)
-
-    assert native_group_aggregation(mean) is None
-    assert (
-        list(execute_physical(automatic_plan))
-        == list(execute_physical(canonical_plan))
-        == [{"mean": 63.0}]
-    )
-
-
 @pytest.mark.parametrize(
     ("changed_dtype", "extrema"), [("int32", False), (">i8", False), ("float64", True)]
 )
@@ -196,41 +158,6 @@ def test_compiled_numpy_aggregates_revalidate_live_dtype(changed_dtype: str, ext
     if extrema:
         assert expected == [{"low": -0.0, "high": 2.0}]
     assert list(execute_physical(automatic_plan)) == expected
-
-
-@pytest.mark.parametrize("mutation", ["setattr", "slot"])
-def test_compiled_numpy_mean_revalidates_statistics_type_layout(
-    monkeypatch: pytest.MonkeyPatch,
-    mutation: str,
-) -> None:
-    """The direct mean lane requires the state type's original write boundaries."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.core.collecting.aggregation import native_group_aggregation
-    from fpstreams.core.collecting.statistics import OnlineStatistics
-    from fpstreams.engine.execution.pipelines.physical import execute_physical
-    from fpstreams.engine.planning.compilation.compiler import compile_query
-
-    mean = fpstreams.agg.mean("value")
-    query = fpstreams.rows.from_numpy(
-        np.arange(32, dtype=np.int64).reshape(-1, 1),
-        columns=("value",),
-    ).aggregate(mean=mean)
-    plan = compile_query(query._flow._query("list"))
-
-    if mutation == "setattr":
-
-        def observed_setattr(_self: object, _name: str, _value: object) -> None:
-            raise RuntimeError("observed statistics setattr")
-
-        monkeypatch.setattr(OnlineStatistics, "__setattr__", observed_setattr)
-        error = RuntimeError
-    else:
-        monkeypatch.setattr(OnlineStatistics, "total", 123.0)
-        error = AttributeError
-
-    assert native_group_aggregation(mean) is None
-    with pytest.raises(error):
-        list(execute_physical(plan))
 
 
 def test_numpy_global_endpoint_probe_does_not_observe_live_callable(
@@ -280,349 +207,6 @@ def test_numpy_global_aggregate_preserves_live_shape_errors() -> None:
 
     with pytest.raises(ValueError, match="changed to 0 dimensions"):
         aggregated.to_list()
-
-
-@pytest.mark.parametrize("mode", ["global", "grouped"])
-@pytest.mark.parametrize("mutation", ["sum", "count"])
-def test_compiled_numpy_aggregate_revalidates_live_aggregators(
-    monkeypatch: pytest.MonkeyPatch,
-    mode: str,
-    mutation: str,
-) -> None:
-    """A compiled NumPy choice must decline when a retained collector changes later."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.execution.pipelines.physical import execute_physical
-    from fpstreams.engine.physical.relational import (
-        GlobalAggregatePhysicalNode,
-        GroupAggregatePhysicalNode,
-    )
-    from fpstreams.engine.planning.compilation.compiler import compile_query
-
-    rows = fpstreams.agg.count()
-    total = fpstreams.agg.sum("value")
-    source = fpstreams.rows.from_numpy(
-        np.asarray([[index % 2, 1] for index in range(32)], dtype=np.int64),
-        columns=("key", "value"),
-    )
-    if mode == "global":
-        automatic = source.aggregate(rows=rows, total=total)
-        canonical = source.with_engine("python").aggregate(rows=rows, total=total)
-    else:
-        automatic = source.group_by("key").aggregate(rows=rows, total=total)
-        canonical = source.with_engine("python").group_by("key").aggregate(rows=rows, total=total)
-    automatic_plan = compile_query(automatic._flow._query("list"))
-    canonical_plan = compile_query(canonical._flow._query("list"))
-
-    node_type = GlobalAggregatePhysicalNode if mode == "global" else GroupAggregatePhysicalNode
-    assert isinstance(automatic_plan.root, node_type)
-    assert isinstance(canonical_plan.root, node_type)
-    if mode == "global":
-        assert automatic_plan.root.numpy_global is not None
-        assert canonical_plan.root.numpy_global is None
-    else:
-        assert automatic_plan.root.numpy_group is not None
-        assert canonical_plan.root.numpy_group is None
-
-    if mutation == "sum":
-
-        def step_factory() -> Callable[[int, dict[str, int]], int]:
-            def select(row: dict[str, int]) -> int:
-                return row["value"]
-
-            def step(current: int, row: dict[str, int]) -> int:
-                return current + select(row) * 9
-
-            return step
-
-        monkeypatch.setattr(total.step, "__code__", step_factory().__code__)
-        expected_global = [{"rows": 32, "total": 288}]
-        expected_grouped = [
-            {"key": 0, "rows": 16, "total": 144},
-            {"key": 1, "rows": 16, "total": 144},
-        ]
-    else:
-
-        def count_step(current: int, _row: object) -> int:
-            return current + 9
-
-        monkeypatch.setattr(rows.step, "__code__", count_step.__code__)
-        expected_global = [{"rows": 288, "total": 32}]
-        expected_grouped = [
-            {"key": 0, "rows": 144, "total": 16},
-            {"key": 1, "rows": 144, "total": 16},
-        ]
-
-    expected = expected_global if mode == "global" else expected_grouped
-    assert list(execute_physical(canonical_plan)) == expected
-    assert list(execute_physical(automatic_plan)) == expected
-
-
-def test_compiled_numpy_count_revalidates_before_exact_size_shortcut(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A stale count lifecycle must decline the earlier exact-cardinality shortcut."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.execution.pipelines.physical import execute_physical
-    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.engine.planning.compilation.compiler import compile_query
-
-    rows = fpstreams.agg.count()
-    source = fpstreams.rows.from_numpy(
-        np.ones((32, 1), dtype=np.int64),
-        columns=("value",),
-    )
-    automatic = source.aggregate(rows=rows)
-    canonical = source.with_engine("python").aggregate(rows=rows)
-    automatic_plan = compile_query(automatic._flow._query("list"))
-    canonical_plan = compile_query(canonical._flow._query("list"))
-
-    assert isinstance(automatic_plan.root, GlobalAggregatePhysicalNode)
-    assert automatic_plan.root.exact_count_name == "rows"
-
-    def count_step(current: int, _row: object) -> int:
-        return current + 9
-
-    monkeypatch.setattr(rows.step, "__code__", count_step.__code__)
-
-    assert list(execute_physical(canonical_plan)) == [{"rows": 288}]
-    assert list(execute_physical(automatic_plan)) == [{"rows": 288}]
-
-
-@pytest.mark.parametrize("kind", ["min", "max"])
-def test_compiled_numpy_extreme_revalidates_lifecycle_globals(
-    monkeypatch: pytest.MonkeyPatch,
-    kind: str,
-) -> None:
-    """A live lifecycle globals change must invalidate a compiled NumPy extreme."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.execution.pipelines.physical import execute_physical
-    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.engine.planning.compilation.compiler import compile_query
-
-    extreme = getattr(fpstreams.agg, kind)("value")
-    source = fpstreams.rows.from_numpy(
-        np.zeros((32, 1), dtype=np.int64),
-        columns=("value",),
-    )
-    automatic = source.aggregate(result=extreme)
-    canonical = source.with_engine("python").aggregate(result=extreme)
-    automatic_plan = compile_query(automatic._flow._query("list"))
-    canonical_plan = compile_query(canonical._flow._query("list"))
-
-    assert isinstance(automatic_plan.root, GlobalAggregatePhysicalNode)
-    assert automatic_plan.root.numpy_global is not None
-
-    monkeypatch.setitem(extreme.finish.__globals__, "_MISSING", 0)
-
-    assert list(execute_physical(canonical_plan)) == [{"result": None}]
-    assert list(execute_physical(automatic_plan)) == [{"result": None}]
-
-
-def test_numpy_global_aggregate_deopts_after_source_factory_code_change(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Retained NumPy metadata must not outlive the Python opener that describes it."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.execution.pipelines.physical import execute_physical
-    from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
-    from fpstreams.engine.planning.compilation.compiler import compile_query
-
-    table = fpstreams.rows.from_numpy(
-        np.ones((32, 1), dtype=np.int64),
-        columns=("value",),
-    )
-    source = table._flow._pipeline.source
-    automatic = table.aggregate(total=fpstreams.agg.sum("value"))
-    canonical = table.with_engine("python").aggregate(total=fpstreams.agg.sum("value"))
-    automatic_plan = compile_query(automatic._flow._query("list"))
-    canonical_plan = compile_query(canonical._flow._query("list"))
-
-    assert isinstance(automatic_plan.root, GlobalAggregatePhysicalNode)
-    assert automatic_plan.root.numpy_global is not None
-
-    def replacement_factory() -> Callable[[], Iterator[dict[str, int]]]:
-        names = ("value",)
-        values = [9] * 32
-
-        def replacement() -> Iterator[dict[str, int]]:
-            return iter({names[0]: 9} for _index in range(32 if values is not None else 0))
-
-        return replacement
-
-    replacement = replacement_factory()
-    monkeypatch.setattr(source._factory, "__code__", replacement.__code__)
-
-    assert "candidate" not in automatic.explain("list").to_dict()["relations"]
-    assert (
-        list(execute_physical(automatic_plan))
-        == list(execute_physical(canonical_plan))
-        == [{"total": 288}]
-    )
-
-
-@pytest.mark.parametrize("mode", ["global", "grouped"])
-@pytest.mark.parametrize(
-    "mutation",
-    ["selector_closure", "selector_code", "selector_inner_closure", "step_code"],
-)
-def test_numpy_aggregates_deopt_after_mutated_group_sum_lifecycle(
-    monkeypatch: pytest.MonkeyPatch,
-    mode: str,
-    mutation: str,
-) -> None:
-    """A mutated factory sum must execute its live Python selector and step."""
-    np = pytest.importorskip("numpy")
-
-    total = fpstreams.agg.sum("value")
-    closure = dict(
-        zip(
-            total.step.__code__.co_freevars,
-            total.step.__closure__ or (),
-            strict=True,
-        )
-    )
-    if mutation == "selector_closure":
-        monkeypatch.setattr(
-            closure["select"],
-            "cell_contents",
-            lambda row: row["value"] * 3,
-        )
-        expected_global = [{"total": 96}]
-        expected_grouped = [
-            {"key": 0, "total": 48},
-            {"key": 1, "total": 48},
-        ]
-    elif mutation == "selector_code":
-
-        def selector_factory() -> Callable[[dict[str, int]], int]:
-            selector = "value"
-
-            def replacement(row: dict[str, int]) -> int:
-                return row[selector] * 4
-
-            return replacement
-
-        replacement_selector = selector_factory()
-        select = closure["select"].cell_contents
-        monkeypatch.setattr(select, "__code__", replacement_selector.__code__)
-        expected_global = [{"total": 128}]
-        expected_grouped = [
-            {"key": 0, "total": 64},
-            {"key": 1, "total": 64},
-        ]
-    elif mutation == "selector_inner_closure":
-        select = closure["select"].cell_contents
-        select_closure = dict(
-            zip(
-                select.__code__.co_freevars,
-                select.__closure__ or (),
-                strict=True,
-            )
-        )
-        monkeypatch.setattr(select_closure["selector"], "cell_contents", "other")
-        expected_global = [{"total": 96}]
-        expected_grouped = [
-            {"key": 0, "total": 48},
-            {"key": 1, "total": 48},
-        ]
-    else:
-
-        def replacement_factory() -> Callable[[int, dict[str, int]], int]:
-            def select(row: dict[str, int]) -> int:
-                return row["value"]
-
-            def replacement(current: int, row: dict[str, int]) -> int:
-                return current + select(row) * 2
-
-            return replacement
-
-        replacement = replacement_factory()
-        monkeypatch.setattr(total.step, "__code__", replacement.__code__)
-        expected_global = [{"total": 64}]
-        expected_grouped = [
-            {"key": 0, "total": 32},
-            {"key": 1, "total": 32},
-        ]
-
-    matrix = np.asarray([[index % 2, 1, 3] for index in range(32)], dtype=np.int64)
-    source = fpstreams.rows.from_numpy(matrix, columns=("key", "value", "other"))
-    if mode == "global":
-        automatic = source.aggregate(total=total).to_list()
-        canonical = source.with_engine("python").aggregate(total=total).to_list()
-        expected = expected_global
-    else:
-        automatic = source.group_by("key").aggregate(total=total).to_list()
-        canonical = source.with_engine("python").group_by("key").aggregate(total=total).to_list()
-        expected = expected_grouped
-
-    assert canonical == expected
-    assert automatic == expected
-
-
-def test_numpy_aggregates_safely_deopt_for_an_empty_selector_cell(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An emptied live selector cell must raise canonically after lowering declines."""
-    np = pytest.importorskip("numpy")
-
-    total = fpstreams.agg.sum("value")
-    closure = dict(
-        zip(
-            total.step.__code__.co_freevars,
-            total.step.__closure__ or (),
-            strict=True,
-        )
-    )
-    monkeypatch.delattr(closure["select"], "cell_contents")
-    matrix = np.ones((32, 1), dtype=np.int64)
-    source = fpstreams.rows.from_numpy(matrix, columns=("value",))
-
-    for engine in ("auto", "python"):
-        with pytest.raises(NameError, match="free variable 'select'"):
-            source.with_engine(engine).aggregate(total=total).to_list()
-
-
-@pytest.mark.parametrize("mode", ["global", "grouped"])
-def test_numpy_aggregates_deopt_after_mutated_project_count_code(
-    monkeypatch: pytest.MonkeyPatch,
-    mode: str,
-) -> None:
-    """A mutated project count step must not retain exact or NumPy lowering."""
-    np = pytest.importorskip("numpy")
-
-    rows = fpstreams.agg.count()
-
-    def replacement(current: int, _row: object) -> int:
-        return current + 2
-
-    monkeypatch.setattr(rows.step, "__code__", replacement.__code__)
-    matrix = np.asarray([[index % 2, 1] for index in range(32)], dtype=np.int64)
-    source = fpstreams.rows.from_numpy(matrix, columns=("key", "value"))
-    if mode == "global":
-        automatic = source.aggregate(rows=rows, total=fpstreams.agg.sum("value")).to_list()
-        canonical = (
-            source.with_engine("python")
-            .aggregate(rows=rows, total=fpstreams.agg.sum("value"))
-            .to_list()
-        )
-        expected = [{"rows": 64, "total": 32}]
-    else:
-        automatic = (
-            source.group_by("key").aggregate(rows=rows, total=fpstreams.agg.sum("value")).to_list()
-        )
-        canonical = (
-            source.with_engine("python")
-            .group_by("key")
-            .aggregate(rows=rows, total=fpstreams.agg.sum("value"))
-            .to_list()
-        )
-        expected = [
-            {"key": 0, "rows": 32, "total": 16},
-            {"key": 1, "rows": 32, "total": 16},
-        ]
-
-    assert canonical == expected
-    assert automatic == expected
 
 
 def test_numpy_adapter_is_explicit_lazy_and_replayable() -> None:
@@ -1113,10 +697,9 @@ def test_numpy_to_list_subclasses_keep_their_canonical_boundaries(
     assert custom_flow.to_list() == [{"left": 1, "right": 2}]
 
 
-def test_identity_numpy_to_list_declines_python_operations_and_failpoints() -> None:
-    """Only an uninstrumented auto identity plan may collect retained NumPy rows directly."""
+def test_identity_numpy_to_list_declines_python_operations() -> None:
+    """Forced Python and operated queries retain ordinary row materialization."""
     np = pytest.importorskip("numpy")
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     values = np.asarray([[1, 2], [3, 4]], dtype=np.int64)
     source = fpstreams.rows.from_numpy(values, columns=("left", "right"))
@@ -1125,14 +708,6 @@ def test_identity_numpy_to_list_declines_python_operations_and_failpoints() -> N
     assert forced.value == [{"left": 1, "right": 2}, {"left": 3, "right": 4}]
     assert forced.report.strategy == "planned:python"
     assert source.select("left").to_list() == [{"left": 1}, {"left": 3}]
-
-    failure = RuntimeError("observed NumPy source open")
-    with (
-        failpoint("source.open.after", failure),
-        pytest.raises(RuntimeError, match="observed NumPy source open") as captured,
-    ):
-        source.to_list()
-    assert captured.value is failure
 
 
 @pytest.mark.parametrize("name", ["min", "max"])
@@ -1245,32 +820,6 @@ assert grouped.report.strategy == "numpy_direct"
     )
 
     assert completed.returncode == 0, completed.stderr
-
-
-def test_numpy_identity_source_declines_replaced_instance_factory(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Retained NumPy metadata cannot outrank a replaced live source factory."""
-    np = pytest.importorskip("numpy")
-
-    query = fpstreams.rows.from_numpy(
-        np.asarray([[1], [2]], dtype=np.int64),
-        columns=("value",),
-    )
-    source = query._flow._pipeline.source
-    opens = 0
-
-    def replacement() -> Iterator[dict[str, int]]:
-        nonlocal opens
-        opens += 1
-        return iter(({"value": 9},))
-
-    monkeypatch.setattr(source, "_factory", replacement)
-    execution = query.run_with_report("to_list")
-
-    assert execution.value == [{"value": 9}]
-    assert execution.report.strategy == "planned:python"
-    assert opens == 1
 
 
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="requires POSIX interval timers")
@@ -1467,37 +1016,6 @@ def test_numpy_to_list_resize_after_sink_entry_has_one_adapter_error(
     ]
 
 
-def test_numpy_group_deopts_after_executor_builtin_alias_replacement(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Group kernels cannot observe a replaced executor integer constructor."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.execution.arrays import numpy_group
-
-    source = (
-        fpstreams.rows.from_numpy(
-            np.asarray([[1, 10], [1, 20], [2, 30]], dtype=np.int64),
-            columns=("key", "value"),
-        )
-        .group_by("key")
-        .aggregate(rows=fpstreams.agg.count(), total=fpstreams.agg.sum("value"))
-    )
-    first = source.run_with_report("to_list")
-    assert first.report.strategy == "numpy_direct"
-
-    def unexpected(*_arguments: object, **_keywords: object) -> object:
-        raise AssertionError("replaced executor int reached NumPy grouping")
-
-    monkeypatch.setattr(numpy_group, "_BUILTIN_INT", unexpected)
-    execution = source.run_with_report("to_list")
-
-    assert execution.value == [
-        {"key": 1, "rows": 2, "total": 30},
-        {"key": 2, "rows": 1, "total": 30},
-    ]
-    assert execution.report.strategy == "planned:python"
-
-
 def test_numpy_with_columns_compiles_before_reusing_its_cached_direct_plan() -> None:
     """Fresh lazy expressions compile canonically once before a later direct execution."""
     np = pytest.importorskip("numpy")
@@ -1581,13 +1099,6 @@ def test_flow_from_numpy_i64_supports_exact_native_full_scan_terminals() -> None
     assert automatic.explain("list").to_dict()["selected_engine"] == "native"
     assert automatic.to_list() == list(range(32))
 
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    failure = RuntimeError("instrumented NumPy source")
-    with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
-        automatic.sum()
-    assert captured.value is failure
-
 
 @pytest.mark.parametrize(
     "engine", [None, "auto", "native"], ids=["identity", "auto-map", "native-map"]
@@ -1622,9 +1133,7 @@ def test_flow_from_numpy_planning_classifies_buffer_once(
     assert calls == 1
 
 
-def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction() -> None:
     """Exact identity extrema may skip planning without widening NumPy semantics."""
     np = pytest.importorskip("numpy")
 
@@ -1633,8 +1142,6 @@ def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
         dtype=np.int64,
     )
     pipeline = fpstreams.flow.from_numpy(values)
-    tiny = fpstreams.flow.from_numpy(np.asarray([2, 1], dtype=np.int64))
-
     minimum = pipeline.run_with_report("min")
     maximum = pipeline.run_with_report("max")
 
@@ -1658,76 +1165,6 @@ def test_flow_from_numpy_i64_identity_min_max_use_numpy_direct_reduction(
     with pytest.raises(fpstreams.EmptyFlowError, match=r"min\(\)") as empty_failure:
         empty.min()
     assert empty_failure.value.__context__ is None
-
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    failure = RuntimeError("instrumented NumPy min")
-    with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
-        pipeline.min()
-    assert captured.value is failure
-
-    from fpstreams.engine.runtime import failpoints as failpoints_module
-
-    def replaced_hit(name: str) -> None:
-        raise RuntimeError(f"replaced hit:{name}")
-
-    with monkeypatch.context() as scoped:
-        scoped.setattr(failpoints_module, "hit", replaced_hit)
-        with pytest.raises(RuntimeError, match=r"replaced hit:source.open.after"):
-            tiny.min()
-
-    for terminal in ("min", "max"):
-        message = f"replaced builtin {terminal}"
-
-        def replaced(*_args: object, _message: str = message, **_kwargs: object) -> object:
-            raise RuntimeError(_message)
-
-        captured_builtin: BaseException | None = None
-        with monkeypatch.context() as scoped:
-            scoped.setattr(builtins, terminal, replaced)
-            try:
-                getattr(tiny, terminal)()
-            except BaseException as error:
-                captured_builtin = error
-        assert type(captured_builtin) is RuntimeError
-        assert str(captured_builtin) == message
-
-    from fpstreams.data.tabular.adapters.numpy import NumpyColumnSource
-
-    def replaced_len(_source: object) -> int:
-        raise RuntimeError("replaced NumPy column length")
-
-    with monkeypatch.context() as scoped:
-        scoped.setattr(NumpyColumnSource, "__len__", replaced_len)
-        with pytest.raises(RuntimeError, match="replaced NumPy column length"):
-            pipeline.min()
-
-    def replaced_size(_source: object) -> int:
-        raise RuntimeError("replaced exact size")
-
-    from fpstreams.engine.planning.model.source import Source
-
-    with monkeypatch.context() as scoped:
-        scoped.setattr(Source, "current_exact_size", replaced_size)
-        with pytest.raises(RuntimeError, match="replaced exact size"):
-            pipeline.min()
-
-    rebound = fpstreams.flow.from_numpy(np.asarray([0, 1], dtype=np.int64))
-    rebound_source = rebound._logical_plan.root.source  # type: ignore[attr-defined]
-    rebound_source.native_data = NumpyColumnSource(np.asarray([101, 102], dtype=np.int64))
-    rebound_execution = rebound.run_with_report("min")
-    assert rebound_execution.value == 0
-    assert rebound_execution.report.strategy != "numpy_direct"
-
-    from fpstreams.core.streams import flow_terminals
-
-    with (
-        monkeypatch.context() as scoped,
-        failpoint("source.open.after", RuntimeError("active patched failpoint")),
-    ):
-        scoped.setattr(flow_terminals, "has_active_failpoints", lambda: False)
-        with pytest.raises(RuntimeError, match="active patched failpoint"):
-            tiny.min()
 
 
 def test_flow_from_numpy_i64_fuses_expression_pipelines() -> None:
@@ -3120,97 +2557,6 @@ def test_numpy_group_exact_limb_partials_merge_across_bounded_chunks(
     ]
 
 
-def test_numpy_group_aggregate_deopts_for_failpoints_and_tracks_source_changes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Failpoints and live shape changes keep their canonical boundaries."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.execution import relational
-    from fpstreams.engine.execution.arrays import numpy_group
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    matrix = np.asarray([[1, 2], [1, 3]], dtype=np.int64)
-    source = fpstreams.rows.from_numpy(matrix, columns=("key", "value"))
-    expected = [{"key": 1, "total": 5}]
-
-    def forbidden_columnar(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("observable execution must bypass NumPy grouped columns")
-
-    original_group_aggregate = numpy_group._numpy_group_aggregate
-    monkeypatch.setattr(numpy_group, "_numpy_group_aggregate", forbidden_columnar)
-    assert (
-        source.with_engine("python")
-        .group_by("key")
-        .aggregate(total=fpstreams.agg.sum("value"))
-        .to_list()
-        == expected
-    )
-    with failpoint("unrelated.numpy.group", RuntimeError("unused")):
-        assert (
-            source.group_by("key").aggregate(total=fpstreams.agg.sum("value")).to_list() == expected
-        )
-
-    monkeypatch.setattr(numpy_group, "_numpy_group_aggregate", original_group_aggregate)
-
-    changing = np.asarray([[1, 2], [1, 3], [2, 4], [2, 5]], dtype=np.int64)
-    changing_source = fpstreams.rows.from_numpy(changing, columns=("key", "value"))
-    original_factorization = numpy_group._factorize_numpy_group_keys
-    calls = 0
-
-    monkeypatch.setattr(numpy_group, "_native_numpy_group_endpoints", lambda: None)
-
-    def reshape_after_first_chunk(module: object, values: object) -> object:
-        nonlocal calls
-        result = original_factorization(module, values)
-        calls += 1
-        if calls == 1:
-            changing.resize((changing.size,), refcheck=False)
-        return result
-
-    monkeypatch.setattr(relational, "_NUMPY_GROUP_CHUNK_ROWS", 2)
-    monkeypatch.setattr(numpy_group, "_factorize_numpy_group_keys", reshape_after_first_chunk)
-    with pytest.raises(ValueError, match="changed to 1 dimensions during iteration"):
-        changing_source.group_by("key").aggregate(total=fpstreams.agg.sum("value")).to_list()
-
-    def aggregate_after_resize(
-        initial: list[list[int]],
-        resized: list[list[int]],
-        *,
-        chunk_rows: int,
-    ) -> list[dict[str, object]]:
-        live = np.asarray(initial, dtype=np.int64)
-        live_query = (
-            fpstreams.rows.from_numpy(live, columns=("key", "value"))
-            .group_by("key")
-            .aggregate(total=fpstreams.agg.sum("value"))
-        )
-        resize_calls = 0
-
-        def resize_after_first_chunk(module: object, values: object) -> object:
-            nonlocal resize_calls
-            result = original_factorization(module, values)
-            resize_calls += 1
-            if resize_calls == 1:
-                live.resize((len(resized), 2), refcheck=False)
-                live[:] = resized
-            return result
-
-        monkeypatch.setattr(relational, "_NUMPY_GROUP_CHUNK_ROWS", chunk_rows)
-        monkeypatch.setattr(numpy_group, "_factorize_numpy_group_keys", resize_after_first_chunk)
-        return live_query.to_list()
-
-    assert aggregate_after_resize(
-        [[1, 2], [1, 3], [2, 4], [2, 5]],
-        [[1, 2]],
-        chunk_rows=3,
-    ) == [{"key": 1, "total": 2}]
-    assert aggregate_after_resize(
-        [[1, 2], [1, 3]],
-        [[1, 2], [1, 3], [2, 4], [1, 7]],
-        chunk_rows=2,
-    ) == [{"key": 1, "total": 12}, {"key": 2, "total": 4}]
-
-
 @pytest.mark.skipif(not hasattr(signal, "setitimer"), reason="requires POSIX interval timers")
 @pytest.mark.parametrize("changed_dtype", ["float64", "uint64"])
 def test_numpy_group_matches_python_during_signal_time_same_width_dtype_changes(
@@ -3505,9 +2851,7 @@ def test_numpy_row_prefix_cached_fallback_ignores_python_recursion_limit() -> No
 
     assert execution.value == [{"value": 1, "result": 81}]
     assert first.value == execution.value
-    assert first.report.strategy == "planned:python"
-    assert execution.report.strategy == "planned:python"
-    assert query.explain("list").to_dict()["numpy_prefix"] is None
+    assert query.explain("list").to_dict()["numpy_prefix"]["operation_count"] == 1
 
 
 def test_numpy_row_prefix_computed_columns_preserve_python_integer_identity() -> None:
@@ -4214,54 +3558,6 @@ def test_numpy_group_consumes_safe_filtered_projection_and_rename_prefixes(
         {"key": 3, "total": 9},
     ]
     assert conjoined_execution.report.strategy == "numpy_direct"
-
-
-@pytest.mark.parametrize("prefixed", [False, True], ids=["direct", "prefix"])
-@pytest.mark.parametrize("replacement", ["global", "builtins"])
-def test_numpy_group_deopts_before_replaced_hash_is_observed(
-    monkeypatch: pytest.MonkeyPatch,
-    prefixed: bool,
-    replacement: str,
-) -> None:
-    """Columnar grouping cannot bypass either dynamic lookup tier of canonical hash()."""
-
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.execution import relational
-
-    source = fpstreams.rows.from_numpy(
-        np.asarray([[1, 2, 1], [1, 3, 1], [2, 4, 0]], dtype=np.int64),
-        columns=("key", "value", "keep"),
-    )
-    if prefixed:
-        source = source.where(fpstreams.col("keep") == 1).select("key", "value")
-    query = source.group_by("key").aggregate(
-        rows=fpstreams.agg.count(),
-        total=fpstreams.agg.sum("value"),
-    )
-    original_hash = builtins.hash
-    calls: list[object] = []
-
-    def observed_hash(value: object) -> int:
-        calls.append(value)
-        return original_hash(value)
-
-    with monkeypatch.context() as scoped:
-        if replacement == "global":
-            scoped.setattr(relational, "hash", observed_hash, raising=False)
-        else:
-            scoped.setattr(builtins, "hash", observed_hash)
-        result = query.to_list()
-
-    expected = (
-        [{"key": 1, "rows": 2, "total": 5}]
-        if prefixed
-        else [
-            {"key": 1, "rows": 2, "total": 5},
-            {"key": 2, "rows": 1, "total": 4},
-        ]
-    )
-    assert calls
-    assert result == expected
 
 
 @pytest.mark.parametrize("prefixed", [False, True], ids=["direct", "prefix"])

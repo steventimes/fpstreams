@@ -54,14 +54,27 @@ partition size, matches per key, output rows, and repartition depth.
 
 Limits must be positive integers except repartition depth, which may be zero.
 Exceeding a limit raises `BufferLimitError` and triggers query cleanup.
-`max_matches_per_key` counts every matched output row for a key: two left
-rows matching two right rows under one key produce four matches, so a limit
-of 2 rejects that join even though each left row matches only twice. It is
-not a per-left-row limit. Semi and anti joins emit at most one row per left
+`max_matches_per_key` counts every matched output row for a key across all left
+rows. For example, two left rows matching two right rows under one key produce
+four matches. A limit of 2 rejects that join even though each left row matches
+twice. The limit is not per left row. Semi and anti joins emit at most one row per left
 row and are bounded by `max_output_rows` instead, as are unmatched rows from
 left, right, and full joins.
 
-## Shared executor budget (2.4.0) {#shared-executor-budget-unreleased}
+`QueryLimits.max_spill_bytes` optionally caps the current query's retained
+temporary files. It includes simultaneous runs, partitions, and exact
+membership storage; capacity returns when files or query-owned directories are
+removed. The default `None` adds no query-level disk ceiling, while filesystem
+quotas still apply. Framed runs are counted by encoded file bytes. SQLite
+membership uses page-count limits and reconciles database file size at
+transaction boundaries. This is a per-query temporary-file limit, not a
+guarantee about global free space or filesystem block allocation.
+
+`QueryLimits.max_working_memory_bytes` remains an estimated engine-managed
+working-memory ceiling. It does not cap process RSS, caller-owned source
+buffers, or arbitrary callback allocations.
+
+## Shared executor budget {#shared-executor-budget}
 
 `BoundedExecutor` wraps a caller-owned executor. Its limit counts unfinished
 calls across every query using that wrapper, including calls already running.
@@ -74,10 +87,10 @@ the wrapper leaves the underlying pool open.
       members: true
       inherited_members: false
 
-## File partitions (2.4.0) {#file-partitions-unreleased}
+## File partitions {#file-partitions}
 
 `FileCheckpoint` computes one output file per stable input partition and
-processing version. See the [recovery recipe](../user-guide/analytics.md#resume-file-partitions-unreleased)
+processing version. See the [recovery recipe](../user-guide/analytics.md#resume-file-partitions)
 for file ownership, retries, and storage requirements.
 
 ::: fpstreams.FileCheckpoint

@@ -33,9 +33,7 @@ class BufferLimitError(FlowError):
 _CANONICAL_SELECTION_ERROR = SelectionError
 
 
-def _cleanup_error_summary(
-    error: BaseException, *, prefix: str = "cleanup failed:"
-) -> str:
+def _cleanup_error_summary(error: BaseException, *, prefix: str = "cleanup failed:") -> str:
     """Describe cleanup failures even when their exception message cannot be formatted."""
     try:
         message = format(error)

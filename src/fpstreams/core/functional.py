@@ -52,8 +52,7 @@ def curry(function: Callable[..., T]) -> Callable[..., Any]:
         name
         for name, parameter in signature.parameters.items()
         if parameter.default is inspect.Parameter.empty
-        and parameter.kind
-        not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
+        and parameter.kind not in (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
     )
 
     @functools.wraps(function)
@@ -105,19 +104,19 @@ def retry(
         @functools.wraps(function)
         async def wrapped(*args: P.args, **kwargs: P.kwargs) -> T:
             """Return the first successful result or re-raise the final retryable error."""
-            current_delay = delay
+            retry_delay = delay
             for attempt in range(attempts):
                 try:
                     return await function(*args, **kwargs)
                 except exceptions:
                     if attempt + 1 == attempts:
                         raise
-                    wait = current_delay
-                    if jitter and wait:
-                        wait += random.uniform(0, wait * 0.1)
-                    if wait:
-                        await asyncio.sleep(wait)
-                    current_delay *= backoff
+                    sleep_for = retry_delay
+                    if jitter and sleep_for:
+                        sleep_for += random.uniform(0, sleep_for * 0.1)
+                    if sleep_for:
+                        await asyncio.sleep(sleep_for)
+                    retry_delay *= backoff
             raise RuntimeError("unreachable retry state")
 
         return wrapped

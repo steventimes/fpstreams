@@ -83,9 +83,7 @@ class RowProgram:
     instructions: tuple[Any, ...]
     root: Any
     expression: Callable[[Any], Any]
-    trust_token: object | None = dataclass_field(
-        default=None, repr=False, compare=False
-    )
+    trust_token: object | None = dataclass_field(default=None, repr=False, compare=False)
     graph_manifest: tuple[Any, ...] | None = dataclass_field(
         default=None,
         repr=False,
@@ -118,11 +116,7 @@ def _row_graph_snapshot(instructions: tuple[object, ...]) -> tuple[Any, ...] | N
     for node in instructions:
         node_type = _BUILTIN_TYPE(node)
         boundary = _BUILTIN_NEXT(
-            (
-                candidate
-                for candidate in _ROW_NODE_BOUNDARIES
-                if node_type is candidate[0]
-            ),
+            (candidate for candidate in _ROW_NODE_BOUNDARIES if node_type is candidate[0]),
             None,
         )
         if boundary is None:
@@ -177,14 +171,10 @@ def _row_graph_snapshots_agree(left: object, right: object) -> bool:
         or _BUILTIN_LEN(left_entries) != _BUILTIN_LEN(right_entries)
     ):
         return False
-    for left_node, right_node in _BUILTIN_ZIP(
-        left_instructions, right_instructions, strict=True
-    ):
+    for left_node, right_node in _BUILTIN_ZIP(left_instructions, right_instructions, strict=True):
         if left_node is not right_node:
             return False
-    for left_entry, right_entry in _BUILTIN_ZIP(
-        left_entries, right_entries, strict=True
-    ):
+    for left_entry, right_entry in _BUILTIN_ZIP(left_entries, right_entries, strict=True):
         if (
             _BUILTIN_TYPE(left_entry) is not _BUILTIN_TUPLE
             or _BUILTIN_LEN(left_entry) != 3
@@ -242,11 +232,7 @@ def _row_program_graph_is_current(program: RowProgram, snapshot: object) -> bool
         ):
             return False
         boundary = _BUILTIN_NEXT(
-            (
-                candidate
-                for candidate in _ROW_NODE_BOUNDARIES
-                if node_type is candidate[0]
-            ),
+            (candidate for candidate in _ROW_NODE_BOUNDARIES if node_type is candidate[0]),
             None,
         )
         if boundary is None:
@@ -255,10 +241,7 @@ def _row_program_graph_is_current(program: RowProgram, snapshot: object) -> bool
         if _BUILTIN_LEN(attributes) != _BUILTIN_LEN(fields):
             return False
         for expected_name, attribute in _BUILTIN_ZIP(fields, attributes, strict=True):
-            if (
-                _BUILTIN_TYPE(attribute) is not _BUILTIN_TUPLE
-                or _BUILTIN_LEN(attribute) != 2
-            ):
+            if _BUILTIN_TYPE(attribute) is not _BUILTIN_TUPLE or _BUILTIN_LEN(attribute) != 2:
                 return False
             name, trusted_value = attribute
             if (
@@ -277,16 +260,14 @@ def compile_row_node(node: Any) -> RowProgram:
     the original root.
     """
     ordered = _collect_row_nodes(node)
-    from fpstreams.core.expressions.program import compile_expression
     from fpstreams.core.expressions.lowering import (
         Effect,
         ExpressionSource,
         LoweredExpression,
     )
+    from fpstreams.core.expressions.program import compile_expression
 
-    expression = LoweredExpression(
-        node, Effect.MAY_RAISE, ExpressionSource.ROW
-    )
+    expression = LoweredExpression(node, Effect.MAY_RAISE, ExpressionSource.ROW)
     return RowProgram(
         ordered,
         node,

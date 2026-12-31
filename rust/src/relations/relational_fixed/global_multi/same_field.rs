@@ -25,7 +25,7 @@ const fn global_lane_mask(kind: MultiI64LaneKind) -> u8 {
 }
 
 pub(super) fn same_dict_field_plan(
-    lanes: &[MultiDictLane<'_>]
+    lanes: &[MultiDictLane<'_>],
 ) -> PyResult<Option<SameFieldGlobalPlan<*mut ffi::PyObject>>> {
     let mut selector: Option<Bound<'_, PyString>> = None;
     let mut mask = 0;
@@ -43,16 +43,14 @@ pub(super) fn same_dict_field_plan(
             selector = Some(field.clone());
         }
     }
-    Ok(
-        selector.map(|selector| SameFieldGlobalPlan {
-            selector: selector.as_ptr(),
-            mask,
-        })
-    )
+    Ok(selector.map(|selector| SameFieldGlobalPlan {
+        selector: selector.as_ptr(),
+        mask,
+    }))
 }
 
 pub(super) fn same_tuple_field_plan(
-    lanes: &[MultiTupleLane<'_>]
+    lanes: &[MultiTupleLane<'_>],
 ) -> Option<SameFieldGlobalPlan<isize>> {
     let mut selector = None;
     let mut mask = 0;
@@ -99,9 +97,7 @@ fn scan_extremum(_py: Python<'_>, value_object: *mut ffi::PyObject) -> ScannedEx
 fn scan_extremum(py: Python<'_>, value_object: *mut ffi::PyObject) -> ScannedExtremum {
     // SAFETY: the current row's critical section keeps value_object live until this reference
     // has been retained for use after the row is unlocked.
-    unsafe {
-        Borrowed::from_ptr(py, value_object).to_owned().unbind()
-    }
+    unsafe { Borrowed::from_ptr(py, value_object).to_owned().unbind() }
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
@@ -109,9 +105,7 @@ fn scan_extremum(py: Python<'_>, value_object: *mut ffi::PyObject) -> ScannedExt
 fn own_scanned_extremum(py: Python<'_>, object: ScannedExtremum) -> Py<PyAny> {
     // SAFETY: the attached scan has not invoked callbacks, and the exact outer sequence still
     // owns every row. Retain the final extremum before result allocation can trigger GC.
-    unsafe {
-        Borrowed::from_ptr(py, object).to_owned().unbind()
-    }
+    unsafe { Borrowed::from_ptr(py, object).to_owned().unbind() }
 }
 
 #[cfg(Py_GIL_DISABLED)]
@@ -135,21 +129,25 @@ impl SameFieldScanState {
         &mut self,
         py: Python<'_>,
         value: i64,
-        value_object: *mut ffi::PyObject
+        value_object: *mut ffi::PyObject,
     ) -> Option<()> {
         if (MASK & GLOBAL_SUM) != 0 {
             self.total = self.total.checked_add(i128::from(value))?;
         }
-        if
-            (MASK & GLOBAL_MIN) != 0 &&
-            self.minimum.as_ref().is_none_or(|(current, _object)| value < *current)
+        if (MASK & GLOBAL_MIN) != 0
+            && self
+                .minimum
+                .as_ref()
+                .is_none_or(|(current, _object)| value < *current)
         {
             let object = scan_extremum(py, value_object);
             self.minimum = Some((value, object));
         }
-        if
-            (MASK & GLOBAL_MAX) != 0 &&
-            self.maximum.as_ref().is_none_or(|(current, _object)| value > *current)
+        if (MASK & GLOBAL_MAX) != 0
+            && self
+                .maximum
+                .as_ref()
+                .is_none_or(|(current, _object)| value > *current)
         {
             let object = scan_extremum(py, value_object);
             self.maximum = Some((value, object));
@@ -161,8 +159,12 @@ impl SameFieldScanState {
         SameFieldGlobalState {
             row_count: self.row_count,
             total: self.total,
-            minimum: self.minimum.map(|(value, object)| (value, own_scanned_extremum(py, object))),
-            maximum: self.maximum.map(|(value, object)| (value, own_scanned_extremum(py, object))),
+            minimum: self
+                .minimum
+                .map(|(value, object)| (value, own_scanned_extremum(py, object))),
+            maximum: self
+                .maximum
+                .map(|(value, object)| (value, own_scanned_extremum(py, object))),
         }
     }
 }
@@ -173,21 +175,19 @@ impl SameFieldGlobalState {
         py: Python<'_>,
         row: &Bound<'_, PyDict>,
         name: &Bound<'_, PyString>,
-        kind: MultiI64LaneKind
+        kind: MultiI64LaneKind,
     ) -> PyResult<()> {
         match kind {
             MultiI64LaneKind::Count => row.set_item(name, self.row_count),
             MultiI64LaneKind::Sum => set_widened_i64_item(row, name, self.total),
-            MultiI64LaneKind::Min =>
-                match &self.minimum {
-                    Some((_value, object)) => row.set_item(name, object),
-                    None => row.set_item(name, py.None()),
-                }
-            MultiI64LaneKind::Max =>
-                match &self.maximum {
-                    Some((_value, object)) => row.set_item(name, object),
-                    None => row.set_item(name, py.None()),
-                }
+            MultiI64LaneKind::Min => match &self.minimum {
+                Some((_value, object)) => row.set_item(name, object),
+                None => row.set_item(name, py.None()),
+            },
+            MultiI64LaneKind::Max => match &self.maximum {
+                Some((_value, object)) => row.set_item(name, object),
+                None => row.set_item(name, py.None()),
+            },
         }
     }
 }
@@ -196,7 +196,7 @@ fn reduce_same_tuple_sequence<const MASK: u8>(
     py: Python<'_>,
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
-    plan: SameFieldGlobalPlan<isize>
+    plan: SameFieldGlobalPlan<isize>,
 ) -> PyResult<Option<SameFieldGlobalState>> {
     let mut state = SameFieldScanState::new();
     let mut cached_layout: Option<(usize, usize)> = None;
@@ -243,7 +243,7 @@ fn reduce_same_tuple_sequence<const MASK: u8>(
 
 fn reduce_same_tuple_global_mask<const MASK: u8>(
     source: &Bound<'_, PyAny>,
-    plan: SameFieldGlobalPlan<isize>
+    plan: SameFieldGlobalPlan<isize>,
 ) -> PyResult<Option<SameFieldGlobalState>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -252,11 +252,9 @@ fn reduce_same_tuple_global_mask<const MASK: u8>(
             rows.len(),
             |index| {
                 // SAFETY: the GIL prevents exact-list mutation and index is below its length.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            plan
+            plan,
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -265,7 +263,7 @@ fn reduce_same_tuple_global_mask<const MASK: u8>(
                 source.py(),
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
-                plan
+                plan,
             );
         }
     }
@@ -275,11 +273,9 @@ fn reduce_same_tuple_global_mask<const MASK: u8>(
             rows.len(),
             |index| {
                 // SAFETY: exact tuples are immutable and index is below their fixed length.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            plan
+            plan,
         );
     }
     Ok(None)
@@ -287,7 +283,7 @@ fn reduce_same_tuple_global_mask<const MASK: u8>(
 
 pub(super) fn reduce_same_tuple_global(
     source: &Bound<'_, PyAny>,
-    plan: SameFieldGlobalPlan<isize>
+    plan: SameFieldGlobalPlan<isize>,
 ) -> PyResult<Option<SameFieldGlobalState>> {
     match plan.mask & GLOBAL_VALUE_MASK {
         GLOBAL_SUM => reduce_same_tuple_global_mask::<GLOBAL_SUM>(source, plan),
@@ -314,7 +310,7 @@ fn accept_same_dict_row<const MASK: u8>(
     py: Python<'_>,
     row: *mut ffi::PyObject,
     plan: SameFieldGlobalPlan<*mut ffi::PyObject>,
-    state: &mut SameFieldScanState
+    state: &mut SameFieldScanState,
 ) -> PyResult<Option<()>> {
     // SAFETY: the outer exact sequence or owned free-threaded snapshot keeps row live.
     if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
@@ -329,8 +325,7 @@ fn accept_same_dict_row<const MASK: u8>(
         if field_count < 0 {
             return Err(PyErr::fetch(py));
         }
-        let field_count = usize
-            ::try_from(field_count)
+        let field_count = usize::try_from(field_count)
             .map_err(|_| PyMemoryError::new_err("native record field count is too large"))?;
         if field_count > RECORD_GROUP_SUM_MAX_FIELDS {
             return Ok(None);
@@ -341,7 +336,8 @@ fn accept_same_dict_row<const MASK: u8>(
         let mut field_value = core::ptr::null_mut();
         for _ in 0..field_count {
             // SAFETY: the exact dict is locked and its size fixes the successful iterations.
-            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0 {
+            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0
+            {
                 return Ok(None);
             }
             // SAFETY: PyDict_Next returned a live key.
@@ -369,7 +365,7 @@ fn reduce_same_dict_sequence<const MASK: u8>(
     py: Python<'_>,
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
-    plan: SameFieldGlobalPlan<*mut ffi::PyObject>
+    plan: SameFieldGlobalPlan<*mut ffi::PyObject>,
 ) -> PyResult<Option<SameFieldGlobalState>> {
     let mut state = SameFieldScanState::new();
     for index in 0..row_count {
@@ -387,7 +383,7 @@ fn reduce_same_dict_sequence<const MASK: u8>(
 
 fn reduce_same_dict_global_mask<const MASK: u8>(
     source: &Bound<'_, PyAny>,
-    plan: SameFieldGlobalPlan<*mut ffi::PyObject>
+    plan: SameFieldGlobalPlan<*mut ffi::PyObject>,
 ) -> PyResult<Option<SameFieldGlobalState>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -396,11 +392,9 @@ fn reduce_same_dict_global_mask<const MASK: u8>(
             rows.len(),
             |index| {
                 // SAFETY: the GIL prevents exact-list mutation and index is below its length.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            plan
+            plan,
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -409,7 +403,7 @@ fn reduce_same_dict_global_mask<const MASK: u8>(
                 source.py(),
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
-                plan
+                plan,
             );
         }
     }
@@ -419,11 +413,9 @@ fn reduce_same_dict_global_mask<const MASK: u8>(
             rows.len(),
             |index| {
                 // SAFETY: exact tuples are immutable and index is below their fixed length.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
-            plan
+            plan,
         );
     }
     Ok(None)
@@ -431,7 +423,7 @@ fn reduce_same_dict_global_mask<const MASK: u8>(
 
 pub(super) fn reduce_same_dict_global(
     source: &Bound<'_, PyAny>,
-    plan: SameFieldGlobalPlan<*mut ffi::PyObject>
+    plan: SameFieldGlobalPlan<*mut ffi::PyObject>,
 ) -> PyResult<Option<SameFieldGlobalState>> {
     match plan.mask & GLOBAL_VALUE_MASK {
         GLOBAL_SUM => reduce_same_dict_global_mask::<GLOBAL_SUM>(source, plan),
@@ -456,7 +448,7 @@ pub(super) fn reduce_same_dict_global(
 pub(super) fn materialize_same_dict_global(
     py: Python<'_>,
     state: SameFieldGlobalState,
-    lanes: &[MultiDictLane<'_>]
+    lanes: &[MultiDictLane<'_>],
 ) -> PyResult<Py<PyAny>> {
     let row = new_dict_fallible(py)?;
     for lane in lanes {
@@ -468,7 +460,7 @@ pub(super) fn materialize_same_dict_global(
 pub(super) fn materialize_same_tuple_global(
     py: Python<'_>,
     state: SameFieldGlobalState,
-    lanes: &[MultiTupleLane<'_>]
+    lanes: &[MultiTupleLane<'_>],
 ) -> PyResult<Py<PyAny>> {
     let row = new_dict_fallible(py)?;
     for lane in lanes {

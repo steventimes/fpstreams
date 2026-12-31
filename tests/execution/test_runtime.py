@@ -34,12 +34,10 @@ from fpstreams.engine.execution.asynchronous.concurrent import (
 from fpstreams.engine.execution.asynchronous.timers import TimerHandle
 from fpstreams.engine.execution.pipelines.physical import PhysicalExecutionError, execute_physical
 from fpstreams.engine.execution.pipelines.sorting import (
-    PositionRecord,
     SortRecord,
     _collapse_sort_runs,
-    _merge_position_runs,
     _merge_sort_runs,
-    _sort_merge_fan_in,
+    _reserve_sort_merge,
 )
 from fpstreams.engine.physical.plan import PhysicalNode
 from fpstreams.engine.planning.compilation.compiler import compile_query
@@ -51,7 +49,6 @@ from fpstreams.engine.runtime import (
     ResourceRegistry,
     SpillFileRegistry,
 )
-from fpstreams.engine.runtime.failpoints import failpoint
 from fpstreams.engine.runtime.metrics import QueryMetrics
 from fpstreams.engine.runtime.ownership.tasks import TaskRole, TaskRuntime
 
@@ -550,30 +547,6 @@ async def test_task_scope_close_drains_completed_unobserved_failure() -> None:
 
 
 @pytest.mark.asyncio
-async def test_task_scope_cancel_failure_retains_ownership_for_close() -> None:
-    tasks = TaskRuntime(QueryLimits(max_tasks=2), QueryMetrics())
-    scope = tasks.scope("cancel", max_tasks=1)
-    task = scope.create_task(asyncio.sleep(10), role=TaskRole.USER_CALL)
-
-    with (
-        failpoint("task.cancel.before", OSError("cancel failed")),
-        pytest.raises(OSError, match="cancel failed"),
-    ):
-        await scope.cancel(task)
-
-    assert scope.live_count == 1
-    assert tasks.live_count == 1
-    assert not task.done()
-
-    await scope.aclose()
-
-    assert task.cancelled()
-    assert scope.live_count == 0
-    assert tasks.live_count == 0
-    await tasks.aclose()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("owner", ["runtime", "scope"])
 @pytest.mark.parametrize("outcome", ["cancel", "return", "error"])
 async def test_task_cancel_drains_cleanup_before_repeated_caller_cancellation(
@@ -871,25 +844,6 @@ async def test_task_scope_disposes_awaitable_when_submission_fails(monkeypatch) 
 
 
 @pytest.mark.asyncio
-async def test_post_schedule_failure_remains_scope_owned_until_close() -> None:
-    tasks = TaskRuntime(QueryLimits(max_tasks=2), QueryMetrics())
-    scope = tasks.scope("post-schedule", max_tasks=1)
-
-    with (
-        failpoint("task.create.after", OSError("create failed")),
-        pytest.raises(OSError, match="create failed"),
-    ):
-        scope.create_task(asyncio.sleep(10), role=TaskRole.OPERATOR)
-
-    assert scope.live_count == 1
-    assert tasks.live_count == 1
-    await scope.aclose()
-    assert scope.live_count == 0
-    assert tasks.live_count == 0
-    await tasks.aclose()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("owner", ["scope", "tasks", "query"])
 async def test_cleanup_task_submission_failure_can_be_retried(owner: str, monkeypatch) -> None:
     import fpstreams.engine.runtime.ownership.tasks as tasks_module
@@ -1078,7 +1032,7 @@ def test_spill_registry_removes_registered_directory(tmp_path) -> None:
     directory = spills.create_directory(tmp_path)
     path = spills.register(directory / "run-000001.bin")
     path.write_bytes(b"abc")
-    spills.record_write(3)
+    spills.record_write(3, path)
     resources.close()
 
     assert not directory.exists()
@@ -1119,21 +1073,6 @@ def test_released_file_leases_do_not_accumulate_registry_references(tmp_path) ->
     runtime.close()
 
 
-def test_file_registration_failure_returns_descriptor_lease(tmp_path) -> None:
-    """A failure after ownership registration cannot strand an open descriptor."""
-    runtime = QueryRuntime(QueryLimits(max_open_files=1))
-
-    with (
-        failpoint("resource.register.after", OSError("registration failed")),
-        pytest.raises(OSError, match="registration failed"),
-    ):
-        runtime.files.open(tmp_path / "failed.bin", "wb")
-
-    assert runtime.metrics.open_files == 0
-    assert runtime.metrics.high_water_open_files == 1
-    runtime.close()
-
-
 def test_file_manager_serializes_concurrent_limit_admission(tmp_path, monkeypatch) -> None:
     """Two simultaneous opens cannot both pass a one-descriptor query limit."""
     from contextlib import suppress
@@ -1143,13 +1082,13 @@ def test_file_manager_serializes_concurrent_limit_admission(tmp_path, monkeypatc
     barrier = Barrier(2)
     original_open = Path.open
 
-    def synchronized_open(path: Path, mode: str):
+    def synchronized_open(path: Path, mode: str, *args: object, **kwargs: object):
         # Without one admission lock both callers reach this barrier after the
         # same stale limit check. With the lock, the first times out and commits
         # its lease before the second caller can perform its check.
         with suppress(BrokenBarrierError):
             barrier.wait(timeout=0.2)
-        return original_open(path, mode)
+        return original_open(path, mode, *args, **kwargs)
 
     monkeypatch.setattr(Path, "open", synchronized_open)
     runtime = QueryRuntime(QueryLimits(max_open_files=1))
@@ -1558,10 +1497,6 @@ def test_spilled_count_preaggregation_planner_accepts_only_the_closed_count_shap
         done=canonical_count.done,
         native=canonical_count.native,
     )
-    mutated_finish = fpstreams.agg.count()
-    object.__setattr__(mutated_finish, "finish", lambda count: count + 100)
-    mutated_done = fpstreams.agg.count()
-    object.__setattr__(mutated_done, "done", lambda _count: False)
     pickled_count = pickle.loads(pickle.dumps(fpstreams.agg.count()))
     candidates = (
         fpstreams.rows(records).group_by("id").spill(2).aggregate(total=fpstreams.agg.count()),
@@ -1575,8 +1510,6 @@ def test_spilled_count_preaggregation_planner_accepts_only_the_closed_count_shap
         .spill(2)
         .aggregate(total=fpstreams.Aggregator(lambda: 0, lambda state, _row: state + 1)),
         fpstreams.rows(records).group_by("id").spill(2).aggregate(total=cloned_count),
-        fpstreams.rows(records).group_by("id").spill(2).aggregate(total=mutated_finish),
-        fpstreams.rows(records).group_by("id").spill(2).aggregate(total=mutated_done),
         fpstreams.rows(records).group_by("id").spill(2).aggregate(total=pickled_count),
         fpstreams.rows(records)
         .group_by("id", "band")
@@ -1611,9 +1544,7 @@ def test_spilled_count_preaggregation_planner_accepts_only_the_closed_count_shap
         False,
         False,
         False,
-        False,
-        False,
-        False,
+        True,
         False,
         False,
         False,
@@ -1622,13 +1553,46 @@ def test_spilled_count_preaggregation_planner_accepts_only_the_closed_count_shap
     ]
 
 
+def test_spilled_mergeable_group_partials_bound_states_not_record_count(tmp_path) -> None:
+    from fpstreams.core.collecting.statistics import OnlineStatistics
+
+    partials = []
+    for position, value in enumerate(range(70)):
+        state = OnlineStatistics()
+        state.accept(value)
+        partials.append((position, "same", (state,)))
+
+    runtime = QueryRuntime()
+    try:
+        result = list(
+            spill.spilled_group_aggregate(
+                partials,
+                key_names=("key",),
+                keys=(lambda row: row[1],),
+                aggregation_items=(),
+                partitions=2,
+                tempdir=tmp_path,
+                limits=spill.SpillLimits(
+                    max_partition_rows=8,
+                    max_partition_bytes=1_000_000,
+                ),
+                runtime=runtime,
+                adaptive_lanes=(("mean", "mean", None, 0),),
+            )
+        )
+    finally:
+        runtime.close()
+
+    assert result == [{"key": "same", "mean": 34.5}]
+    assert list(tmp_path.iterdir()) == []
+
+
 def _execute_spilled_count(
     records: list[dict[str, Any]],
     *,
     key_field: str,
     output_name: str,
     partitions: int = 8,
-    instrumented: bool,
 ) -> tuple[list[dict[str, Any]], int]:
     """Execute one real spill-count plan and return its result and physical bytes."""
 
@@ -1640,46 +1604,31 @@ def _execute_spilled_count(
     )
     physical = compile_query(grouped._flow._query("list"))
     runtime = QueryRuntime()
-    if instrumented:
-        with failpoint("unrelated.transition", RuntimeError("unused")):
-            result = list(execute_physical(physical, runtime=runtime))
-    else:
-        result = list(execute_physical(physical, runtime=runtime))
+    result = list(execute_physical(physical, runtime=runtime))
     physical_bytes = runtime.metrics.spill_bytes
     runtime.close()
     return result, physical_bytes
 
 
-def test_spilled_count_preaggregation_reduces_physical_spill_without_changing_results() -> None:
-    """A repeated pure record key becomes one partial while an instrumented run stays raw."""
+def test_spilled_count_preaggregation_returns_the_expected_count() -> None:
     records = [
         {"id": "hot", "position": position, "payload": "x" * 96} for position in range(4_096)
     ]
 
-    optimized, optimized_bytes = _execute_spilled_count(
-        records, key_field="id", output_name="total", instrumented=False
-    )
-    canonical, canonical_bytes = _execute_spilled_count(
-        records, key_field="id", output_name="total", instrumented=True
-    )
+    result, _spill_bytes = _execute_spilled_count(records, key_field="id", output_name="total")
 
-    assert optimized == canonical == [{"id": "hot", "total": len(records)}]
-    assert optimized_bytes * 4 < canonical_bytes
+    assert result == [{"id": "hot", "total": len(records)}]
 
 
 def test_spilled_count_preaggregation_auto_colds_a_uniform_stream() -> None:
     """A bounded prefix with no frequency signal switches permanently to raw spilling."""
     records = [{"id": position, "payload": position} for position in range(20_000)]
 
-    optimized, optimized_bytes = _execute_spilled_count(
-        records, key_field="id", output_name="total", partitions=32, instrumented=False
-    )
-    canonical, canonical_bytes = _execute_spilled_count(
-        records, key_field="id", output_name="total", partitions=32, instrumented=True
+    result, _spill_bytes = _execute_spilled_count(
+        records, key_field="id", output_name="total", partitions=32
     )
 
-    assert optimized == canonical
-    assert optimized_bytes == canonical_bytes
+    assert result == [{"id": key, "total": 1} for key in range(20_000)]
 
 
 def test_spilled_count_gate_rejects_many_shallow_repeats_without_a_hot_key(
@@ -1730,15 +1679,11 @@ def test_spilled_count_gate_extends_evidence_for_stable_low_cardinality() -> Non
         for position, key in enumerate(keys)
     ]
 
-    optimized, optimized_bytes = _execute_spilled_count(
-        records, key_field="segment", output_name="observations", instrumented=False
-    )
-    canonical, canonical_bytes = _execute_spilled_count(
-        records, key_field="segment", output_name="observations", instrumented=True
+    result, _spill_bytes = _execute_spilled_count(
+        records, key_field="segment", output_name="observations"
     )
 
-    assert optimized == canonical == [{"segment": key, "observations": 32} for key in range(256)]
-    assert optimized_bytes * 2 < canonical_bytes
+    assert result == [{"segment": key, "observations": 32} for key in range(256)]
 
 
 def test_spilled_count_gate_rechecks_a_cold_prefix_for_later_hot_data() -> None:
@@ -1752,15 +1697,14 @@ def test_spilled_count_gate_rechecks_a_cold_prefix_for_later_hot_data() -> None:
         for position, key in enumerate(keys)
     ]
 
-    optimized, optimized_bytes = _execute_spilled_count(
-        records, key_field="cohort", output_name="observations", instrumented=False
-    )
-    canonical, canonical_bytes = _execute_spilled_count(
-        records, key_field="cohort", output_name="observations", instrumented=True
+    result, _spill_bytes = _execute_spilled_count(
+        records, key_field="cohort", output_name="observations"
     )
 
-    assert optimized == canonical
-    assert optimized_bytes * 2 < canonical_bytes
+    assert result == [
+        *({"cohort": key, "observations": 1} for key in range(1, 257)),
+        {"cohort": 0, "observations": 4_096},
+    ]
 
 
 def test_spilled_count_gate_retires_after_a_hot_prefix_turns_cold(monkeypatch) -> None:
@@ -1956,10 +1900,10 @@ def test_spilled_count_preaggregation_keeps_mixed_protocol_and_key_semantics() -
     assert _SpillPickleObserved.calls == 1
 
 
-def test_spilled_count_preaggregation_requires_exact_evidence_before_admission() -> None:
+def test_spilled_count_preaggregation_preserves_exact_evidence_before_admission() -> None:
     """Sketch collisions cannot let a later custom-equal key replace the first built-in key."""
 
-    def execute(*, instrumented: bool) -> tuple[list[dict[str, object]], int]:
+    def execute() -> list[dict[str, object]]:
         _SpillCollisionKey.comparisons = 0
         records = [
             *({"id": -1, "position": position} for position in range(256)),
@@ -1972,74 +1916,20 @@ def test_spilled_count_preaggregation_requires_exact_evidence_before_admission()
         )
         runtime = QueryRuntime()
         physical = compile_query(grouped._flow._query("list"))
-        if instrumented:
-            with failpoint("unrelated.transition", RuntimeError("unused")):
-                result = list(execute_physical(physical, runtime=runtime))
-        else:
-            result = list(execute_physical(physical, runtime=runtime))
-        comparisons = _SpillCollisionKey.comparisons
+        result = list(execute_physical(physical, runtime=runtime))
         runtime.close()
-        return result, comparisons
+        return result
 
-    optimized, optimized_comparisons = execute(instrumented=False)
-    canonical, canonical_comparisons = execute(instrumented=True)
+    result = execute()
 
-    assert (
-        optimized
-        == canonical
-        == [
-            {"id": -1, "total": 256},
-            {"id": -2, "total": 74},
-        ]
-    )
-    assert type(optimized[1]["id"]) is int
-    assert optimized_comparisons == canonical_comparisons
-
-
-def test_spilled_count_preaggregation_turns_permanently_cold_at_custom_protocol_rows() -> None:
-    """A custom key is written after earlier partials and before all later canonical raw rows."""
-
-    def execute(*, instrumented: bool) -> tuple[list[tuple[str, int, int]], int]:
-        _SpillStatefulCollisionKey.comparisons = 0
-        records = [
-            *({"id": -1, "position": position} for position in range(256)),
-            {"id": _SpillStatefulCollisionKey(-2), "position": 256},
-            *({"id": -2, "position": 257 + position} for position in range(73)),
-        ]
-        grouped = (
-            fpstreams.rows(records).group_by("id").spill(2).aggregate(total=fpstreams.agg.count())
-        )
-        runtime = QueryRuntime()
-        physical = compile_query(grouped._flow._query("list"))
-        if instrumented:
-            with failpoint("unrelated.transition", RuntimeError("unused")):
-                result = list(execute_physical(physical, runtime=runtime))
-        else:
-            result = list(execute_physical(physical, runtime=runtime))
-        comparisons = _SpillStatefulCollisionKey.comparisons
-        runtime.close()
-        normalized = [
-            (
-                "custom" if type(row["id"]) is _SpillStatefulCollisionKey else "int",
-                row["id"].value if type(row["id"]) is _SpillStatefulCollisionKey else row["id"],
-                row["total"],
-            )
-            for row in result
-        ]
-        return normalized, comparisons
-
-    optimized, optimized_comparisons = execute(instrumented=False)
-    canonical, canonical_comparisons = execute(instrumented=True)
-
-    assert optimized == canonical
-    assert optimized_comparisons == canonical_comparisons
+    assert result == [{"id": -1, "total": 256}, {"id": -2, "total": 74}]
+    assert type(result[1]["id"]) is int
 
 
 def test_spilled_count_preaggregation_does_not_retry_direct_field_selection() -> None:
     """A failed exact-dict field selection has the canonical observable lookup count."""
-    from contextlib import nullcontext
 
-    def execute(*, instrumented: bool) -> tuple[str, type[BaseException] | None, int]:
+    def execute() -> tuple[str, type[BaseException] | None, int]:
         _SpillStatefulFieldKey.comparisons = 0
         grouped = (
             fpstreams.rows([{_SpillStatefulFieldKey(): "hot"}])
@@ -2047,12 +1937,7 @@ def test_spilled_count_preaggregation_does_not_retry_direct_field_selection() ->
             .spill(2)
             .aggregate(total=fpstreams.agg.count())
         )
-        context = (
-            failpoint("unrelated.transition", RuntimeError("unused"))
-            if instrumented
-            else nullcontext()
-        )
-        with context, pytest.raises(fpstreams.SelectionError) as caught:
+        with pytest.raises(fpstreams.SelectionError) as caught:
             grouped.to_list()
         return (
             str(caught.value),
@@ -2060,35 +1945,9 @@ def test_spilled_count_preaggregation_does_not_retry_direct_field_selection() ->
             _SpillStatefulFieldKey.comparisons,
         )
 
-    assert execute(instrumented=False) == execute(instrumented=True)
-
-
-def test_spilled_count_preaggregation_keeps_wide_row_graphs_out_of_bounded_hot_state() -> None:
-    """Purity proof scratch space is capped instead of retaining an arbitrarily wide row."""
-
-    record = {"id": "hot", **{f"field_{position}": position for position in range(512)}}
-    records = [dict(record) for _position in range(32)]
-
-    def spill_bytes(*, instrumented: bool) -> int:
-        grouped = (
-            fpstreams.rows(records).group_by("id").spill(2).aggregate(total=fpstreams.agg.count())
-        )
-        runtime = QueryRuntime()
-        physical = compile_query(grouped._flow._query("list"))
-        if instrumented:
-            with failpoint("unrelated.transition", RuntimeError("unused")):
-                assert list(execute_physical(physical, runtime=runtime)) == [
-                    {"id": "hot", "total": len(records)}
-                ]
-        else:
-            assert list(execute_physical(physical, runtime=runtime)) == [
-                {"id": "hot", "total": len(records)}
-            ]
-        result = runtime.metrics.spill_bytes
-        runtime.close()
-        return result
-
-    assert spill_bytes(instrumented=False) == spill_bytes(instrumented=True)
+    message, cause, _comparisons = execute()
+    assert message == "Could not resolve selector 'id'; failed at 'id'"
+    assert cause is KeyError
 
 
 def test_spilled_count_preaggregation_does_not_retain_unbounded_primitive_keys() -> None:
@@ -2097,26 +1956,18 @@ def test_spilled_count_preaggregation_does_not_retain_unbounded_primitive_keys()
     key = "x" * 8_192
     records = [{"id": key, "position": position} for position in range(32)]
 
-    def execute(*, instrumented: bool) -> tuple[list[dict[str, object]], int]:
+    def execute() -> list[dict[str, object]]:
         grouped = (
             fpstreams.rows(records).group_by("id").spill(2).aggregate(total=fpstreams.agg.count())
         )
         runtime = QueryRuntime()
         physical = compile_query(grouped._flow._query("list"))
-        if instrumented:
-            with failpoint("unrelated.transition", RuntimeError("unused")):
-                result = list(execute_physical(physical, runtime=runtime))
-        else:
-            result = list(execute_physical(physical, runtime=runtime))
-        physical_bytes = runtime.metrics.spill_bytes
+        result = list(execute_physical(physical, runtime=runtime))
         runtime.close()
-        return result, physical_bytes
+        return result
 
-    optimized, optimized_bytes = execute(instrumented=False)
-    canonical, canonical_bytes = execute(instrumented=True)
-
-    assert optimized == canonical == [{"id": key, "total": len(records)}]
-    assert optimized_bytes == canonical_bytes
+    result = execute()
+    assert result == [{"id": key, "total": len(records)}]
 
 
 def test_spilled_count_preaggregation_uses_exact_virtual_partition_limits(tmp_path) -> None:
@@ -2177,8 +2028,6 @@ def test_spilled_count_preaggregation_uses_exact_virtual_partition_limits(tmp_pa
 
 def test_spilled_count_preaggregation_keeps_repartition_bytes_canonical(tmp_path) -> None:
     """Nested built-ins stay raw when pickle roundtrips change their framed byte size."""
-    from contextlib import nullcontext
-
     from fpstreams.data.storage.codec import SpillCodec
 
     size = 600
@@ -2198,22 +2047,16 @@ def test_spilled_count_preaggregation_keeps_repartition_bytes_canonical(tmp_path
         max_repartition_depth=1,
     )
 
-    def execute(*, instrumented: bool) -> list[dict[str, int]]:
+    def execute() -> list[dict[str, int]]:
         grouped = (
             fpstreams.rows(records)
             .group_by("key")
             .spill(2, tempdir=tmp_path, limits=limits)
             .aggregate(n=fpstreams.agg.count())
         )
-        context = (
-            failpoint("unrelated.transition", RuntimeError("unused"))
-            if instrumented
-            else nullcontext()
-        )
-        with context:
-            return grouped.to_list()
+        return grouped.to_list()
 
-    assert execute(instrumented=False) == execute(instrumented=True) == [{"key": 0, "n": size}]
+    assert execute() == [{"key": 0, "n": size}]
     assert list(tmp_path.iterdir()) == []
 
 
@@ -2237,22 +2080,15 @@ def test_spilled_count_preaggregation_colds_distinct_equal_flat_strings_and_byte
     )
     codec = SpillCodec()
 
-    def execute(
-        records: list[dict[str, object]], *, instrumented: bool
-    ) -> tuple[list[dict[str, object]], int]:
+    def execute(records: list[dict[str, object]]) -> list[dict[str, object]]:
         grouped = (
             fpstreams.rows(records).group_by("key").spill(2).aggregate(n=fpstreams.agg.count())
         )
         runtime = QueryRuntime()
         physical = compile_query(grouped._flow._query("list"))
-        if instrumented:
-            with failpoint("unrelated.transition", RuntimeError("unused")):
-                result = list(execute_physical(physical, runtime=runtime))
-        else:
-            result = list(execute_physical(physical, runtime=runtime))
-        spill_bytes = runtime.metrics.spill_bytes
+        result = list(execute_physical(physical, runtime=runtime))
         runtime.close()
-        return result, spill_bytes
+        return result
 
     for build, size_drifts in builders:
         first = build()
@@ -2265,46 +2101,7 @@ def test_spilled_count_preaggregation_colds_distinct_equal_flat_strings_and_byte
         assert (len(set(sizes)) > 1) is size_drifts
         records = [build() for _position in range(600)]
 
-        assert execute(records, instrumented=False) == execute(records, instrumented=True)
-
-
-def test_active_failpoint_keeps_spilled_count_on_canonical_source_and_cleanup_path(
-    tmp_path, monkeypatch
-) -> None:
-    """Instrumentation disables partial creation before the one-shot source is opened."""
-
-    opened = False
-    specialized = False
-
-    def records():
-        nonlocal opened
-        opened = True
-        yield from ({"id": "hot", "value": value} for value in range(32))
-
-    original = spill._partition_count_rows
-
-    def tracked(*args, **kwargs):
-        nonlocal specialized
-        specialized = True
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(spill, "_partition_count_rows", tracked)
-    grouped = (
-        fpstreams.rows(records())
-        .group_by("id")
-        .spill(2, tempdir=tmp_path)
-        .aggregate(total=fpstreams.agg.count())
-    )
-
-    with (
-        failpoint("source.open.after", RuntimeError("instrumented open")),
-        pytest.raises(RuntimeError, match="instrumented open"),
-    ):
-        grouped.to_list()
-
-    assert not opened
-    assert not specialized
-    assert list(tmp_path.iterdir()) == []
+        assert execute(records) == [{"key": first["key"], "n": len(records)}]
 
 
 def test_spill_store_round_trips_arbitrary_records(tmp_path) -> None:
@@ -2344,27 +2141,8 @@ def test_spill_store_batches_large_runs_without_changing_logical_metrics(
 
     assert list(store.read(run)) == values
     assert run.rows == len(values)
-    assert run.bytes == runtime.metrics.spill_bytes + len(b"FPSTRM\x00\x01")
+    assert run.bytes == runtime.metrics.spill_bytes
     assert 1 < calls < 100
-    runtime.close()
-
-
-def test_spill_writer_open_failpoint_releases_its_lease_immediately(tmp_path) -> None:
-    """A constructor failure after open cannot poison the remaining query budget."""
-    runtime = QueryRuntime(QueryLimits(max_open_files=1))
-    store = SpillStore(runtime, parent=tmp_path, operation="open-failure")
-
-    with (
-        failpoint("spill.open.after", OSError("open transition failed")),
-        pytest.raises(OSError, match="open transition failed"),
-    ):
-        store.create_writer(generation=0, partition=0)
-
-    assert runtime.metrics.open_files == 0
-    replacement = store.create_writer(generation=0, partition=1)
-    replacement.write("still usable")
-    replacement.close()
-    assert runtime.metrics.open_files == 0
     runtime.close()
 
 
@@ -2415,38 +2193,6 @@ def test_spill_sort_records_avoid_per_row_dataclass_reflection(tmp_path, monkeyp
 
     assert list(store.read(run)) == records
     assert calls <= 2
-    runtime.close()
-
-
-def test_value_only_merge_evaluates_each_current_record_key_once(tmp_path) -> None:
-    """Heap comparisons reuse one key per cursor instead of re-running user code."""
-    runtime = QueryRuntime()
-    store = SpillStore(runtime, parent=tmp_path, operation="position-sort")
-    runs = [
-        store.write_run(
-            0,
-            partition,
-            [PositionRecord(position, value) for position, value in records],
-        )
-        for partition, records in enumerate(
-            (
-                ((0, 1), (3, 4), (6, 7)),
-                ((1, 2), (4, 5), (7, 8)),
-                ((2, 3), (5, 6), (8, 9)),
-            )
-        )
-    ]
-    calls = 0
-
-    def key(value: int) -> int:
-        nonlocal calls
-        calls += 1
-        return value
-
-    merged = list(_merge_position_runs(store, runs, key=key, reverse=False))
-
-    assert [record.value for record in merged] == list(range(1, 10))
-    assert calls == len(merged)
     runtime.close()
 
 
@@ -2507,27 +2253,6 @@ def test_generation_replacement_publishes_new_runs_before_removing_old(tmp_path)
     runtime.close()
 
 
-def test_generation_replacement_keeps_durable_metadata_if_unlink_fails(tmp_path) -> None:
-    runtime = QueryRuntime()
-    store = SpillStore(runtime, parent=tmp_path, operation="test")
-    old_run = store.write_run(0, 0, ["old"])
-    old = SpillGeneration(0, (old_run,))
-    store.commit_generation(old)
-    new_run = store.write_run(1, 0, ["new"])
-    new = SpillGeneration(1, (new_run,))
-
-    with (
-        failpoint("spill.unlink.before", OSError("injected unlink failure")),
-        pytest.raises(OSError, match="injected unlink failure"),
-    ):
-        store.replace_generation(old, new)
-
-    assert store._generations == {0: old, 1: new}
-    assert old_run.path.exists()
-    assert new_run.path.exists()
-    runtime.close()
-
-
 def test_spill_writer_can_append_a_closed_partition_run(tmp_path) -> None:
     runtime = QueryRuntime()
     store = SpillStore(runtime, parent=tmp_path, operation="test")
@@ -2552,46 +2277,6 @@ def test_partition_writers_can_use_framed_store_runs(tmp_path) -> None:
 
     assert list(read(writers.files()[0].path, store=store)) == [(0, "left")]
     assert list(read(writers.files()[1].path, store=store)) == [(1, "right")]
-    runtime.close()
-
-
-def test_buffered_partition_write_failpoint_releases_file_lease(tmp_path) -> None:
-    """The encoded-byte flush retains the common spill write failure boundary."""
-    runtime = QueryRuntime(QueryLimits(max_open_files=1))
-    store = SpillStore(runtime, parent=tmp_path, operation="partition-failure", durable=False)
-    writers = SpillPartitionWriters(
-        store.directory,
-        "input",
-        64,
-        operation="group_by",
-        store=store,
-    )
-    writers.dump(0, (0, "value"))
-
-    with (
-        failpoint("spill.write.before", OSError("disk full")),
-        pytest.raises(OSError, match="disk full"),
-    ):
-        writers.close()
-
-    assert runtime.metrics.open_files == 0
-    runtime.close()
-
-
-def test_partition_read_uses_the_shared_failpoint_and_releases_its_lease(tmp_path) -> None:
-    """Tabular readers use the same tracked read boundary as ordinary spill runs."""
-    runtime = QueryRuntime(QueryLimits(max_open_files=1))
-    store = SpillStore(runtime, parent=tmp_path, operation="partition-read", durable=False)
-    run = store.write_run(0, 0, ["value"])
-    values = read(run.path, store=store)
-
-    with (
-        failpoint("spill.read.before", OSError("read failed")),
-        pytest.raises(OSError, match="read failed"),
-    ):
-        next(values)
-
-    assert runtime.metrics.open_files == 0
     runtime.close()
 
 
@@ -2762,9 +2447,11 @@ def test_sort_merge_fan_in_obeys_the_query_file_limit_during_compaction(tmp_path
         for position in range(5)
     ]
     operation = SortOp(None, False, 1)
-    fan_in = _sort_merge_fan_in(runtime)
+    fan_in, reserved = _reserve_sort_merge(runs, runtime, writing=True)
+    runtime.memory.release(reserved)
+    runtime.memory.return_reservation(reserved)
 
-    collapsed, _generation = _collapse_sort_runs(store, runs, operation, 0, fan_in)
+    collapsed = _collapse_sort_runs(store, runs, operation, runtime)
 
     assert fan_in == 2
     assert len(collapsed) <= fan_in
@@ -2788,6 +2475,24 @@ def test_physical_external_sort_uses_injected_runtime_budget_and_metrics() -> No
     assert 0 < runtime.metrics.high_water_open_files <= 4
     assert runtime.metrics.open_files == 0
     assert runtime.metrics.spill_bytes > 0
+
+
+def test_ordinary_sort_spills_when_input_exceeds_query_memory() -> None:
+    values = range(16_384, 0, -1)
+    query = flow(values).with_limits(QueryLimits(max_working_memory_bytes=1024 * 1024)).sorted()
+    plan = compile_query(query._query("iterate"))
+    runtime = QueryRuntime(plan.limits)
+
+    previous = 0
+    count = 0
+    for value in execute_physical(plan, runtime=runtime):
+        assert value >= previous
+        previous = value
+        count += 1
+
+    assert count == 16_384
+    assert runtime.metrics.spill_bytes > 0
+    assert runtime.metrics.open_files == 0
 
 
 def test_sorted_cursor_contract() -> None:

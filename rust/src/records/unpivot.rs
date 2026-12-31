@@ -1,11 +1,15 @@
 //! Streaming exact-dictionary unpivot with a lossless Python fallback boundary.
 
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::common::{ exact_dict_has_only_string_keys, is_exact_sequence_iterator };
+use crate::common::{exact_dict_has_only_string_keys, is_exact_sequence_iterator};
 
 use pyo3::prelude::*;
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::{ exceptions::PyMemoryError, ffi, types::{ PyList, PyTuple } };
+use pyo3::{
+    exceptions::PyMemoryError,
+    ffi,
+    types::{PyList, PyTuple},
+};
 
 type UnpivotPrefix = (Option<Py<PyAny>>, bool);
 
@@ -25,12 +29,11 @@ fn validate_unpivot_plan(
     source: &Bound<'_, PyAny>,
     columns: &Bound<'_, PyAny>,
     names_to: &Bound<'_, PyAny>,
-    values_to: &Bound<'_, PyAny>
+    values_to: &Bound<'_, PyAny>,
 ) -> PyResult<Option<ffi::Py_ssize_t>> {
-    if
-        output.cast_exact::<PyList>().is_err() ||
-        (unsafe { ffi::PyUnicode_CheckExact(names_to.as_ptr()) }) == 0 ||
-        (unsafe { ffi::PyUnicode_CheckExact(values_to.as_ptr()) }) == 0
+    if output.cast_exact::<PyList>().is_err()
+        || (unsafe { ffi::PyUnicode_CheckExact(names_to.as_ptr()) }) == 0
+        || (unsafe { ffi::PyUnicode_CheckExact(values_to.as_ptr()) }) == 0
     {
         return Ok(None);
     }
@@ -59,9 +62,8 @@ fn validate_unpivot_plan(
 
     // Public Rows.unpivot rejects equal output names before execution. Keep the native ABI
     // independently safe when called directly, without consuming the source on an invalid plan.
-    let equal = unsafe {
-        ffi::PyObject_RichCompareBool(names_to.as_ptr(), values_to.as_ptr(), ffi::Py_EQ)
-    };
+    let equal =
+        unsafe { ffi::PyObject_RichCompareBool(names_to.as_ptr(), values_to.as_ptr(), ffi::Py_EQ) };
     if equal < 0 {
         return Err(PyErr::fetch(output.py()));
     }
@@ -76,7 +78,7 @@ fn validate_unpivot_plan(
 fn dict_contains_exact_string(
     py: Python<'_>,
     dictionary: *mut ffi::PyObject,
-    field: *mut ffi::PyObject
+    field: *mut ffi::PyObject,
 ) -> PyResult<bool> {
     // SAFETY: dictionary is exact and all its keys and field are exact strings, so containment
     // cannot invoke user code.
@@ -93,7 +95,7 @@ fn set_exact_dict_item(
     py: Python<'_>,
     dictionary: *mut ffi::PyObject,
     field: *mut ffi::PyObject,
-    value: *mut ffi::PyObject
+    value: *mut ffi::PyObject,
 ) -> PyResult<()> {
     // SAFETY: all pointers are live for this call. PyDict_SetItem retains its own references.
     if (unsafe { ffi::PyDict_SetItem(dictionary, field, value) }) != 0 {
@@ -108,7 +110,7 @@ fn append_exact_unpivot_row(
     py: Python<'_>,
     row: *mut ffi::PyObject,
     plan: &ExactUnpivotPlan,
-    selected_values: &mut Vec<Py<PyAny>>
+    values: &mut Vec<Py<PyAny>>,
 ) -> PyResult<bool> {
     // A noncanonical row must reach Python untouched: even a dictionary lookup could invoke a
     // custom colliding key's equality method before the compatibility path takes ownership.
@@ -118,14 +120,14 @@ fn append_exact_unpivot_row(
 
     // SAFETY: PyDict_Copy returns one owned exact dictionary or sets an exception.
     let base = unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyDict_Copy(row))? };
-    if selected_values.capacity() < (plan.column_count as usize) {
-        selected_values
-            .try_reserve_exact((plan.column_count as usize) - selected_values.capacity())
+    if values.capacity() < (plan.column_count as usize) {
+        values
+            .try_reserve_exact((plan.column_count as usize) - values.capacity())
             .map_err(|_| {
                 PyMemoryError::new_err("could not allocate unpivot field scratch space")
             })?;
     }
-    selected_values.clear();
+    values.clear();
     for index in 0..plan.column_count {
         if index != 0 && (index & 4095) == 0 {
             // No tuple or dictionary borrow crosses this callback-capable checkpoint.
@@ -140,21 +142,20 @@ fn append_exact_unpivot_row(
         // result without an exception is a missing field and therefore a Python fallback row.
         let selected = unsafe { ffi::PyDict_GetItemWithError(base.as_ptr(), field) };
         if selected.is_null() {
-            if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
+            if unsafe { !ffi::PyErr_Occurred().is_null() } {
                 return Err(PyErr::fetch(py));
             }
             return Ok(false);
         }
-        selected_values.push(unsafe { Borrowed::from_ptr(py, selected).to_owned().unbind() });
+        values.push(unsafe { Borrowed::from_ptr(py, selected).to_owned().unbind() });
         // SAFETY: the preceding lookup proved the exact key exists in this private copy.
         if (unsafe { ffi::PyDict_DelItem(base.as_ptr(), field) }) != 0 {
             return Err(PyErr::fetch(py));
         }
     }
 
-    if
-        dict_contains_exact_string(py, base.as_ptr(), plan.names_to)? ||
-        dict_contains_exact_string(py, base.as_ptr(), plan.values_to)?
+    if dict_contains_exact_string(py, base.as_ptr(), plan.names_to)?
+        || dict_contains_exact_string(py, base.as_ptr(), plan.values_to)?
     {
         return Ok(false);
     }
@@ -165,7 +166,12 @@ fn append_exact_unpivot_row(
         return Err(PyErr::fetch(py));
     }
     set_exact_dict_item(py, base.as_ptr(), plan.names_to, first_column)?;
-    set_exact_dict_item(py, base.as_ptr(), plan.values_to, selected_values[0].bind(py).as_ptr())?;
+    set_exact_dict_item(
+        py,
+        base.as_ptr(),
+        plan.values_to,
+        values[0].bind(py).as_ptr(),
+    )?;
     // SAFETY: output is a live exact list and PyList_Append takes its own strong reference.
     if (unsafe { ffi::PyList_Append(plan.output, base.as_ptr()) }) != 0 {
         return Err(PyErr::fetch(py));
@@ -173,15 +179,14 @@ fn append_exact_unpivot_row(
 
     for index in 1..plan.column_count {
         if (index & 4095) == 0 {
-            // selected_values owns its elements; acquire the next tuple borrow only after the
+            // values owns its elements; acquire the next tuple borrow only after the
             // signal handler has returned.
             py.check_signals()?;
         }
         // Copy the first completed output so output-field insertion order stays identical while
         // replacing only the two expansion values.
-        let reshaped = unsafe {
-            Bound::from_owned_ptr_or_err(py, ffi::PyDict_Copy(base.as_ptr()))?
-        };
+        let reshaped =
+            unsafe { Bound::from_owned_ptr_or_err(py, ffi::PyDict_Copy(base.as_ptr()))? };
         let column = unsafe { ffi::PyTuple_GetItem(plan.columns, index) };
         if column.is_null() {
             return Err(PyErr::fetch(py));
@@ -191,7 +196,7 @@ fn append_exact_unpivot_row(
             py,
             reshaped.as_ptr(),
             plan.values_to,
-            selected_values[index as usize].bind(py).as_ptr()
+            values[index as usize].bind(py).as_ptr(),
         )?;
         if (unsafe { ffi::PyList_Append(plan.output, reshaped.as_ptr()) }) != 0 {
             return Err(PyErr::fetch(py));
@@ -211,7 +216,7 @@ pub(crate) fn unpivot_exact_dict_prefix(
     source: &Bound<'_, PyAny>,
     columns: &Bound<'_, PyAny>,
     names_to: &Bound<'_, PyAny>,
-    values_to: &Bound<'_, PyAny>
+    values_to: &Bound<'_, PyAny>,
 ) -> PyResult<Option<UnpivotPrefix>> {
     #[cfg(Py_GIL_DISABLED)]
     {
@@ -221,13 +226,9 @@ pub(crate) fn unpivot_exact_dict_prefix(
 
     #[cfg(not(Py_GIL_DISABLED))]
     {
-        let Some(column_count) = validate_unpivot_plan(
-            output,
-            source,
-            columns,
-            names_to,
-            values_to
-        )? else {
+        let Some(column_count) =
+            validate_unpivot_plan(output, source, columns, names_to, values_to)?
+        else {
             return Ok(None);
         };
         let py = output.py();
@@ -238,7 +239,7 @@ pub(crate) fn unpivot_exact_dict_prefix(
             names_to: names_to.as_ptr(),
             values_to: values_to.as_ptr(),
         };
-        let mut selected_values = Vec::new();
+        let mut values = Vec::new();
         let mut previous: Option<Py<PyAny>> = None;
         let mut rows_since_signal_check = 0_u16;
 
@@ -250,7 +251,7 @@ pub(crate) fn unpivot_exact_dict_prefix(
             // next row, matching Python for-loop lifetime at the source boundary.
             let row = unsafe { ffi::PyIter_Next(source.as_ptr()) };
             if row.is_null() {
-                if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
+                if unsafe { !ffi::PyErr_Occurred().is_null() } {
                     return Err(PyErr::fetch(py));
                 }
                 drop(previous);
@@ -259,7 +260,7 @@ pub(crate) fn unpivot_exact_dict_prefix(
             let row = unsafe { Bound::from_owned_ptr(py, row) };
             drop(previous.take());
 
-            if !append_exact_unpivot_row(py, row.as_ptr(), &plan, &mut selected_values)? {
+            if !append_exact_unpivot_row(py, row.as_ptr(), &plan, &mut values)? {
                 return Ok(Some((Some(row.unbind()), false)));
             }
             previous = Some(row.unbind());
@@ -271,7 +272,7 @@ pub(crate) fn unpivot_exact_dict_prefix(
 #[cfg(all(test, not(Py_GIL_DISABLED)))]
 mod tests {
     use super::*;
-    use pyo3::types::{ PyDict, PyDictMethods, PyListMethods };
+    use pyo3::types::{PyDict, PyDictMethods, PyListMethods};
 
     #[test]
     fn unpivot_prefix_expands_arbitrary_exact_string_fields() {
@@ -291,24 +292,58 @@ mod tests {
                 &source,
                 columns.as_any(),
                 "month".into_pyobject(py).unwrap().as_any(),
-                "amount".into_pyobject(py).unwrap().as_any()
+                "amount".into_pyobject(py).unwrap().as_any(),
             )
-                .unwrap()
-                .unwrap();
+            .unwrap()
+            .unwrap();
 
             assert!(completed);
             assert!(boundary.is_none());
             assert_eq!(output.len(), 2);
-            let first = output.get_item(0).unwrap().cast_into_exact::<PyDict>().unwrap();
-            let second = output.get_item(1).unwrap().cast_into_exact::<PyDict>().unwrap();
-            assert_eq!(first.get_item("account").unwrap().unwrap().extract::<i32>().unwrap(), 7);
+            let first = output
+                .get_item(0)
+                .unwrap()
+                .cast_into_exact::<PyDict>()
+                .unwrap();
+            let second = output
+                .get_item(1)
+                .unwrap()
+                .cast_into_exact::<PyDict>()
+                .unwrap();
             assert_eq!(
-                first.get_item("month").unwrap().unwrap().extract::<String>().unwrap(),
+                first
+                    .get_item("account")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<i32>()
+                    .unwrap(),
+                7
+            );
+            assert_eq!(
+                first
+                    .get_item("month")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
                 "january"
             );
-            assert_eq!(first.get_item("amount").unwrap().unwrap().extract::<i32>().unwrap(), 10);
             assert_eq!(
-                second.get_item("month").unwrap().unwrap().extract::<String>().unwrap(),
+                first
+                    .get_item("amount")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<i32>()
+                    .unwrap(),
+                10
+            );
+            assert_eq!(
+                second
+                    .get_item("month")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
                 "february"
             );
             assert!(second.get_item("amount").unwrap().unwrap().is_none());
@@ -340,10 +375,10 @@ mod tests {
                 &source,
                 columns.as_any(),
                 "axis".into_pyobject(py).unwrap().as_any(),
-                "measure".into_pyobject(py).unwrap().as_any()
+                "measure".into_pyobject(py).unwrap().as_any(),
             )
-                .unwrap()
-                .unwrap();
+            .unwrap()
+            .unwrap();
 
             assert!(!completed);
             assert_eq!(output.len(), 1);
@@ -356,15 +391,12 @@ mod tests {
     fn unpivot_prefix_leaves_missing_or_colliding_rows_for_python() {
         Python::initialize();
         Python::attach(|py| {
-            for row in [
-                PyDict::new(py),
-                {
-                    let row = PyDict::new(py);
-                    row.set_item("north", 10).unwrap();
-                    row.set_item("axis", "existing").unwrap();
-                    row
-                },
-            ] {
+            for row in [PyDict::new(py), {
+                let row = PyDict::new(py);
+                row.set_item("north", 10).unwrap();
+                row.set_item("axis", "existing").unwrap();
+                row
+            }] {
                 let rows = PyList::new(py, [&row]).unwrap();
                 let source = rows.as_any().call_method0("__iter__").unwrap();
                 let columns = PyTuple::new(py, ["north"]).unwrap();
@@ -375,10 +407,10 @@ mod tests {
                     &source,
                     columns.as_any(),
                     "axis".into_pyobject(py).unwrap().as_any(),
-                    "measure".into_pyobject(py).unwrap().as_any()
+                    "measure".into_pyobject(py).unwrap().as_any(),
                 )
-                    .unwrap()
-                    .unwrap();
+                .unwrap()
+                .unwrap();
 
                 assert!(!completed);
                 assert_eq!(output.len(), 0);

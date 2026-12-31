@@ -11,7 +11,7 @@ from fpstreams.core.collecting.aggregation import (
     AggregationItems,
     Aggregator,
     NativeAggregation,
-    native_aggregation_is_live,
+    is_project_native_aggregation,
 )
 from fpstreams.core.collecting.program import CollectorProgram, compile_collectors
 
@@ -52,9 +52,7 @@ class NativeAggregateMask:
     @property
     def statistics_only(self) -> bool:
         """Return whether the established statistics kernel supplies every field."""
-        return (
-            bool(self.fields & _STATISTIC_VALUES) and self.fields <= _STATISTICS_FIELDS
-        )
+        return bool(self.fields & _STATISTIC_VALUES) and self.fields <= _STATISTICS_FIELDS
 
     @property
     def total_only(self) -> bool:
@@ -135,7 +133,7 @@ def native_mean_only(items: Iterable[tuple[str, object]]) -> bool:
         if (
             not isinstance(native, NativeAggregation)
             or native.kind != "mean"
-            or not native_aggregation_is_live(aggregation)
+            or not is_project_native_aggregation(aggregation)
         ):
             return False
         found = True
@@ -148,7 +146,7 @@ def compile_aggregations(items: AggregationItems) -> AggregationProgram:
     fields: set[NativeAggregateField] = set()
     for _name, aggregation in items:
         native = aggregation.native
-        if not isinstance(native, NativeAggregation) or not native_aggregation_is_live(
+        if not isinstance(native, NativeAggregation) or not is_project_native_aggregation(
             aggregation
         ):
             return AggregationProgram(collectors, None, False)

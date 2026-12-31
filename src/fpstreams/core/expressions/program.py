@@ -7,7 +7,12 @@ from dataclasses import dataclass
 from typing import Any, cast
 
 from fpstreams.core.expressions._row_codegen import compile_row_evaluator
-from fpstreams.core.expressions.row_eval import _BINARY, _UNARY, _children
+from fpstreams.core.expressions.lowering import (
+    Effect,
+    ExpressionSource,
+    LoweredExpression,
+)
+from fpstreams.core.expressions.row_eval import _BINARY, _UNARY
 from fpstreams.core.expressions.row_ir import (
     Binary,
     Call,
@@ -23,14 +28,10 @@ from fpstreams.core.expressions.row_ir import (
     Path,
     PythonUDF,
     Unary,
+    _children,
 )
 from fpstreams.core.expressions.scalar import Expr, FExpr
 from fpstreams.core.expressions.selectors import _call_row_selector, compile_selector
-from fpstreams.core.expressions.lowering import (
-    Effect,
-    ExpressionSource,
-    LoweredExpression,
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,11 +48,7 @@ class ExprProgram:
         """Create an evaluator that can be reused across arbitrarily many rows."""
         if self.scalar_evaluator is not None:
             return self.scalar_evaluator
-        return (
-            self.row_evaluator
-            if self.row_evaluator is not None
-            else ExprEvaluator(self)
-        )
+        return self.row_evaluator if self.row_evaluator is not None else ExprEvaluator(self)
 
 
 class ExprEvaluator:
@@ -76,9 +73,7 @@ class ExprEvaluator:
                     values.append(node.value)
                     continue
                 if isinstance(node, (Field, Path, Index)):
-                    values.append(
-                        _call_row_selector(self._program.selectors[id(node)], row)
-                    )
+                    values.append(_call_row_selector(self._program.selectors[id(node)], row))
                     continue
                 if isinstance(node, Binary) and node.kind in {"and", "or"}:
                     stack.append((node, 2))
@@ -94,9 +89,7 @@ class ExprEvaluator:
                     continue
             if phase == 2:
                 left = values.pop()
-                if (node.kind == "and" and not bool(left)) or (
-                    node.kind == "or" and bool(left)
-                ):
+                if (node.kind == "and" and not bool(left)) or (node.kind == "or" and bool(left)):
                     values.append(node.kind == "or")
                 else:
                     stack.append((node, 5))
@@ -138,9 +131,7 @@ class ExprEvaluator:
             elif isinstance(node, Cast):
                 result = node.target(arguments[0])
             elif isinstance(node, IsNull):
-                result = (
-                    arguments[0] is not None if node.negate else arguments[0] is None
-                )
+                result = arguments[0] is not None if node.negate else arguments[0] is None
             elif isinstance(node, Call):
                 result = _call(node.kind, arguments)
             elif isinstance(node, PythonUDF):
@@ -177,9 +168,7 @@ def compile_expression(expression: LoweredExpression) -> ExprProgram:
             cast(Callable[[Any], Any], scalar._python_evaluator()),
         )
     if expression.source is not ExpressionSource.ROW:
-        raise TypeError(
-            f"expression source is not a compilable program: {expression.source}"
-        )
+        raise TypeError(f"expression source is not a compilable program: {expression.source}")
     selectors: dict[int, Callable[[Any], Any]] = {}
     seen: set[int] = set()
     stack = [expression.root]
@@ -191,9 +180,7 @@ def compile_expression(expression: LoweredExpression) -> ExprProgram:
         if isinstance(node, Field):
             selectors[id(node)] = compile_selector(node.name)
         elif isinstance(node, Path):
-            selectors[id(node)] = compile_selector(
-                node.selector or ".".join(node.parts)
-            )
+            selectors[id(node)] = compile_selector(node.selector or ".".join(node.parts))
         elif isinstance(node, Index):
             selectors[id(node)] = compile_selector(node.index)
         try:

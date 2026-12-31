@@ -10,21 +10,18 @@ from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from importlib import import_module
+from operator import itemgetter
 from types import CodeType, FunctionType, MappingProxyType
 from typing import Any, cast
 
 from fpstreams.core.collecting.aggregation import (
     AggregationItems,
-    native_group_aggregation,
-    project_count_aggregation,
 )
-from fpstreams.core.collecting.program import (
-    collector_fast_path_is_live,
-    run_collector_program,
-)
+from fpstreams.core.collecting.program import run_collector_program
 from fpstreams.core.expressions.selectors import compile_selector
 from fpstreams.data.tabular import records as _records
 from fpstreams.data.tabular.external.spill import (
+    adaptive_group_aggregate,
     require_spill_file_budget,
     spilled_group_aggregate,
 )
@@ -44,10 +41,7 @@ from fpstreams.engine.execution.relational.arrow_global import (
 from fpstreams.engine.execution.relational.arrow_group import (
     _try_arrow_group_sum,
 )
-from fpstreams.engine.execution.relational.collector_group import (
-    _collector_lifecycle_is_static,
-    execute_collector_group,
-)
+from fpstreams.engine.execution.relational.collector_group import execute_collector_group
 from fpstreams.engine.execution.relational.join import (
     _execute_join,
     _try_native_i64_record_join,
@@ -59,15 +53,12 @@ from fpstreams.engine.execution.relational.native_group import (
     _try_native_group_sum as _try_native_group_sum_impl,
 )
 from fpstreams.engine.physical.plan import (
-    CompiledExpressionPhysicalNode,
     PhysicalNode,
     PhysicalPlan,
-    RowPhysicalNode,
-    SortPhysicalNode,
 )
 from fpstreams.engine.physical.relational import (
+    AdaptiveGroupSpec,
     ArrowGlobalAggregateSpec,
-    ArrowGlobalSumSpec,
     ArrowGroupAggregateSpec,
     CompositeCountSumSpec,
     GlobalAggregatePhysicalNode,
@@ -88,6 +79,7 @@ from fpstreams.engine.planning.model.source import (
 )
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
+from fpstreams.errors import BufferLimitError
 
 _RECORD_JOIN_MAX_FIELDS = 64
 _NUMPY_GLOBAL_CHUNK_ROWS = 65_536
@@ -106,9 +98,7 @@ _BUILTIN_TYPE = type
 _CANONICAL_GROUP_INDEX_SELECTOR = cast(FunctionType, compile_selector(0))
 _CANONICAL_GROUP_PAIR_SELECTOR = cast(
     FunctionType,
-    _compose_composite_selector(
-        (0, 1), (_CANONICAL_GROUP_INDEX_SELECTOR, compile_selector(1))
-    ),
+    _compose_composite_selector((0, 1), (_CANONICAL_GROUP_INDEX_SELECTOR, compile_selector(1))),
 )
 _SYS_IS_GIL_ENABLED = getattr(_sys, "_is_gil_enabled", None)
 _SIGNAL_GETITIMER = getattr(_signal, "getitimer", None)
@@ -121,90 +111,6 @@ _CallableJoinRecordCapability = tuple[
     type[Any],
     tuple[type[Any], ...] | None,
 ]
-
-
-def _retained_aggregations_are_live(aggregations: tuple[Any, ...]) -> bool:
-    """Revalidate project-owned collector lifecycles once before a closed execution."""
-    for aggregation in aggregations:
-        if project_count_aggregation(aggregation):
-            continue
-        if native_group_aggregation(aggregation) is None:
-            return False
-    return True
-
-
-def _group_aggregations_are_live(node: GroupAggregatePhysicalNode) -> bool:
-    """Revalidate a grouped plan only when it retains a closed aggregation marker."""
-    has_closed_marker = _BUILTIN_ANY(
-        marker is not None
-        for marker in (
-            node.spill_count,
-            node.simple_sum,
-            node.closed_group,
-            node.composite_count_sum,
-            node.native_fixed_i64_group,
-            node.arrow_i64_sum,
-            node.numpy_group,
-            node.native_pair_i64_expr_sum,
-            node.native_i64_sum,
-            node.native_record_i64_sum,
-        )
-    )
-    if not has_closed_marker:
-        return True
-    program = node.aggregations.collectors
-    return collector_fast_path_is_live(
-        program
-    ) and _retained_aggregations_are_live(program.layout.collectors)
-
-
-def _global_aggregations_are_live(node: GlobalAggregatePhysicalNode) -> bool:
-    """Revalidate collectors before any retained global shortcut can consume input."""
-    has_closed_marker = _BUILTIN_ANY(
-        marker is not None
-        for marker in (
-            node.exact_count_name,
-            node.arrow_count_name,
-            node.arrow_i64_sum,
-            node.numpy_global,
-            node.native_multi_i64,
-            node.native_record_i64_sum,
-        )
-    )
-    if not has_closed_marker:
-        return True
-    program = node.aggregations.collectors
-    return collector_fast_path_is_live(
-        program
-    ) and _retained_aggregations_are_live(program.layout.collectors)
-
-
-def _without_group_aggregation_specializations(
-    node: GroupAggregatePhysicalNode,
-) -> GroupAggregatePhysicalNode:
-    """Retain compiled keys and collectors while removing stale aggregation shortcuts."""
-    return replace(
-        node,
-        spill_count=None,
-        simple_sum=None,
-        closed_group=None,
-        composite_count_sum=None,
-        native_fixed_i64_group=None,
-        arrow_i64_sum=None,
-        numpy_group=None,
-        native_pair_i64_expr_sum=None,
-        native_i64_sum=None,
-        native_record_i64_sum=None,
-    )
-
-
-def _revalidated_group_node(
-    node: GroupAggregatePhysicalNode,
-) -> GroupAggregatePhysicalNode:
-    """Return the original node or its generic-collector fallback after one guard."""
-    if _group_aggregations_are_live(node):
-        return node
-    return _without_group_aggregation_specializations(node)
 
 
 def _native_multi_group_timer_active() -> bool:
@@ -315,9 +221,7 @@ def _native_standard_namedtuple_record_adapter(
         _CANONICAL_RECORD_CONTINUATIONS,
         _RECORD_GLOBALS,
     )
-    return (
-        fallback if adapter is None else cast(Callable[[Any], dict[str, Any]], adapter)
-    )
+    return fallback if adapter is None else cast(Callable[[Any], dict[str, Any]], adapter)
 
 
 def _observed_callable_join_record_types(
@@ -345,9 +249,7 @@ def _observed_callable_join_record_types(
         row_type = type(row)
         if row_type is dict:
             continue
-        mapping_mro = (
-            None if row_type is MappingProxyType else _direct_mapping_mro(row_type)
-        )
+        mapping_mro = None if row_type is MappingProxyType else _direct_mapping_mro(row_type)
         if row_type is not MappingProxyType and mapping_mro is None:
             if not allow_namedtuple or not _standard_namedtuple_record_type(row_type):
                 return None
@@ -389,8 +291,7 @@ def _try_native_hashable_record_join(
         for row_type, mapping_mro in record_capabilities
     )
     if require_non_dict and (
-        not record_types
-        or any(type(row) is dict for rows in (left, right) for row in rows)
+        not record_types or any(type(row) is dict for rows in (left, right) for row in rows)
     ):
         # The canonical direct-field executor can traverse exact dictionaries without
         # rehashing protocol-sensitive field-name subclasses. The broader callable ABI cannot
@@ -413,9 +314,7 @@ def _try_native_hashable_record_join(
         | tuple[type[dict[Any, Any]], Callable[[Any], dict[str, Any]]]
     )
     if requires_record_adapter:
-        record_adapter = (
-            _make_standard_namedtuple_record_adapter(record_types) or _as_record
-        )
+        record_adapter = _make_standard_namedtuple_record_adapter(record_types) or _as_record
         if record_adapter is not _as_record:
             record_adapter = _native_standard_namedtuple_record_adapter(
                 native_module,
@@ -525,21 +424,13 @@ def try_native_pair_aggregations(
     kinds: tuple[str, ...],
 ) -> dict[Any, dict[str, Any]] | None:
     """Aggregate guarded whole-value lanes without opening a direct pair source."""
-    if (
-        plan.engine != "auto"
-        or not aggregations
-        or not isinstance(plan.root, SourceNode)
-    ):
+    if plan.engine != "auto" or not aggregations or not isinstance(plan.root, SourceNode):
         return None
 
     source = plan.root.source
     capabilities = source.capabilities
     rows = source.native_data
-    if (
-        not capabilities.reiterable
-        or not capabilities.ordered
-        or type(rows) not in (list, tuple)
-    ):
+    if not capabilities.reiterable or not capabilities.ordered or type(rows) not in (list, tuple):
         return None
 
     try:
@@ -600,18 +491,14 @@ def try_native_record_join(plan: PhysicalPlan) -> list[dict[str, Any]] | None:
     if not isinstance(root, JoinPhysicalNode):
         return None
     if plan.terminal.name != "list" or plan.engine != "auto":
-        _record_native_join_fallback(
-            plan, "native join requires an automatic list terminal"
-        )
+        _record_native_join_fallback(plan, "native join requires an automatic list terminal")
         return None
     if (
         root.native_direct_fields is None
         and not root.native_callable_unique
         and not root.native_callable_many
     ):
-        _record_native_join_fallback(
-            plan, "join plan has no eligible native record specialization"
-        )
+        _record_native_join_fallback(plan, "join plan has no eligible native record specialization")
         return None
     if (
         not isinstance(root.left, SourcePhysicalNode)
@@ -619,9 +506,7 @@ def try_native_record_join(plan: PhysicalPlan) -> list[dict[str, Any]] | None:
         or not root.left.source.capabilities.reiterable
         or not root.right.source.capabilities.reiterable
     ):
-        _record_native_join_fallback(
-            plan, "native join requires two reiterable leaf sources"
-        )
+        _record_native_join_fallback(plan, "native join requires two reiterable leaf sources")
         return None
     left = root.left.source.native_data
     right = root.right.source.native_data
@@ -692,9 +577,6 @@ def _try_direct_python_group_list(
     if node.partitions is not None or not isinstance(node.input, SourcePhysicalNode):
         return None
     values = node.input.source.open()
-    # Opening a custom source may replace a retained Aggregator lifecycle before
-    # its first state is created.
-    node = _revalidated_group_node(node)
     return list(_execute_python_group_values(values, node))
 
 
@@ -711,12 +593,18 @@ def try_direct_group_list(
     root = plan.root
     if plan.terminal.name != "list" or not isinstance(root, GroupAggregatePhysicalNode):
         return None, plan
-    revalidated_root = _revalidated_group_node(root)
-    if revalidated_root is not root:
-        return None, replace(plan, root=revalidated_root)
+    if root.adaptive_group is not None:
+        supported, estimate = _adaptive_group_source_estimate(root)
+        if supported:
+            with QueryRuntime(plan.limits) as runtime:
+                runtime.memory.refresh()
+                use_adaptive = estimate is None or estimate > runtime.memory.available_bytes
+            if use_adaptive:
+                return None, plan
     has_backend_marker = not (
         root.composite_count_sum is None
         and root.arrow_i64_sum is None
+        and root.adaptive_group is None
         and root.numpy_group is None
         and root.native_pair_i64_expr_sum is None
         and root.native_i64_sum is None
@@ -726,6 +614,22 @@ def try_direct_group_list(
     if plan.engine != "auto" or not has_backend_marker:
         return _try_direct_python_group_list(root), plan
 
+    from fpstreams.engine.execution.relational.arrow_group import (
+        _try_arrow_float_group_aggregate,
+    )
+
+    with QueryRuntime(plan.limits) as runtime:
+        float_rows = _try_arrow_float_group_aggregate(root, runtime)
+    if float_rows is not None:
+        from fpstreams.engine.runtime.report import _record_direct_strategy
+
+        _record_direct_strategy(
+            plan,
+            "arrow_direct",
+            "retained Arrow float lanes used sequential native reduction states",
+        )
+        return float_rows, plan
+
     group_rows = _try_arrow_group_sum(root)
     numpy_direct = False
     rust_direct = False
@@ -733,7 +637,6 @@ def try_direct_group_list(
         group_rows = _numpy_group_aggregate(
             root,
             chunk_rows=_NUMPY_GROUP_CHUNK_ROWS,
-            aggregations_validated=True,
         )
         numpy_direct = group_rows is not None
     if group_rows is None:
@@ -782,11 +685,19 @@ def try_direct_global_list(
             not isinstance(root.arrow_i64_sum, ArrowGlobalAggregateSpec)
             and root.numpy_global is None
         )
-        or not _global_aggregations_are_live(root)
     ):
         return None, plan
     fallback_plan = plan
     if isinstance(root.arrow_i64_sum, ArrowGlobalAggregateSpec):
+        input_node = root.input
+        if isinstance(input_node, PipelinePhysicalNode):
+            input_node = input_node.input
+        if (
+            isinstance(input_node, SourcePhysicalNode)
+            and isinstance(input_node.source.native_data, ArrowBatchSource)
+            and input_node.source.native_data.kind == "parquet"
+        ):
+            return None, plan
         result = _try_arrow_global_reduction(root, plan)
         if result is not None:
             return [result], plan
@@ -797,7 +708,6 @@ def try_direct_global_list(
     result = _numpy_global_aggregate(
         root,
         chunk_rows=_NUMPY_GLOBAL_CHUNK_ROWS,
-        aggregations_validated=True,
     )
     if result is not None:
         from fpstreams.engine.runtime.report import _record_direct_strategy
@@ -817,10 +727,6 @@ def _execute_global_aggregate(
     outer_plan: PhysicalPlan | None,
 ) -> Iterator[Any]:
     """Execute the existing global aggregate routes with their generator lifetimes."""
-    if not _global_aggregations_are_live(root):
-        values = execute_relational(root.input, runtime)
-        yield run_collector_program(values, root.aggregations.collectors)
-        return
     exact_count = _try_exact_global_count(root)
     if exact_count is not None:
         yield exact_count
@@ -836,7 +742,6 @@ def _execute_global_aggregate(
                 numpy_reduction = _numpy_global_aggregate(
                     root,
                     chunk_rows=_NUMPY_GLOBAL_CHUNK_ROWS,
-                    aggregations_validated=True,
                 )
                 if numpy_reduction is not None:
                     from fpstreams.engine.runtime.report import _record_direct_strategy
@@ -854,9 +759,7 @@ def _execute_global_aggregate(
                     )
                     if native_reduction is None:
                         native_reduction = _try_native_record_global_sum(root)
-                        native_reason = (
-                            "one retained exact-record i64 field was reduced in Rust"
-                        )
+                        native_reason = "one retained exact-record i64 field was reduced in Rust"
                     if native_reduction is not None:
                         from fpstreams.engine.runtime.report import (
                             _record_direct_strategy,
@@ -870,9 +773,7 @@ def _execute_global_aggregate(
                         yield native_reduction
                     else:
                         values = execute_relational(root.input, runtime)
-                        yield run_collector_program(
-                            values, root.aggregations.collectors
-                        )
+                        yield run_collector_program(values, root.aggregations.collectors)
     return
 
 
@@ -895,9 +796,7 @@ def _one_shot_source_ids(root: PhysicalRelNode) -> set[int]:
             ),
         ):
             pending.append(node.input)
-        elif isinstance(
-            node, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)
-        ):
+        elif isinstance(node, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)):
             pending.extend((node.left, node.right))
         else:
             raise TypeError(f"unsupported physical relation: {type(node).__name__}")
@@ -939,9 +838,7 @@ def _prepare_sorted_branch(
         )
         owners[id(iterator)] = owned
         return replace(root, source=Source.defer(lambda: owned))
-    if isinstance(
-        root, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)
-    ):
+    if isinstance(root, (JoinPhysicalNode, MergeSortedPhysicalNode, SortedJoinPhysicalNode)):
         return replace(
             root,
             left=_prepare_sorted_branch(root.left, owners),
@@ -1004,9 +901,7 @@ def execute_relational(
     if isinstance(root, PipelinePhysicalNode):
         source = _pipeline_source(root.input, runtime)
         yield from execute(
-            Pipeline(
-                source, _physical_operations(root.stages), root.engine, root.parallel
-            ),
+            Pipeline(source, _physical_operations(root.stages), root.engine, root.parallel),
             runtime=runtime,
         )
         return
@@ -1036,9 +931,7 @@ def execute_relational(
         from fpstreams.engine.execution.pipelines.sorted_streams import join_sorted_rows
         from fpstreams.engine.runtime.report import _record_direct_strategy
 
-        _record_direct_strategy(
-            outer_plan, "python_sorted_join", "explicit sorted join execution"
-        )
+        _record_direct_strategy(outer_plan, "python_sorted_join", "explicit sorted join execution")
 
         with _sorted_pair_sources(root.left, root.right, runtime) as (
             left_source,
@@ -1106,8 +999,319 @@ def _execute_python_group_values(
     values: Iterator[Any],
     node: GroupAggregatePhysicalNode,
 ) -> Iterator[dict[str, Any]]:
-    """Return the lazy collector iterator after the source-open mutation boundary."""
+    """Return the lazy collector iterator for the canonical Python group path."""
     return _execute_authoritative_group(values, node)
+
+
+def _adaptive_group_source_estimate(
+    node: GroupAggregatePhysicalNode,
+) -> tuple[bool, int | None]:
+    """Admit typed primitive sources with project-owned mergeable numeric lanes."""
+    spec = node.adaptive_group
+    if spec is None:
+        return False, None
+    input_node = node.input
+    if isinstance(input_node, PipelinePhysicalNode):
+        if input_node.field_sources is None:
+            return False, None
+        field_sources = dict(input_node.field_sources)
+        while isinstance(input_node, PipelinePhysicalNode):
+            input_node = input_node.input
+    elif isinstance(input_node, SourcePhysicalNode):
+        field_sources = {}
+    else:
+        return False, None
+
+    if not isinstance(input_node, SourcePhysicalNode):
+        return False, None
+    source = input_node.source.native_data
+    schema = source.resolve_schema() if isinstance(source, ArrowBatchSource) else None
+    if not field_sources:
+        from fpstreams.data.tabular.adapters.numpy import NumpyRowSource
+
+        if type(source) is NumpyRowSource:
+            field_sources = {name: name for name in source.columns}
+        elif schema is not None:
+            field_sources = {name: name for name in schema.names}
+        else:
+            return False, None
+
+    required_fields = (
+        *spec.key_fields,
+        *(lane.value_field for lane in spec.lanes if lane.value_field is not None),
+    )
+    if any(name not in field_sources for name in required_fields):
+        return False, None
+    if isinstance(source, ArrowBatchSource) and schema is not None:
+        pa_types = import_module("pyarrow").types
+        source_fields = tuple(field_sources[name] for name in required_fields)
+        indexes = tuple(schema.get_field_index(name) for name in source_fields)
+        if any(index < 0 for index in indexes):
+            return False, None
+        for field_name in spec.key_fields:
+            data_type = schema.field(field_sources[field_name]).type
+            if pa_types.is_dictionary(data_type):
+                data_type = data_type.value_type
+            if not (
+                pa_types.is_null(data_type)
+                or pa_types.is_boolean(data_type)
+                or pa_types.is_integer(data_type)
+                or pa_types.is_string(data_type)
+                or pa_types.is_large_string(data_type)
+                or pa_types.is_binary(data_type)
+                or pa_types.is_large_binary(data_type)
+            ):
+                return False, None
+        for lane in spec.lanes:
+            if lane.kind not in {"sum", "min", "max", "mean", "variance", "std"}:
+                continue
+            if lane.value_field is None:
+                return False, None
+            field = schema.field(field_sources[lane.value_field])
+            if field.nullable and source.kind == "reader":
+                return False, None
+            integer_lane = pa_types.is_integer(field.type)
+            float_lane = pa_types.is_floating(field.type) and lane.kind in {
+                "sum",
+                "mean",
+                "variance",
+                "std",
+            }
+            if not (integer_lane or float_lane):
+                return False, None
+        row_count = input_node.source.current_exact_size()
+        key_types = tuple(schema.field(field_sources[name]).type for name in spec.key_fields)
+        key_types = tuple(
+            data_type.value_type if pa_types.is_dictionary(data_type) else data_type
+            for data_type in key_types
+        )
+        variable_width = any(
+            pa_types.is_string(data_type)
+            or pa_types.is_large_string(data_type)
+            or pa_types.is_binary(data_type)
+            or pa_types.is_large_binary(data_type)
+            for data_type in key_types
+        )
+        if row_count is None or (source.materialized_data is None and variable_width):
+            return True, None
+        source_bytes = (
+            sum(source.materialized_data.column(index).nbytes for index in set(indexes))
+            if source.materialized_data is not None
+            else 0
+        )
+        state_bytes_per_row = 512 + len(spec.key_fields) * 96 + len(spec.lanes) * 96
+        return True, row_count * state_bytes_per_row + source_bytes
+    from fpstreams.data.tabular.adapters.numpy import NumpyRowSource
+
+    supported = bool(
+        type(source) is NumpyRowSource
+        and source.array.dtype.kind in "biu"
+        and all(name in source.columns for name in field_sources.values())
+    )
+    if not supported:
+        return False, None
+    state_bytes_per_row = 512 + len(spec.key_fields) * 96 + len(spec.lanes) * 96
+    return True, len(source) * state_bytes_per_row + source.array.nbytes
+
+
+def _adaptive_group_required(node: GroupAggregatePhysicalNode, runtime: QueryRuntime) -> bool:
+    runtime.memory.refresh()
+    supported, estimate = _adaptive_group_source_estimate(node)
+    return supported and (estimate is None or estimate > runtime.memory.available_bytes)
+
+
+def _adaptive_arrow_group_rows(
+    node: GroupAggregatePhysicalNode,
+    spec: AdaptiveGroupSpec,
+    runtime: QueryRuntime,
+    source_node: SourcePhysicalNode,
+    prefix: Any | None = None,
+    operations: tuple[Any, ...] = (),
+) -> Iterator[tuple[Any, ...]]:
+    """Feed adaptive groups from bounded Arrow columns and structured prefixes."""
+    fields = tuple(
+        dict.fromkeys(
+            (
+                *spec.key_fields,
+                *(lane.value_field for lane in spec.lanes if lane.value_field is not None),
+            )
+        )
+    )
+    source = source_node.source.open_native(ArrowBatchSource)
+    if prefix is None:
+        batches = source.open_batches(columns=fields)
+    else:
+        from fpstreams.engine.execution.arrow import (
+            _projection_scan_columns,
+            _scan_equality,
+            _scan_range_predicate,
+            execute_arrow_columnar_batch,
+        )
+        from fpstreams.engine.execution.pipelines.sync import execute_operations
+        from fpstreams.engine.planning.backends.arrow import _projection_is_current
+        from fpstreams.engine.planning.backends.arrow.source import batch_to_rows
+
+        scan_columns = _projection_scan_columns(prefix, descriptor=source)
+        batches = source.open_batches(
+            columns=scan_columns,
+            projection_check=lambda: _projection_is_current(prefix),
+            equality=_scan_equality(prefix) if source.kind == "parquet" else None,
+            range_predicate=(_scan_range_predicate(prefix) if source.kind == "parquet" else None),
+        )
+    with closing_iterators((batches,)):
+        for batch in batches:
+            if not batch.num_rows:
+                continue
+            if prefix is not None:
+                transformed = execute_arrow_columnar_batch(batch, prefix)
+                if transformed is None:
+                    yield from (
+                        tuple(row[name] for name in fields)
+                        for row in execute_operations(
+                            iter(batch_to_rows(batch)), operations, runtime=runtime
+                        )
+                    )
+                    continue
+                batch = transformed
+            offset = 0
+            row_bytes = max(1, batch.nbytes // batch.num_rows)
+            while offset < batch.num_rows:
+                runtime.memory.refresh()
+                per_row = row_bytes * 2 + 64 * len(fields)
+                rows = max(1, (runtime.memory.available_bytes - 4 * 1024) // per_row)
+                current = batch.slice(offset, min(rows, batch.num_rows - offset))
+                workspace = max(
+                    1024,
+                    current.nbytes * 2 + current.num_rows * 64 * len(fields),
+                )
+                if not runtime.memory.reserve(workspace):
+                    raise BufferLimitError(
+                        "adaptive Arrow group batch exceeds available query memory "
+                        f"{runtime.memory.available_bytes}; estimated={workspace}"
+                    )
+                runtime.memory.account(workspace, reclaimable=True)
+                column_values: tuple[list[Any], ...] = ()
+                try:
+                    indexes = tuple(current.schema.get_field_index(name) for name in fields)
+                    column_values = tuple(current.column(index).to_pylist() for index in indexes)
+                    yield from zip(*column_values, strict=True)
+                finally:
+                    column_values = ()
+                    runtime.memory.release(workspace, reclaimable=True)
+                    runtime.memory.return_reservation(workspace)
+                offset += current.num_rows
+
+
+def _adaptive_arrow_group_partials(
+    node: GroupAggregatePhysicalNode,
+    spec: AdaptiveGroupSpec,
+    runtime: QueryRuntime,
+) -> Iterator[dict[str, Any]] | None:
+    """Feed the adaptive owner bounded Arrow count/sum partials for direct sources."""
+    if (
+        not isinstance(node.input, SourcePhysicalNode)
+        or len(node.key_names) != 1
+        or not isinstance(node.arrow_i64_sum, ArrowGroupAggregateSpec)
+        or not spec.lanes
+        or any(lane.kind not in {"count", "sum"} for lane in spec.lanes)
+    ):
+        return None
+    source_node = node.input
+    descriptor = source_node.source.native_data
+    if not isinstance(descriptor, ArrowBatchSource):
+        return None
+    schema = descriptor.resolve_schema()
+    if schema is None:
+        return None
+    pa = import_module("pyarrow")
+    types = pa.types
+    arrow_spec = node.arrow_i64_sum
+    key_index = schema.get_field_index(arrow_spec.key_field)
+    if key_index < 0:
+        return None
+    key_type = schema.field(key_index).type
+    if types.is_dictionary(key_type):
+        key_type = key_type.value_type
+    if not (
+        types.is_null(key_type)
+        or types.is_boolean(key_type)
+        or types.is_integer(key_type)
+        or types.is_string(key_type)
+        or types.is_large_string(key_type)
+        or types.is_binary(key_type)
+        or types.is_large_binary(key_type)
+    ):
+        return None
+    for lane in arrow_spec.lanes:
+        if lane.kind == "sum" and (
+            lane.value_field is None
+            or schema.get_field_index(lane.value_field) < 0
+            or not types.is_int64(schema.field(lane.value_field).type)
+        ):
+            return None
+
+    fields = tuple(
+        dict.fromkeys(
+            (
+                arrow_spec.key_field,
+                *(lane.value_field for lane in arrow_spec.lanes if lane.value_field is not None),
+            )
+        )
+    )
+    pa_compute = import_module("pyarrow.compute")
+    from fpstreams.engine.execution.relational.arrow_group import (
+        _try_arrow_retained_group_aggregate,
+    )
+    from fpstreams.engine.planning.backends.arrow.source import batch_to_rows
+
+    def partial_rows() -> Iterator[dict[str, Any]]:
+        batches = descriptor.open_batches(columns=fields)
+        with closing_iterators((batches,)):
+            for batch in batches:
+                offset = 0
+                while offset < batch.num_rows:
+                    runtime.memory.refresh()
+                    row_bytes = max(1, batch.nbytes // batch.num_rows)
+                    per_row = row_bytes * 2 + 512 + 96 * len(arrow_spec.lanes)
+                    rows = max(1, runtime.memory.available_bytes // (2 * per_row))
+                    current = batch.slice(offset, min(rows, batch.num_rows - offset))
+                    workspace = max(
+                        4 * 1024,
+                        current.nbytes * 2 + current.num_rows * (512 + 96 * len(arrow_spec.lanes)),
+                    )
+                    if not runtime.memory.reserve(workspace):
+                        raise BufferLimitError(
+                            "adaptive Arrow group batch exceeds available query memory "
+                            f"{runtime.memory.available_bytes}; estimated={workspace}"
+                        )
+                    runtime.memory.account(workspace, reclaimable=True)
+                    try:
+                        partials = _try_arrow_retained_group_aggregate(
+                            current,
+                            arrow_spec,
+                            node.key_names[0],
+                            pa,
+                            pa_compute,
+                        )
+                        if partials is not None:
+                            yield from partials
+                        else:
+                            for row in batch_to_rows(current):
+                                yield {
+                                    node.key_names[0]: row[arrow_spec.key_field],
+                                    **{
+                                        lane.output_name: (
+                                            1 if lane.value_field is None else row[lane.value_field]
+                                        )
+                                        for lane in arrow_spec.lanes
+                                    },
+                                }
+                    finally:
+                        runtime.memory.release(workspace, reclaimable=True)
+                        runtime.memory.return_reservation(workspace)
+                    offset += current.num_rows
+
+    return partial_rows()
 
 
 def _execute_group_aggregate(
@@ -1116,7 +1320,150 @@ def _execute_group_aggregate(
     outer_plan: PhysicalPlan | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Aggregate first-seen groups directly from a physical branch iterator."""
-    node = _revalidated_group_node(node)
+    spec = node.adaptive_group
+    from fpstreams.engine.execution.relational.arrow_group import (
+        _try_arrow_float_group_aggregate,
+    )
+
+    float_rows = _try_arrow_float_group_aggregate(node, runtime)
+    if float_rows is not None:
+        from fpstreams.engine.runtime.report import _record_direct_strategy
+
+        _record_direct_strategy(
+            outer_plan,
+            "arrow_direct",
+            "retained Arrow float lanes used sequential native reduction states",
+        )
+        yield from float_rows
+        return
+    if node.partitions is None and spec is not None and _adaptive_group_required(node, runtime):
+        from fpstreams.engine.runtime.report import _record_direct_strategy
+
+        partials = _adaptive_arrow_group_partials(node, spec, runtime)
+        if partials is not None:
+            partial_lanes = tuple(
+                (lane.output_name, "sum", itemgetter(lane.output_name), lane.ddof)
+                for lane in spec.lanes
+            )
+            _record_direct_strategy(
+                outer_plan,
+                "arrow_adaptive_group",
+                "bounded Arrow count/sum partials merge into QueryMemory-owned group state",
+            )
+            yield from adaptive_group_aggregate(
+                partials,
+                key_names=node.key_names,
+                key_selectors=(itemgetter(node.key_names[0]),),
+                lanes=partial_lanes,
+                tempdir=node.tempdir,
+                runtime=runtime,
+            )
+            return
+
+        _record_direct_strategy(
+            outer_plan,
+            "python_adaptive_group",
+            "typed primitive keys and built-in numeric lanes use QueryMemory and "
+            "external partitions when needed",
+        )
+        arrow_input = node.input
+        arrow_source_node = (
+            arrow_input
+            if isinstance(arrow_input, SourcePhysicalNode)
+            else arrow_input.input
+            if isinstance(arrow_input, PipelinePhysicalNode)
+            and isinstance(arrow_input.input, SourcePhysicalNode)
+            else None
+        )
+        arrow_source = None if arrow_source_node is None else arrow_source_node.source.native_data
+        arrow_prefix = None
+        arrow_operations: tuple[Any, ...] = ()
+        if (
+            isinstance(arrow_source, ArrowBatchSource)
+            and isinstance(arrow_source_node, SourcePhysicalNode)
+            and isinstance(arrow_input, PipelinePhysicalNode)
+        ):
+            from fpstreams.engine.execution.relational.arrow_source import (
+                planning_operations,
+            )
+            from fpstreams.engine.planning.backends.arrow import (
+                plan_arrow_table_prefix,
+            )
+
+            planned_operations = planning_operations(arrow_input.stages)
+            if planned_operations is None:
+                arrow_source = None
+            else:
+                arrow_operations = planned_operations
+            if arrow_source is not None and arrow_operations:
+                pipeline = Pipeline(
+                    arrow_source_node.source,
+                    arrow_operations,
+                    arrow_input.engine,
+                    arrow_input.parallel,
+                )
+                arrow_prefix = plan_arrow_table_prefix(pipeline)
+                if arrow_prefix is None or arrow_prefix.operation_count != len(arrow_operations):
+                    arrow_source = None
+        key_selectors: tuple[Callable[[Any], Any], ...]
+        lane_selectors: tuple[tuple[str, str, Callable[[Any], Any] | None, int], ...]
+        if isinstance(arrow_source, ArrowBatchSource) and isinstance(
+            arrow_source_node, SourcePhysicalNode
+        ):
+            values = _adaptive_arrow_group_rows(
+                node,
+                spec,
+                runtime,
+                arrow_source_node,
+                arrow_prefix,
+                arrow_operations,
+            )
+            indexes = {
+                name: index
+                for index, name in enumerate(
+                    dict.fromkeys(
+                        (
+                            *spec.key_fields,
+                            *(
+                                lane.value_field
+                                for lane in spec.lanes
+                                if lane.value_field is not None
+                            ),
+                        )
+                    )
+                )
+            }
+            key_selectors = tuple(itemgetter(indexes[name]) for name in spec.key_fields)
+            lane_selectors = tuple(
+                (
+                    lane.output_name,
+                    lane.kind,
+                    None if lane.value_field is None else itemgetter(indexes[lane.value_field]),
+                    lane.ddof,
+                )
+                for lane in spec.lanes
+            )
+        else:
+            values = execute_relational(node.input, runtime)
+            key_selectors = node.keys
+            lane_selectors = tuple(
+                (
+                    lane.output_name,
+                    lane.kind,
+                    None if lane.value_field is None else compile_selector(lane.value_field),
+                    lane.ddof,
+                )
+                for lane in spec.lanes
+            )
+        yield from adaptive_group_aggregate(
+            values,
+            key_names=node.key_names,
+            key_selectors=key_selectors,
+            lanes=lane_selectors,
+            tempdir=node.tempdir,
+            runtime=runtime,
+        )
+        return
     if node.partitions is not None:
         # This must run in the eager executor rather than only inside the spill
         # generator: Source.open() atomically claims a one-shot input.
@@ -1128,7 +1475,6 @@ def _execute_group_aggregate(
         group_rows = _numpy_group_aggregate(
             node,
             chunk_rows=_NUMPY_GROUP_CHUNK_ROWS,
-            aggregations_validated=True,
         )
         numpy_direct = group_rows is not None
     if group_rows is None:
@@ -1158,7 +1504,6 @@ def _execute_group_aggregate(
         if isinstance(node.input, SourcePhysicalNode)
         else execute_relational(node.input, runtime)
     )
-    node = _revalidated_group_node(node)
     items = tuple(
         zip(
             node.aggregations.collectors.layout.names,
@@ -1169,9 +1514,7 @@ def _execute_group_aggregate(
     if node.partitions is not None:
         spill_count = node.spill_count
         count_spec = (
-            (spill_count.key_field, spill_count.output_name)
-            if spill_count is not None
-            else None
+            (spill_count.key_field, spill_count.output_name) if spill_count is not None else None
         )
         yield from spilled_group_aggregate(
             values,
@@ -1240,11 +1583,7 @@ def _try_native_record_global_sum(
 ) -> dict[str, Any] | None:
     """Reduce one retained exact-record i64 field or leave it unopened for fallback."""
     spec = node.native_record_i64_sum
-    if (
-        spec is None
-        or not isinstance(node.input, SourcePhysicalNode)
-        or _native_execution_unsafe()
-    ):
+    if spec is None or not isinstance(node.input, SourcePhysicalNode) or _native_execution_unsafe():
         return None
     source = node.input.source.native_data
     if type(source) not in (list, tuple):
@@ -1291,9 +1630,7 @@ def _try_native_global_i64_aggregate(
     except ImportError:
         return None
     kernel_name = (
-        "global_multi_i64_rows"
-        if spec.row_kind == "tuple"
-        else "global_multi_i64_dict_rows"
+        "global_multi_i64_rows" if spec.row_kind == "tuple" else "global_multi_i64_dict_rows"
     )
     kernel = _BUILTIN_GETATTR(_native, kernel_name, None)
     if not _BUILTIN_CALLABLE(kernel):
@@ -1313,10 +1650,7 @@ def _try_native_global_i64_aggregate(
 
 def _try_arrow_global_count(node: GlobalAggregatePhysicalNode) -> dict[str, Any] | None:
     """Count one guarded direct Arrow source or complete table-safe prefix."""
-    if (
-        node.arrow_count_name is None
-        or _native_execution_unsafe()
-    ):
+    if node.arrow_count_name is None or _native_execution_unsafe():
         return None
     return _try_arrow_global_count_impl(node)
 
@@ -1326,11 +1660,11 @@ def _try_arrow_global_reduction(
     outer_plan: PhysicalPlan | None = None,
 ) -> dict[str, Any] | None:
     """Reduce proven Arrow lanes without materializing their input rows."""
-    if (
-        node.arrow_i64_sum is None
-        or _native_execution_unsafe()
-    ):
+    if node.arrow_i64_sum is None or _native_execution_unsafe():
         return None
+    return _try_arrow_global_reduction_impl(node, outer_plan)
+
+
 def _retained_native_group_source(
     node: GroupAggregatePhysicalNode,
 ) -> list[Any] | tuple[Any, ...] | None:
@@ -1375,18 +1709,13 @@ def _composite_group_keys_are_live(
     node: GroupAggregatePhysicalNode, spec: CompositeCountSumSpec
 ) -> bool:
     """Prove both generated index selectors and their query-bound composition."""
-    if (
-        len(node.keys) != 2
-        or not _group_selector_matches_template(
-            node.select_key, _CANONICAL_GROUP_PAIR_SELECTOR
-        )
+    if len(node.keys) != 2 or not _group_selector_matches_template(
+        node.select_key, _CANONICAL_GROUP_PAIR_SELECTOR
     ):
         return False
     pair = cast(FunctionType, node.select_key)
     try:
-        first, second, selectors = (
-            cell.cell_contents for cell in pair.__closure__ or ()
-        )
+        first, second, selectors = (cell.cell_contents for cell in pair.__closure__ or ())
         if (
             _BUILTIN_TYPE(first) is not _BUILTIN_INT
             or _BUILTIN_TYPE(second) is not _BUILTIN_INT
@@ -1395,9 +1724,7 @@ def _composite_group_keys_are_live(
         ):
             return False
         for function, index in zip(node.keys, spec.key_selectors, strict=True):
-            if not _group_selector_matches_template(
-                function, _CANONICAL_GROUP_INDEX_SELECTOR
-            ):
+            if not _group_selector_matches_template(function, _CANONICAL_GROUP_INDEX_SELECTOR):
                 return False
             (cell,) = cast(FunctionType, function).__closure__ or ()
             captured = cell.cell_contents
@@ -1425,8 +1752,6 @@ def _try_native_group_sum(
         NativeGroupHooks(
             _native_execution_unsafe,
             _retained_native_group_source,
-            _collector_lifecycle_is_static,
             _composite_group_keys_are_live,
-            _pair_i64_expr_environment_is_pristine,
         ),
     )

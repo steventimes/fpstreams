@@ -9,14 +9,14 @@ execution must create a fresh iterable. Besides ordinary iterables,
 `flow(source)` retains supported PyArrow, pandas, Polars, Arrow C stream, and
 dataframe-interchange inputs.
 
-`chunk(size, strict=True)` (2.5.0) rejects an incomplete final batch when
+`chunk(size, strict=True)` rejects an incomplete final batch when
 the flow reaches it. The default continues to emit a shorter final batch.
 `batch` is an alias; `AsyncFlow.chunk` provides the same option.
 In strict mode, the short tail has already been read when `ValueError` is
 raised; it is not emitted. To inspect a short tail yourself, use the default
 mode and check the tuple length. Stopping before that tail does not validate it.
 
-In the 2.5.0 source, `map_parallel` and `parallel` normalize non-`None`
+`map_parallel` and `parallel` normalize non-`None`
 `workers` and `buffer` values
 with the integer `__index__` protocol when configuring the flow, before opening
 its source. Values must be positive. Floating-point values, including NaN and
@@ -24,7 +24,7 @@ infinity, raise `TypeError`.
 
 ## Consumption, batching, and cleanup
 
-In the 2.5.0 Python uniqueness path, `distinct` and `distinct_by` also
+In the Python uniqueness path, `distinct` and `distinct_by` also
 compare hashable keys with previously seen unhashable keys, and vice versa.
 The first accepted equal key wins. Mixed categories can invoke additional
 equality callbacks and propagate their errors. State retains distinct keys;
@@ -34,6 +34,19 @@ comparison rules remain unchanged. For a new hashable key, each previously
 accepted unhashable key is compared as `seen == key`; for a new unhashable key,
 accepted hashable keys are compared as `key == seen` in encounter order.
 
+For exact built-in `bool`, `int`, `str`, `bytes`, or `None` keys, `unique()`
+uses an adaptive exact membership path when a retained sequence is estimated to
+exceed the query budget. A direct field selector over a supported Arrow or
+NumPy source can use the same path after the planner establishes that field's
+primitive domain. The path emits each first representative as soon as it is
+seen. It begins with in-memory keys and transfers them to a query-owned SQLite
+membership table when the working-memory reservation cannot grow; later input
+continues through the same iterator. Mixed `bool` / `int` keys retain Python's
+equal-key behavior. SQLite stores tagged, canonical key bytes, not serialized
+rows. Arbitrary Python objects, float keys, and opaque selectors remain on the
+ordinary Python path because their equality, hashing, or object semantics are
+not represented by this encoding.
+
 `group_runs` emits each contiguous group as a complete tuple. To detect a
 group boundary, it reads the first item of the next group and computes its key
 before emitting the previous group. If that key computation fails, the previous
@@ -41,12 +54,12 @@ group has not yet been emitted. It holds the whole current group in memory;
 the tuple contains the original item references, without deep copies. An
 infinite run with no key change cannot produce a completed group.
 
-In the 2.5.0 source, `concat` opens each additional source only when it
+`concat` opens each additional source only when it
 reaches it and closes an opened iterator on completion or early exit. Passing
 the same one-shot iterator as the input and as an additional source does not
 give the additional source a second ownership of that iterator.
 
-In the 2.5.0 Python grouping path, `reduce_by` and `frequencies`
+In the Python grouping path, `reduce_by` and `frequencies`
 propagate errors raised by a key's custom hash or equality operation unchanged.
 An unhashable key raises `TypeError`.
 
@@ -151,6 +164,16 @@ initial value, the first element is the accumulator; an empty flow raises
 `EmptyFlowError`. With an initial value, an empty flow returns that exact object.
 The callback must accept its own previous result as the next accumulator.
 
+`reduce_partitioned(reducer, partition_size=...)` is a separate explicit path
+for a `Reducer` whose declared associative merge and identity are valid. It
+steps each source partition in encounter order and merges adjacent partition
+states through a bounded frontier before calling the finisher once. It consumes
+the source once and accounts estimated reducer state through the query's
+`QueryMemory`; a state that grows beyond the available budget raises
+`BufferLimitError`. This method does not run callbacks concurrently. Floating
+point reducers must declare the rounding behavior of their merge operation;
+ordinary `reduce()` remains the strict left-to-right callback contract.
+
 The current declaration accepts `Callable[[Any, T], Any]` and returns `Any`,
 with or without an initial value. Runtime results can be more specific, but
 neither an ordinary lambda nor a named, annotated callback refines that public
@@ -240,16 +263,10 @@ A nullable accumulator must accept `None`; nested `Any`, such as `list[Any]`,
 still carries unknown element types. Neither should be relabelled as a more
 precise type without evidence.
 
-In a source checkout, `tests/typing/reduce_examples.py` contains the runnable
-examples, nullable and nested-`Any` cases, identity checks, and a runtime witness
-for the invalid callback. `tests/typing/reduce_invalid.py` contains marked expected
-static errors and must not be executed. From the checkout root, the unified
-`uv run python scripts/check_typing.py` command checks both example pairs with
-mypy. See the repository's CONTRIBUTING
-"Run the checks" section for setup and target selection. No optional data backend
-is needed to run the reduce examples.
+The declared callback types do not refine the accumulator type. Use the
+annotated result forms above when a caller needs a narrower static contract.
 
-## Statistical pipelines (2.5.0)
+## Statistical pipelines
 
 Use `collect(Collectors.statistics(...))` for one summary over the whole input,
 or `rolling_statistics(size, selector=..., ddof=0)` for one result per input item:
@@ -270,12 +287,11 @@ and a nonpositive size or negative `ddof` raises `ValueError` at construction.
 Non-real inputs raise `TypeError` during consumption; nonfinite rolling inputs
 raise `ValueError`. Each evaluation starts with fresh window state.
 
-See [shared and approximate statistics](collecting.md#shared-and-approximate-statistics-250)
+See [shared and approximate statistics](collecting.md#shared-and-approximate-statistics)
 for Collector input policies and optional sketches, and the
-[rolling recipe](../user-guide/analytics.md#rolling-numerical-statistics-250)
-for state bounds and rebuilding costs. These additions require the source version.
-
-## State-driven generation and mapping (2.4.0) {#state-driven-generation-and-mapping-unreleased}
+[rolling recipe](../user-guide/analytics.md#rolling-numerical-statistics)
+for state bounds and rebuilding costs.
+## State-driven generation and mapping {#state-driven-generation-and-mapping}
 
 `unfold` builds a source from state, while `map_accum` transforms an existing
 source with state. They use different tuple orders:
@@ -323,7 +339,7 @@ mutable state for each evaluation. The operation keeps the source's replay
 and cleanup rules and runs its state transitions sequentially even with
 parallel map defaults.
 
-## Reuse sliding-window aggregates (2.4.0) {#reuse-sliding-window-aggregates-unreleased}
+## Reuse sliding-window aggregates {#reuse-sliding-window-aggregates}
 
 `window_reduce(size, combine, step=1)` combines each count-based window without
 building a tuple and folding every overlapping value again:
@@ -361,7 +377,7 @@ take linear work in `size`. This does not provide DABA's worst-case constant
 operation bound. Small windows and windows without overlap may cost more than
 an ordinary fold; compare against `window(...).map(...)` for those workloads.
 
-## Reduce adjacent runs with a Collector (2.4.0) {#reduce-adjacent-runs-with-a-collector-unreleased}
+## Reduce adjacent runs with a Collector {#reduce-adjacent-runs-with-a-collector}
 
 `collapse(predicate, collector)` feeds each nonempty adjacent run into fresh
 [Collector](collecting.md) state. The predicate sees neighboring input items,
@@ -399,7 +415,7 @@ rewrite of buffered pipelines.
 
 The adjacent predicate and the state program add work as input arrives.
 When grouping by equal keys and the groups fit in memory, compare this overload
-with `group_runs(...).map(collector)`. Buffered execution can be faster.
+with `group_runs(...).map(collector)`. Choose based on whether the callback needs a complete group before it runs.
 
 Hooks follow the synchronous Collector protocol, including `done`. A finisher
 returning an awaitable emits that object as data. Collector `combine` and
@@ -548,7 +564,7 @@ Bounded reads remain lazy, and an identity `count()` returns the exact cardinali
       show_root_heading: true
       show_source: false
 
-## Merging sorted inputs {#merging-sorted-inputs-current-source}
+## Merging sorted inputs {#merging-sorted-inputs}
 
 `merge_sorted(other, key=None)` checks ascending keys while consuming two inputs.
 Keys must be exact int, str, bytes, or nonempty flat tuples with one fixed type
@@ -561,7 +577,7 @@ from fpstreams import flow
 assert flow([1, 3]).merge_sorted([1, 2]).to_list() == [1, 1, 2, 3]
 ```
 
-Added in 2.2.0. It uses Python in `auto` mode;
+It uses Python in `auto` mode;
 forcing native is unsupported. Iterator aliasing is rejected before the first
 pull, and both owned inputs are closed on errors or early termination. Nested
 merges keep one pair of cursors per merge; they are not a heap-based k-way merge.
@@ -572,7 +588,7 @@ composed branches, so a shared underlying iterator can be rejected before it is
 read. Each acquired iterator closes once, even if a branch never yields a row.
 An outer `take(0)` does not start this acquisition phase.
 
-## File exports {#file-exports-current-source}
+## File exports {#file-exports}
 
 `to_jsonl()` writes one JSON value per line, including scalars and records. Use
 `default` for custom serialization and `ensure_ascii` to control Unicode escaping.
@@ -581,5 +597,5 @@ The source is consumed once and the output is written incrementally.
 `to_csv()`, `to_json()`, and `to_jsonl()` accept `atomic=True` to preserve the old
 target until writing and source cleanup succeed. `if_exists="error"` requires
 atomic output and prevents overwriting a concurrently created target. See
-[atomic file output](io.md#atomic-flow-file-output-current-source) for examples
-and filesystem limits. These additions were introduced in 2.2.0.
+[atomic file output](io.md#atomic-flow-file-output) for examples
+and filesystem limits.

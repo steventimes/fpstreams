@@ -249,7 +249,7 @@ class ScanRightOp:
 
 @dataclass(frozen=True, slots=True)
 class SortOp:
-    """Globally sort input in memory or via bounded external runs when ``buffer_size`` is set."""
+    """Globally sort input within the runtime budget, optionally capped by run rows."""
 
     key: Callable[[Any], Any] | None
     reverse: bool

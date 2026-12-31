@@ -74,9 +74,7 @@ async def _execute_timeout(
     while True:
         pull = scope.create_task(_pull(source), role=TaskRole.SOURCE)
         timer_task = await timer.arm(operation.seconds)
-        done, _ = await asyncio.wait(
-            (pull, timer_task), return_when=asyncio.FIRST_COMPLETED
-        )
+        done, _ = await asyncio.wait((pull, timer_task), return_when=asyncio.FIRST_COMPLETED)
         if pull in done:
             await timer.cancel()
             try:

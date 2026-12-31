@@ -1,6 +1,6 @@
 # Execution reports
 
-## Static field dependencies (2.5.0)
+## Static field dependencies
 
 `Rows.explain().to_dict(include_field_dependencies=True)["field_dependencies"]` describes logical input fields
 without reading a row or evaluating a selector. It exports its own schema version,
@@ -34,7 +34,7 @@ Each export owns its expression-analysis cache, retaining only the most recent
 root. Field states share that cache within the export, including after an
 unknown transformation. Later exports analyze their current expressions again.
 
-## Plan dictionary reference (2.5.0)
+## Plan dictionary reference
 
 The synchronous Flow and Rows explanation objects share this method.
 `AsyncFlow.explain().to_dict()` keeps its existing signature and does not accept
@@ -68,7 +68,7 @@ same exception is propagated and no `ExecutionResult` is returned.
 
 `Flow.run_with_report()` accepts its reportable eager terminals and forwards
 additional positional and keyword arguments to the named method. `Rows` supports
-`to_list`, `count`, `first`, and `last`. Version 2.2.0 adds Pairs
+`to_list`, `count`, `first`, and `last`. adds Pairs
 reporting for `to_dict`, `group_values`, `collect_values`, and `aggregate_values`.
 For example:
 
@@ -96,7 +96,7 @@ iteration are not terminals for this API.
 | Tool | Information returned | Executes the input pipeline |
 | --- | --- | --- |
 | `explain(terminal=...).to_dict()` | Planned engines, stages, data movement, and static semantic `diagnostics` | No |
-| `run_with_report(terminal, ...)` | Terminal value, observed route, resource counts, and bounded events (events added in 2.4.0) | Yes, once |
+| `run_with_report(terminal, ...)` | Terminal value, observed route, resource counts, and bounded events | Yes, once |
 | `explain_reduction(collector)` | Collector declarations for combining partial states and reducer laws | No |
 
 Static `diagnostics` describe completion, ordering, and state risks in the plan.
@@ -115,9 +115,11 @@ its events does not call `explain()` or execute the query again.
 | `elapsed_ns` | Wall-clock nanoseconds spent inside the terminal call, including query cleanup |
 | `peak_owned_async_tasks` | Highest number of asyncio tasks owned by this query |
 | `peak_spill_files` | Highest number of spill files held open by this query |
-| `spill_bytes_written` | Cumulative framed spill bytes written by this query |
-| `events` | Immutable tuple containing the first 64 plan and route observations; 2.4.0 |
-| `events_truncated` | Whether further observations exceeded the 64-event limit; 2.4.0 |
+| `spill_bytes_written` | Cumulative bytes recorded by framed spill writers; excludes SQLite writes and does not measure physical disk I/O |
+| `retained_spill_bytes` | Current query-owned temporary-file bytes used for spill accounting and quota enforcement, including ExactDiskSet database files |
+| `peak_retained_spill_bytes` | High-water value of query-owned temporary-file byte accounting |
+| `events` | Immutable tuple containing the first 64 plan and route observations |
+| `events_truncated` | Whether further observations exceeded the 64-event limit |
 
 When comparing execution routes, check values, encounter order, source reads,
 and observable callback or error behavior. A pushed-down filter must retain
@@ -132,7 +134,11 @@ Resource counts cover tasks and spill files owned by the query. Use a system
 profiler to measure process RSS, CPU usage, or resources opened by application
 callbacks.
 
-## Metadata export (2.4.0) {#metadata-export-unreleased}
+Retained-byte metrics describe the library's temporary-file accounting.
+`spill_bytes_written` counts framed spill-writer records, not physical device
+writes; SQLite-backed ExactDiskSet I/O is outside that counter.
+
+## Metadata export {#metadata-export}
 
 Use `report.to_dict()` to copy an execution report into plain metadata for
 JSON storage or a caller-managed integration:
@@ -143,7 +149,7 @@ from fpstreams import flow
 
 observed = flow([1, 2, 3]).run_with_report("sum")
 metadata = observed.report.to_dict()
-assert metadata["schema_version"] == 1
+assert metadata["schema_version"] == 3
 assert metadata["kind"] == "fpstreams.execution_report"
 serialized = json.dumps(metadata)
 ```
@@ -184,10 +190,10 @@ kernel ran or identify which guard inside an adapter declined. The final
 
 `Pairs.aggregate_values()` also records a successful Rust shortcut. Child plans
 do not replace the outer route, and the report does not trace every kernel or
-fallback inside a compound query. The direct join route labels above were added
-in 2.2.0; version 2.1.0 records the outer plan for those shortcuts.
+fallback inside a compound query. The outer plan and direct route can therefore describe different layers of
+one query.
 
-For `frequencies()` on retained lists and tuples, version 2.2.0 records
+For `frequencies()` on retained lists and tuples, the report records
 `rust_direct` when native counting completes. If Python completes the count after
 a native prefix, it records `python_frequency`. The latter can include both
 native and Python work; it does not measure the time spent in each.
@@ -196,7 +202,7 @@ native plan uses iterator counting. Here `rust_direct` describes the counting
 terminal; it does not prove that every upstream step avoided Python fallback.
 Sequential linear `auto` plans with `frequencies(key=...)` also record
 `python_frequency`: the Python pipeline preserves key callbacks before later
-input reads. These labels were added in 2.2.0.
+input reads.
 
 Use the report with `explain()` and a profiler when investigating a particular
 backend. A `planned:*` value alone cannot establish which backend handled all
@@ -204,7 +210,7 @@ of the work. The route labels can also change with input shape, installed
 extensions, or fpstreams version; use them for diagnosis, not application
 control flow.
 
-## Plan and route events (2.4.0) {#plan-and-route-events-unreleased}
+## Plan and route events {#plan-and-route-events}
 
 `run_with_report()` collects bounded events from the existing plan and
 direct-route hooks. Read `report.events` when a compound query's outer report
@@ -267,4 +273,4 @@ Explicit sorted operations report `python_sorted_group`,
 `python_sorted_merge`, or `python_sorted_join` when the outer query executes that
 strategy. `explain()` describes a plan without executing it. Reports summarize
 an outer query; they do not trace every nested stage. These route names were added
-in 2.2.0.
+.

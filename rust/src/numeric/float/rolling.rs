@@ -25,7 +25,9 @@ impl RollingStatistics {
     #[new]
     fn new(size: usize, ddof: usize) -> PyResult<Self> {
         if size == 0 {
-            return Err(PyValueError::new_err("rolling statistics size must be positive"));
+            return Err(PyValueError::new_err(
+                "rolling statistics size must be positive",
+            ));
         }
         Ok(Self {
             size,
@@ -56,16 +58,11 @@ impl RollingStatistics {
         if repair || self.updates >= self.size || !self.m2.is_finite() {
             self.rebuild();
         }
-        let mean = (self.count != 0).then(
-            || (self.total + self.compensation) / (self.count as f64)
-        );
+        let mean =
+            (self.count != 0).then(|| (self.total + self.compensation) / (self.count as f64));
         let variance = (self.count > self.ddof).then(|| {
             let value = self.m2 / ((self.count - self.ddof) as f64);
-            if value < 0.0 {
-                0.0
-            } else {
-                value
-            }
+            if value < 0.0 { 0.0 } else { value }
         });
         (self.count, mean, variance)
     }

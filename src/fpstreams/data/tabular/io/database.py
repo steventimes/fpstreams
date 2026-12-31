@@ -4,17 +4,68 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from itertools import islice
 from typing import Any, TypeAlias
 
 from fpstreams.data.tabular._sizes import positive_size
+from fpstreams.engine.runtime.memory import QueryMemory, current_query_memory
 from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 from fpstreams.errors import DuplicateKeyError
 
 ConnectionFactory: TypeAlias = Callable[[], Any]
 DBParameters: TypeAlias = Mapping[str, Any] | Sequence[Any] | None
 ParameterMapper: TypeAlias = Callable[[Any], Any]
+
+
+def _value_bytes(value: Any) -> int:
+    """Estimate one retained DB row or binding without walking arbitrary objects."""
+    size = sys.getsizeof(value)
+    if isinstance(value, Mapping):
+        size += sum(sys.getsizeof(item) for item in value.values())
+    elif isinstance(value, (tuple, list)):
+        size += sum(sys.getsizeof(item) for item in value)
+    return size
+
+
+def _batch_reservation(
+    maximum: int, average_bytes: int, memory: QueryMemory | None
+) -> tuple[int, int]:
+    if memory is None:
+        return maximum, 0
+    memory.refresh()
+    count = min(maximum, max(1, memory.available_bytes // (average_bytes * 2)))
+    reservation = count * average_bytes
+    reserved = bool(reservation and memory.reserve(reservation))
+    while not reserved and count > 1:
+        count = max(1, count // 2)
+        reservation = count * average_bytes
+        reserved = bool(reservation and memory.reserve(reservation))
+    return count, reservation if reserved else 0
+
+
+def _memory_batch(
+    iterator: Iterator[Any],
+    maximum: int,
+    average_bytes: int,
+    memory: QueryMemory | None,
+) -> tuple[list[Any], int, int]:
+    """Take one sink batch under a query reservation sized from observed rows."""
+    count, reservation = _batch_reservation(maximum, average_bytes, memory)
+    batch = list(islice(iterator, count))
+    used = sum(_value_bytes(value) for value in batch)
+    if memory is not None and used:
+        memory.account(used)
+    return batch, reservation, used
+
+
+def _release_memory_batch(memory: QueryMemory | None, reservation: int, used: int) -> None:
+    if memory is not None:
+        if used:
+            memory.release(used)
+        if reservation:
+            memory.return_reservation(reservation)
 
 
 def _close(resource: Any) -> None:
@@ -26,9 +77,7 @@ def _close(resource: Any) -> None:
         close()
 
 
-def _close_resources(
-    resources: Iterable[Any], active_error: BaseException | None
-) -> None:
+def _close_resources(resources: Iterable[Any], active_error: BaseException | None) -> None:
     """Attempt every close and attach failures to the active database error."""
     if isinstance(active_error, GeneratorExit):
         active_error = None
@@ -80,9 +129,7 @@ def _record_from_row(row: Any, names: tuple[str, ...]) -> dict[str, Any]:
         try:
             return {name: row[name] for name in names}
         except KeyError as error:
-            raise ValueError(
-                f"database row is missing column {error.args[0]!r}"
-            ) from None
+            raise ValueError(f"database row is missing column {error.args[0]!r}") from None
     values = tuple(row)
     if len(values) != len(names):
         raise ValueError(
@@ -127,9 +174,32 @@ def db_row_factory(
             else:
                 cursor.execute(query, parameters)
             names = _column_names(cursor.description)
-            while batch := cursor.fetchmany(size):
-                for row in batch:
-                    yield _record_from_row(row, names)
+            memory = current_query_memory()
+            average_bytes = 512
+            while True:
+                count, reservation = _batch_reservation(size, average_bytes, memory)
+                batch = cursor.fetchmany(count)
+                if not batch:
+                    if memory is not None and reservation:
+                        memory.return_reservation(reservation)
+                    return
+                used = sum(_value_bytes(row) for row in batch)
+                if memory is not None and used:
+                    memory.account(used)
+                average_bytes = max(1, used // len(batch))
+                try:
+                    for row in batch:
+                        record = _record_from_row(row, names)
+                        record_bytes = _value_bytes(record)
+                        if memory is not None:
+                            memory.account(record_bytes)
+                        try:
+                            yield record
+                        finally:
+                            if memory is not None:
+                                memory.release(record_bytes)
+                finally:
+                    _release_memory_batch(memory, reservation, used)
         except BaseException as error:
             active_error = error
             raise
@@ -209,16 +279,21 @@ def write_db_rows(
         connection = connect()
         cursor = connection.cursor()
         iterator = iter(source)
-        batch: list[Any] = []
         count = 0
-        for row in iterator:
-            batch.append(_snapshot_parameters(select(row)))
-            count += 1
-            if len(batch) == size:
+        memory = current_query_memory()
+        average_bytes = 512
+        bindings = (_snapshot_parameters(select(row)) for row in iterator)
+        while True:
+            batch, reservation, used = _memory_batch(bindings, size, average_bytes, memory)
+            if not batch:
+                _release_memory_batch(memory, reservation, used)
+                break
+            count += len(batch)
+            try:
                 cursor.executemany(statement, batch)
-                batch.clear()
-        if batch:
-            cursor.executemany(statement, batch)
+            finally:
+                _release_memory_batch(memory, reservation, used)
+            average_bytes = max(1, used // len(batch))
         connection.commit()
         return count
     except BaseException as error:
@@ -238,9 +313,7 @@ RecordConverter: TypeAlias = Callable[[Any], Mapping[str, Any]]
 _SQLITE_TYPES = frozenset({"ANY", "BLOB", "INTEGER", "NUMERIC", "REAL", "TEXT"})
 _IF_EXISTS_MODES = frozenset({"append", "fail", "replace"})
 _CONFLICT_MODES = frozenset({"error", "ignore", "replace"})
-_IDENTIFIER_CASE = str.maketrans(
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz"
-)
+_IDENTIFIER_CASE = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
 def _quote_identifier(name: str) -> str:
@@ -338,12 +411,8 @@ def _validate_append_columns(
 ) -> None:
     """Ensure every requested append field exists in the destination table."""
     cursor.execute(f"PRAGMA table_info({quoted_table})")
-    existing = {
-        str.translate(str(row[1]), _IDENTIFIER_CASE) for row in cursor.fetchall()
-    }
-    missing = [
-        name for name in names if str.translate(name, _IDENTIFIER_CASE) not in existing
-    ]
+    existing = {str.translate(str(row[1]), _IDENTIFIER_CASE) for row in cursor.fetchall()}
+    missing = [name for name in names if str.translate(name, _IDENTIFIER_CASE) not in existing]
     if missing:
         raise ValueError(f"SQLite table {table!r} has no columns {missing!r}")
 
@@ -533,8 +602,7 @@ def write_sqlite_rows(
         placeholders = ", ".join("?" for _name in names)
         conflict_sql = "" if conflict == "error" else f" OR {conflict.upper()}"
         statement = (
-            f"INSERT{conflict_sql} INTO {quoted_table} ({quoted_columns})"
-            f" VALUES ({placeholders})"
+            f"INSERT{conflict_sql} INTO {quoted_table} ({quoted_columns}) VALUES ({placeholders})"
         )
         bindings = _bindings(
             first_record,
@@ -544,9 +612,19 @@ def write_sqlite_rows(
             as_record=as_record,
         )
         count = 0
-        while batch := tuple(islice(bindings, size)):
-            cursor.executemany(statement, batch)
+        memory = current_query_memory()
+        average_bytes = 512
+        while True:
+            batch, reservation, used = _memory_batch(bindings, size, average_bytes, memory)
+            if not batch:
+                _release_memory_batch(memory, reservation, used)
+                break
+            try:
+                cursor.executemany(statement, batch)
+            finally:
+                _release_memory_batch(memory, reservation, used)
             count += len(batch)
+            average_bytes = max(1, used // len(batch))
         connection.commit()
         transaction_started = False
         return count

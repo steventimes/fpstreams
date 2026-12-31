@@ -2,7 +2,11 @@
 
 use pyo3::prelude::*;
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::{ exceptions::PyOverflowError, ffi, types::{ PyDict, PyDictMethods } };
+use pyo3::{
+    exceptions::PyOverflowError,
+    ffi,
+    types::{PyDict, PyDictMethods},
+};
 
 pub(crate) type PairPrefix = (Option<Py<PyAny>>, bool);
 
@@ -11,7 +15,7 @@ pub(crate) type PairPrefix = (Option<Py<PyAny>>, bool);
 #[inline]
 pub(crate) fn exact_pair_parts<'a, 'py>(
     py: Python<'py>,
-    row: &'a Bound<'py, PyAny>
+    row: &'a Bound<'py, PyAny>,
 ) -> PyResult<Option<(Borrowed<'a, 'py, PyAny>, Borrowed<'a, 'py, PyAny>)>> {
     if (unsafe { ffi::PyTuple_CheckExact(row.as_ptr()) }) == 0 {
         return Ok(None);
@@ -30,7 +34,9 @@ pub(crate) fn exact_pair_parts<'a, 'py>(
         return Err(PyErr::fetch(py));
     }
     // SAFETY: both items remain owned by the live row tuple for this iteration.
-    Ok(Some(unsafe { (Borrowed::from_ptr(py, key), Borrowed::from_ptr(py, value)) }))
+    Ok(Some(unsafe {
+        (Borrowed::from_ptr(py, key), Borrowed::from_ptr(py, value))
+    }))
 }
 
 /// Borrow an exact pair only when both fields are exact Python integers.
@@ -38,14 +44,13 @@ pub(crate) fn exact_pair_parts<'a, 'py>(
 #[inline]
 pub(crate) fn exact_i64_pair_parts<'a, 'py>(
     py: Python<'py>,
-    row: &'a Bound<'py, PyAny>
+    row: &'a Bound<'py, PyAny>,
 ) -> PyResult<Option<(Borrowed<'a, 'py, PyAny>, Borrowed<'a, 'py, PyAny>)>> {
     let Some((key, value)) = exact_pair_parts(py, row)? else {
         return Ok(None);
     };
-    if
-        (unsafe { ffi::PyLong_CheckExact(key.as_ptr()) }) == 0 ||
-        (unsafe { ffi::PyLong_CheckExact(value.as_ptr()) }) == 0
+    if (unsafe { ffi::PyLong_CheckExact(key.as_ptr()) }) == 0
+        || (unsafe { ffi::PyLong_CheckExact(value.as_ptr()) }) == 0
     {
         return Ok(None);
     }
@@ -67,7 +72,7 @@ pub(crate) fn exact_pair_key_is_supported(key: Borrowed<'_, '_, PyAny>) -> bool 
 #[inline]
 pub(crate) fn exact_i64_value(
     py: Python<'_>,
-    value: Borrowed<'_, '_, PyAny>
+    value: Borrowed<'_, '_, PyAny>,
 ) -> PyResult<Option<i64>> {
     if (unsafe { ffi::PyLong_CheckExact(value.as_ptr()) }) == 0 {
         return Ok(None);
@@ -89,17 +94,16 @@ pub(crate) fn exact_i64_value(
 #[inline]
 pub(crate) fn exact_f64_value(
     py: Python<'_>,
-    value: Borrowed<'_, '_, PyAny>
+    value: Borrowed<'_, '_, PyAny>,
 ) -> PyResult<Option<f64>> {
-    if
-        (unsafe { ffi::PyFloat_CheckExact(value.as_ptr()) }) == 0 &&
-        (unsafe { ffi::PyLong_CheckExact(value.as_ptr()) }) == 0
+    if (unsafe { ffi::PyFloat_CheckExact(value.as_ptr()) }) == 0
+        && (unsafe { ffi::PyLong_CheckExact(value.as_ptr()) }) == 0
     {
         return Ok(None);
     }
     // SAFETY: exact-type validation excludes conversion hooks.
     let extracted = unsafe { ffi::PyFloat_AsDouble(value.as_ptr()) };
-    if (unsafe { !ffi::PyErr_Occurred().is_null() }) {
+    if unsafe { !ffi::PyErr_Occurred().is_null() } {
         let error = PyErr::fetch(py);
         if error.is_instance_of::<PyOverflowError>(py) {
             return Ok(None);
@@ -116,7 +120,7 @@ pub(crate) fn insert_borrowed_pair(
     output: &Bound<'_, PyDict>,
     key: Borrowed<'_, '_, PyAny>,
     value: Borrowed<'_, '_, PyAny>,
-    keep_first: bool
+    keep_first: bool,
 ) -> PyResult<()> {
     if keep_first {
         output.set_default(key, value)?;

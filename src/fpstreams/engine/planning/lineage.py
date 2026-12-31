@@ -32,19 +32,13 @@ Dependencies: TypeAlias = frozenset[tuple[str, str]] | None
 
 
 def _live_expression(expression: Any) -> TypeGuard[RowExpr]:
-    """Require the retained expression graph to match the callable that will execute."""
+    """Require a retained expression evaluator to point at its current node."""
     from fpstreams.core.expressions.row_eval import LazyRowEvaluator
-    from fpstreams.data.tabular.rows import (
-        _CANONICAL_ROW_EXPR_CALL,
-        _CANONICAL_ROW_EXPR_CALL_CODE,
-    )
 
     return (
         type(expression) is RowExpr
         and type(expression._evaluate) is LazyRowEvaluator
         and expression._evaluate.node is expression._node
-        and RowExpr.__call__ is _CANONICAL_ROW_EXPR_CALL
-        and _CANONICAL_ROW_EXPR_CALL.__code__ is _CANONICAL_ROW_EXPR_CALL_CODE
     )
 
 
@@ -72,9 +66,7 @@ class _Fields:
             return self.values[name]
         return None if self.default is None else frozenset({(self.default, name)})
 
-    def select(
-        self, selector: Any, *, analysis: RowExprAnalysis | None = None
-    ) -> Dependencies:
+    def select(self, selector: Any, *, analysis: RowExprAnalysis | None = None) -> Dependencies:
         if type(selector) is str:
             return self.resolve(selector.split(".")[0])
         if not _live_expression(selector):
@@ -90,50 +82,14 @@ class _Fields:
                 return None
             pending.extend(_children(node))
         fields = (self.analyze(selector._node) if analysis is None else analysis).fields
-        return (
-            None if fields is None else _union([self.resolve(name) for name in fields])
-        )
-
-
-def _computed_columns(function: Any) -> tuple[tuple[str, RowExpr], ...] | None:
-    """Read live project closures, including expressions not yet lazily compiled."""
-    from fpstreams.data.tabular.rows import (
-        _CANONICAL_ROW_EXPR_CALL,
-        _CANONICAL_ROW_EXPR_CALL_CODE,
-        _CANONICAL_WITH_COLUMNS_ENRICHER_CODE,
-    )
-
-    if (
-        function.__code__ is not _CANONICAL_WITH_COLUMNS_ENRICHER_CODE
-        or function.__code__.co_freevars != ("selectors",)
-        or function.__closure__ is None
-        or RowExpr.__call__ is not _CANONICAL_ROW_EXPR_CALL
-        or _CANONICAL_ROW_EXPR_CALL.__code__ is not _CANONICAL_ROW_EXPR_CALL_CODE
-    ):
-        return None
-    try:
-        selectors = function.__closure__[0].cell_contents
-    except ValueError:
-        return None
-    if type(selectors) is not list:
-        return None
-    result = []
-    for entry in selectors:
-        if type(entry) is not tuple or len(entry) != 2:
-            return None
-        name, expression = entry
-        if type(name) is not str or type(expression) is not RowExpr:
-            return None
-        if not _live_expression(expression):
-            return None
-        result.append((name, expression))
-    return tuple(result)
+        return None if fields is None else _union([self.resolve(name) for name in fields])
 
 
 def _map_fields(source: _Fields, operation: MapOp) -> _Fields:
     from fpstreams.data.tabular.rows import (
         _materialized_rename_spec,
         _materialized_select_spec,
+        _materialized_with_columns_spec,
     )
 
     descriptor = _row_stage_descriptor(operation.function)
@@ -149,7 +105,7 @@ def _map_fields(source: _Fields, operation: MapOp) -> _Fields:
                 analyze=source.analyze,
             )
     elif descriptor.kind == "with_columns":
-        columns = _computed_columns(operation.function)
+        columns = _materialized_with_columns_spec(operation.function, compiled=False)
         if columns is not None:
             analyses = []
             for _name, expression in columns:
@@ -162,9 +118,7 @@ def _map_fields(source: _Fields, operation: MapOp) -> _Fields:
                 values=source.values
                 | {
                     name: source.select(selector, analysis=analysis)
-                    for (name, selector), analysis in zip(
-                        columns, analyses, strict=True
-                    )
+                    for (name, selector), analysis in zip(columns, analyses, strict=True)
                 },
                 excluded=source.excluded - {name for name, _selector in columns},
             )
@@ -214,9 +168,7 @@ def _unary_fields(node: UnaryNode, source: _Fields) -> _Fields:
     return _Fields(analyze=source.analyze, rows=None)
 
 
-def _join_fields(
-    node: JoinNode | SortedJoinNode, left: _Fields, right: _Fields
-) -> _Fields:
+def _join_fields(node: JoinNode | SortedJoinNode, left: _Fields, right: _Fields) -> _Fields:
     # Schemas can be learned from explicit projections, never by sampling rows.
     from fpstreams.data.tabular.join import _join_targets, _shared_join_names
 
@@ -318,10 +270,7 @@ def describe_lineage(root: LogicalNode) -> dict[str, Any]:
         return (
             None
             if dependencies is None
-            else [
-                {"source": source, "field": name}
-                for source, name in sorted(dependencies)
-            ]
+            else [{"source": source, "field": name} for source, name in sorted(dependencies)]
         )
 
     final = results[id(root)]

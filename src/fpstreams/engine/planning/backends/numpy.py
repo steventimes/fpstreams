@@ -156,7 +156,7 @@ def _live_generated_spec(
 
 def _primitive_comparison(
     root: object,
-    current_fields: dict[str, NumpyColumnSource],
+    fields: dict[str, NumpyColumnSource],
 ) -> NumpyFilterSpec | None:
     """Lower one total field/literal comparison without evaluating either operand."""
     if not isinstance(root, Binary):
@@ -185,7 +185,7 @@ def _primitive_comparison(
         or (type(literal) is not _BUILTIN_INT and type(literal) is not _CANONICAL_BOOL)
     ):
         return None
-    source_field = current_fields.get(field)
+    source_field = fields.get(field)
     if source_field is not None and type(source_field) is not _BUILTIN_STR:
         return None
     return NumpyFilterSpec(
@@ -198,14 +198,14 @@ def _primitive_comparison(
 
 def _primitive_filter(
     operation: FilterOp,
-    current_fields: dict[str, NumpyColumnSource],
+    fields: dict[str, NumpyColumnSource],
 ) -> NumpyFilterSpec | NumpyConjunctionSpec | None:
     """Return one primitive comparison or a closed short-circuit conjunction."""
     if operation.negate or type(operation.predicate) is not RowExpr:
         return None
     root = operation.predicate._node
     if not isinstance(root, Binary) or root.kind != "and":
-        return _primitive_comparison(root, current_fields)
+        return _primitive_comparison(root, fields)
     filters: list[NumpyFilterSpec] = []
     stack = [root]
     while stack:
@@ -213,7 +213,7 @@ def _primitive_filter(
         if isinstance(node, Binary) and node.kind == "and":
             stack.extend((node.right, node.left))
             continue
-        primitive = _primitive_comparison(node, current_fields)
+        primitive = _primitive_comparison(node, fields)
         if primitive is None:
             return None
         filters.append(primitive)
@@ -222,22 +222,18 @@ def _primitive_filter(
 
 def _direct_projection(
     operation: MapOp,
-    current_fields: dict[str, NumpyColumnSource],
+    input_fields: dict[str, NumpyColumnSource],
 ) -> NumpyProjectionSpec | None:
     """Return one trusted Rows.select projection over top-level string fields."""
     descriptor = _row_stage_descriptor(operation.function)
     if descriptor is None or descriptor.kind != "select":
         return None
-    fields: list[NumpyProjectionField] = []
+    projection_fields: list[NumpyProjectionField] = []
     for output, field in descriptor.selectors:
-        if (
-            type(output) is not _BUILTIN_STR
-            or type(field) is not _BUILTIN_STR
-            or "." in field
-        ):
+        if type(output) is not _BUILTIN_STR or type(field) is not _BUILTIN_STR or "." in field:
             return None
-        fields.append(NumpyProjectionField(output, field, current_fields.get(field)))
-    expected = _BUILTIN_TUPLE((field.output, field.field) for field in fields)
+        projection_fields.append(NumpyProjectionField(output, field, input_fields.get(field)))
+    expected = _BUILTIN_TUPLE((field.output, field.field) for field in projection_fields)
     if (
         _live_generated_spec(
             operation.function,
@@ -246,7 +242,7 @@ def _direct_projection(
         != expected
     ):
         return None
-    return NumpyProjectionSpec(_BUILTIN_TUPLE(fields)) if fields else None
+    return NumpyProjectionSpec(_BUILTIN_TUPLE(projection_fields)) if projection_fields else None
 
 
 def _direct_rename(
@@ -259,11 +255,7 @@ def _direct_rename(
         return None
     renames: dict[str, str] = {}
     for source, target in descriptor.selectors:
-        if (
-            type(source) is not _BUILTIN_STR
-            or type(target) is not _BUILTIN_STR
-            or not target
-        ):
+        if type(source) is not _BUILTIN_STR or type(target) is not _BUILTIN_STR or not target:
             return None
         renames[source] = target
     live = _live_generated_spec(
@@ -373,11 +365,7 @@ def _direct_with_columns(
 ) -> NumpyWithColumnsSpec | None:
     """Return a live, pure computed-column stage over exact integer expressions."""
     descriptor = _row_stage_descriptor(operation.function)
-    if (
-        descriptor is None
-        or descriptor.kind != "with_columns"
-        or not descriptor.selectors
-    ):
+    if descriptor is None or descriptor.kind != "with_columns" or not descriptor.selectors:
         return None
     live = _live_generated_spec(
         operation.function,
@@ -440,8 +428,7 @@ def _finish_numpy_prefix(
         if isinstance(source, NumpyComputedSpec)
     }
     if _BUILTIN_ANY(
-        _BUILTIN_ID(expression) not in retained_computed
-        for expression in computed_fields
+        _BUILTIN_ID(expression) not in retained_computed for expression in computed_fields
     ):
         return None
     return NumpyPrefixPlan(
@@ -466,9 +453,7 @@ def plan_numpy_prefix(plan: Pipeline) -> NumpyPrefixPlan | None:
         type(name) is not _BUILTIN_STR for name in descriptor.columns
     ):
         return None
-    current_fields: dict[str, NumpyColumnSource] = {
-        name: name for name in descriptor.columns
-    }
+    current_fields: dict[str, NumpyColumnSource] = {name: name for name in descriptor.columns}
     stages: list[NumpyStageSpec] = []
     computed = False
     computed_fields: list[NumpyComputedSpec] = []
@@ -487,9 +472,7 @@ def plan_numpy_prefix(plan: Pipeline) -> NumpyPrefixPlan | None:
             projection = _direct_projection(operation, current_fields)
             if projection is not None:
                 stages.append(projection)
-                current_fields = {
-                    field.output: field.source_field for field in projection.fields
-                }
+                current_fields = {field.output: field.source_field for field in projection.fields}
                 continue
             renamed = _direct_rename(operation, current_fields)
             if renamed is not None:

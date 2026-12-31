@@ -50,13 +50,9 @@ _OPERATOR_ADD = operator.add
 _OPERATOR_LENGTH_HINT = operator.length_hint
 _LIST_ITERATOR_TYPE = _BUILTIN_TYPE(iter([]))
 _TUPLE_ITERATOR_TYPE = _BUILTIN_TYPE(iter(()))
-_CPYTHON_312_DIRECT_FILTER_LOOP = (
-    sys.implementation.name == "cpython"
-    and sys.version_info[:2]
-    == (
-        3,
-        12,
-    )
+_CPYTHON_312_DIRECT_FILTER_LOOP = sys.implementation.name == "cpython" and sys.version_info[:2] == (
+    3,
+    12,
 )
 _BATCHED = getattr(itertools, "batched", None)
 _NATIVE_ROWS_SELECT_MIN_ROWS = 2_048
@@ -78,9 +74,7 @@ _ROWS_FILTER_STRATEGY_REASONS = {
     ("rust_python_hybrid", False): (
         "a Rust-filtered exact dictionary prefix continued through Python"
     ),
-    ("python_direct", True): (
-        "retained exact dictionary rows used the direct RowExpr filter sink"
-    ),
+    ("python_direct", True): ("retained exact dictionary rows used the direct RowExpr filter sink"),
     (
         "python_direct",
         False,
@@ -208,17 +202,11 @@ def _try_direct_i64_expr_filter_list(
         return False, None
     raw_operation = operations[0]
     raw_logical = pipeline.operations[0]
-    if (
-        _BUILTIN_TYPE(raw_operation) is not FilterOp
-        or _BUILTIN_TYPE(raw_logical) is not FilterOp
-    ):
+    if _BUILTIN_TYPE(raw_operation) is not FilterOp or _BUILTIN_TYPE(raw_logical) is not FilterOp:
         return False, None
     operation = cast(FilterOp, raw_operation)
     logical = cast(FilterOp, raw_logical)
-    if (
-        _BUILTIN_TYPE(logical.predicate) is not Expr
-        or operation.negate != logical.negate
-    ):
+    if _BUILTIN_TYPE(logical.predicate) is not Expr or operation.negate != logical.negate:
         return False, None
     predicate = cast(Expr, logical.predicate)
 
@@ -323,8 +311,7 @@ def _try_direct_python_filter_list(
                 and _BUILTIN_TYPE(pipeline.source) is Source
                 and pipeline.source.retained_sequence() is source
                 and _BUILTIN_LEN(source) == source_size
-                and _BUILTIN_TYPE(source_iterator)
-                in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+                and _BUILTIN_TYPE(source_iterator) in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
             )
             if not direct:
                 with open_operations(
@@ -432,33 +419,26 @@ def _try_direct_rows_filter_list(
                 and _BUILTIN_TYPE(pipeline.source) is Source
                 and pipeline.source.retained_sequence() is source
                 and _BUILTIN_LEN(source) == source_size
-                and _BUILTIN_TYPE(source_iterator)
-                in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+                and _BUILTIN_TYPE(source_iterator) in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
             )
             if direct:
                 exact_first, native_first_row = _first_row_filter_shape(source)
                 if not exact_first:
-                    with open_operations(
-                        source_iterator, operations, runtime=runtime
-                    ) as iterator:
+                    with open_operations(source_iterator, operations, runtime=runtime) as iterator:
                         output.extend(iterator)
                     return True, output
                 sink = compile_rows_filter_sink(operation)
                 if sink is None:
-                    with open_operations(
-                        source_iterator, operations, runtime=runtime
-                    ) as iterator:
+                    with open_operations(source_iterator, operations, runtime=runtime) as iterator:
                         output.extend(iterator)
                     return True, output
                 with closing_iterators((source_iterator,)):
-                    first_incompatible, completed, strategy = (
-                        _drain_i64_then_python_row_filter(
-                            output,
-                            source_iterator,
-                            sink,
-                            i64_plan if native_first_row else None,
-                            native_endpoint,
-                        )
+                    first_incompatible, completed, strategy = _drain_i64_then_python_row_filter(
+                        output,
+                        source_iterator,
+                        sink,
+                        i64_plan if native_first_row else None,
+                        native_endpoint,
                     )
                     if completed:
                         _record_direct_strategy(
@@ -471,9 +451,7 @@ def _try_direct_rows_filter_list(
                         first_incompatible, source_iterator
                     )
                     del first_incompatible
-                    with open_operations(
-                        values, operations, runtime=runtime
-                    ) as iterator:
+                    with open_operations(values, operations, runtime=runtime) as iterator:
                         output.extend(iterator)
                     _record_direct_strategy(
                         physical,
@@ -481,9 +459,7 @@ def _try_direct_rows_filter_list(
                         _ROWS_FILTER_STRATEGY_REASONS[(strategy, False)],
                     )
             else:
-                with open_operations(
-                    source_iterator, operations, runtime=runtime
-                ) as iterator:
+                with open_operations(source_iterator, operations, runtime=runtime) as iterator:
                     output.extend(iterator)
     except StopIteration as error:
         output.clear()
@@ -563,6 +539,7 @@ def _try_direct_flat_map_list(
 ) -> tuple[bool, list[Any] | None]:
     """Drain one flat-map into a list without an intermediate generator layer."""
     from fpstreams.data.tabular.rows import _materialized_row_appender
+
     if (
         physical.root is not None
         or pipeline is None
@@ -638,7 +615,7 @@ def _try_direct_scan_list(
         return False, None
 
     output: list[Any] = []
-    with QueryRuntime() as runtime:
+    with QueryRuntime():
         try:
             source_iterator = pipeline.source.open()
         except StopIteration as error:
@@ -650,9 +627,7 @@ def _try_direct_scan_list(
                 if function is _OPERATOR_ADD:
                     output = [state := state + item for item in source_iterator]
                 else:
-                    output = [
-                        state := function(state, item) for item in source_iterator
-                    ]
+                    output = [state := function(state, item) for item in source_iterator]
             except StopIteration as error:
                 output.clear()
                 raise RuntimeError("generator raised StopIteration") from error
@@ -679,6 +654,7 @@ def _try_direct_rows_unnest_list(
 ) -> tuple[bool, list[Any] | None]:
     """Materialize one owned unnest transform directly over a retained sequence."""
     from fpstreams.data.tabular.rows import _materialized_unnest_appender
+
     if (
         physical.root is not None
         or pipeline is None
@@ -703,9 +679,7 @@ def _try_direct_rows_unnest_list(
         return False, None
 
     allow_native = pipeline.engine == "auto"
-    append_materialized = _materialized_unnest_appender(
-        operation.function, allow_native
-    )
+    append_materialized = _materialized_unnest_appender(operation.function, allow_native)
     if append_materialized is None:
         return False, None
 
@@ -845,9 +819,7 @@ def _try_direct_rows_select_list(
                         "rust_python_hybrid",
                         "a Rust-projected exact dictionary prefix continued through Python",
                     )
-                    values: Iterator[Any] = itertools.chain(
-                        (first_incompatible,), source_iterator
-                    )
+                    values: Iterator[Any] = itertools.chain((first_incompatible,), source_iterator)
                 else:
                     values = source_iterator
                 with open_operations(values, operations, runtime=runtime) as iterator:
@@ -1006,9 +978,7 @@ def try_direct_python_structural_list(
     operation = pipeline.operations[0]
     operation_type = type(operation)
     if operation_type in (TakeOp, DropOp):
-        windowed, output = try_direct_retained_sequence_window(
-            physical, pipeline, "list"
-        )
+        windowed, output = try_direct_retained_sequence_window(physical, pipeline, "list")
         if windowed:
             return True, output
         return False, None

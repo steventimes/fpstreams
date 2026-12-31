@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from operator import itemgetter
 from time import perf_counter_ns
-from typing import TYPE_CHECKING, Any, Generic, Literal, TypeVar, cast, overload
+from typing import TYPE_CHECKING, Any, Generic, Literal, SupportsIndex, TypeVar, cast, overload
 
 from fpstreams.core.collecting.aggregation import (
     finish_aggregations,
@@ -29,6 +29,7 @@ from fpstreams.engine.runtime._distinct import (
     dict_set,
     reraise_key_type_error,
 )
+from fpstreams.engine.runtime.limits import QueryLimits
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.report import (
     ExecutionResult,
@@ -49,6 +50,8 @@ U = TypeVar("U")
 _PAIR_KEY = PAIR_KEY_SELECTOR
 _PAIR_VALUE = itemgetter(1)
 _PAIR_INVERT = itemgetter(1, 0)
+
+
 class Pairs(Generic[K, V]):
     """A lazy key-value view backed by a synchronous Flow."""
 
@@ -74,7 +77,11 @@ class Pairs(Generic[K, V]):
         """Return whether neither public iteration layer has been customized."""
         from fpstreams.core.streams.flow import Flow
 
-        return type(self) is Pairs and type(self._flow) is Flow
+        return (
+            type(self) is Pairs
+            and type(self._flow) is Flow
+            and self._flow._logical_plan.engine != "python"
+        )
 
     def to_flow(self) -> Flow[tuple[K, V]]:
         """Return the underlying flow of key/value tuples.
@@ -96,6 +103,10 @@ class Pairs(Generic[K, V]):
             Lazy Pairs backed by the engine-adjusted Flow.
         """
         return Pairs(self._flow.with_engine(engine))
+
+    def with_limits(self, limits: QueryLimits) -> Pairs[K, V]:
+        """Return pairs with one query-wide runtime limit configuration."""
+        return Pairs(self._flow.with_limits(limits))
 
     def run_with_report(
         self,
@@ -125,9 +136,7 @@ class Pairs(Generic[K, V]):
         }:
             raise ValueError(f"{terminal!r} is not a reportable eager Pairs terminal")
         method = getattr(self, terminal)
-        recorder, token = _start_recording(
-            terminal, str(self._flow._logical_plan.engine)
-        )
+        recorder, token = _start_recording(terminal, str(self._flow._logical_plan.engine))
         started = perf_counter_ns()
         try:
             value = method(*args, **kwargs)
@@ -169,9 +178,7 @@ class Pairs(Generic[K, V]):
         """
         return Pairs(self._flow.map(PairMapDescriptor("pair", function)))
 
-    def flat_map_pairs(
-        self, function: Callable[[K, V], Iterable[tuple[R, U]]]
-    ) -> Pairs[R, U]:
+    def flat_map_pairs(self, function: Callable[[K, V], Iterable[tuple[R, U]]]) -> Pairs[R, U]:
         """Transform each pair into zero or more pairs.
 
         Args:
@@ -193,9 +200,7 @@ class Pairs(Generic[K, V]):
         Returns:
             A lazy pair pipeline containing only pairs with truthy predicate results.
         """
-        target: Literal["row", "pair"] = (
-            "row" if isinstance(predicate, RowExpr) else "pair"
-        )
+        target: Literal["row", "pair"] = "row" if isinstance(predicate, RowExpr) else "pair"
         return Pairs(self._flow.filter(PairFilterDescriptor(target, predicate)))
 
     def tap(self, action: Callable[[K, V], object]) -> Pairs[K, V]:
@@ -214,7 +219,7 @@ class Pairs(Generic[K, V]):
 
         return Pairs(self._flow.tap(invoke))
 
-    def take(self, count: int) -> Pairs[K, V]:
+    def take(self, count: SupportsIndex) -> Pairs[K, V]:
         """Emit at most count pairs.
 
         Args:
@@ -225,7 +230,7 @@ class Pairs(Generic[K, V]):
         """
         return Pairs(self._flow.take(count))
 
-    def drop(self, count: int) -> Pairs[K, V]:
+    def drop(self, count: SupportsIndex) -> Pairs[K, V]:
         """Skip count pairs before yielding the remainder.
 
         Args:
@@ -432,9 +437,7 @@ class Pairs(Generic[K, V]):
             dict_set(finished, wrapped_key.value, collector(values))
         return finished
 
-    def aggregate_values(
-        self, **aggregations: Collector[Any, Any, Any]
-    ) -> dict[K, dict[str, Any]]:
+    def aggregate_values(self, **aggregations: Collector[Any, Any, Any]) -> dict[K, dict[str, Any]]:
         """Run named collectors independently for every key.
 
         Args:
@@ -447,12 +450,8 @@ class Pairs(Generic[K, V]):
         direct = self._can_consume_flow_directly()
         from fpstreams.engine.execution.pairs import compile_closed_pair_aggregations
 
-        closed = (
-            compile_closed_pair_aggregations(items)
-            if direct
-            else None
-        )
-        if closed is not None and closed.is_live():
+        closed = compile_closed_pair_aggregations(items) if direct else None
+        if closed is not None:
             from fpstreams.engine.execution.relational import (
                 try_native_pair_aggregations,
             )

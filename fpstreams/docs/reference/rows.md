@@ -7,9 +7,9 @@ Enter it with `flow(source).rows()`, construct it with `rows(source)`, or use on
 of the adapter factories. A Rows view shares its Flow's plan and source
 ownership; it does not inspect the source or make a one-shot input reusable.
 
-## Inspect field inputs (2.5.0)
+## Inspect field inputs
 
-The source version supports static field dependencies through the existing
+The current API supports static field dependencies through the existing
 explanation object. It inspects the logical plan without opening the source:
 
 ```python
@@ -27,8 +27,8 @@ assert metadata["fields"]["total"] == [
 
 Unknown dependencies are `None`; an empty list means no declared field input.
 This is logical field metadata. It does not trace individual records or permit
-operator reordering. See [static field dependencies](../user-guide/execution-reports.md#static-field-dependencies-250)
-and the [plan dictionary reference](../user-guide/execution-reports.md#plan-dictionary-reference-250).
+operator reordering. See [static field dependencies](../user-guide/execution-reports.md#static-field-dependencies)
+and the [plan dictionary reference](../user-guide/execution-reports.md#plan-dictionary-reference).
 
 ## Entering and leaving Rows
 
@@ -118,17 +118,17 @@ spreadsheet. A string whose first non-whitespace character is `=`, `+`, `-`, or
 `@` receives a leading single quote. Non-string values are unchanged. CSV and
 JSON/JSONL writers return `None`.
 
-Since 2.2.0, this protection also covers header cells without changing
-the keys used to read records. `to_csv()` and `to_jsonl()` also accept `atomic=True`
+This protection also covers header cells without changing the keys used to
+read records. `to_csv()` and `to_jsonl()` also accept `atomic=True`
 and `if_exists="error"`; a failed export preserves the old file. `to_jsonl(default=...)`
-can serialize dates or other custom values. These additions were introduced in 2.2.0; see
-[file output](io.md#atomic-flow-file-output-current-source) for examples and limits.
+can serialize dates or other custom values. See
+[file output](io.md#atomic-flow-file-output) for examples and limits.
 
 Rows `to_csv()` is the record writer and exposes `fieldnames`, `include_header`,
 and `extrasaction`. Flow `to_csv()` instead writes arbitrary items and accepts an
 optional `header`.
 
-## Column collection and custom iteration (2.5.0) {#custom-row-iteration}
+## Column collection and custom iteration {#custom-row-iteration}
 
 `to_columns()` collects fields in encounter order and fills missing cells with
 `None`:
@@ -142,12 +142,10 @@ assert rows([{"b": 1}, {"a": 2}]).to_columns() == {
 }
 ```
 
-In the current source checkout, custom Rows or Flow iteration remains
-authoritative. `to_columns()` closes the iterator it opens on normal completion
+Custom Rows or Flow iteration remains authoritative. `to_columns()` closes the iterator it opens on normal completion
 or conversion failure. A conversion error remains primary if closing also
 fails; the cleanup error is attached as a note. A close failure without a
-conversion error is propagated. This custom-iterator close fix is included in 2.5.0
-and is not included in the 2.4.1 package.
+conversion error is propagated.
 
 ## Arrow and dataframe output
 
@@ -163,8 +161,8 @@ Rows accepts Arrow inputs and can also produce Arrow and dataframe outputs:
 Direct retained Arrow sources can reuse native batches. Joins and aggregates are
 evaluated first because their output has no equivalent linear source view.
 
-In the 2.5.0 source, `arrow_batches(schema=None)` and explicit-schema calls
-both respect custom Rows/Flow iteration. The native-path decision is made when
+`arrow_batches(schema=None)` and explicit-schema calls both respect custom
+Rows/Flow iteration. The native-path decision is made when
 consumption starts, so an iteration method changed after construction but before
 consumption is observed. Unmodified native inputs can still reuse buffers;
 custom iteration uses the existing bounded row-to-batch conversion. Without a
@@ -196,7 +194,7 @@ for schema in (None, table.schema):
 Terminal consumption closes owned iterators on exhaustion, failure, or short
 circuit. When manually iterating batches, close the returned iterator on early
 exit. A custom iterator must also close any iterator it opens itself, as in the
-`closing` block above. The default-schema iteration fix is included in 2.5.0.
+`closing` block above.
 
 ## Record transformations
 
@@ -239,10 +237,10 @@ use the same null rules.
 NaN. Unlike pandas' similarly named methods, these aliases do not treat NaN as
 missing.
 
-In ordinary in-memory joins, `None` keys match one another. In a left join, a
-right-hand field whose value is `None` cannot by itself distinguish a matching
-row containing `None` from an unmatched row padded with `None`; retain a known
-non-null right-side marker when that distinction matters.
+In ordinary in-memory joins, `None` keys match one another. A right-side field
+containing `None` cannot distinguish a matching row from an unmatched row
+padded with `None`. Keep a known non-null right-side marker when that distinction
+matters.
 
 For ordinary Python dictionary rows, grouping and joining NaN keys can depend on
 object identity: repeated use of one NaN object can match, while distinct NaN
@@ -256,7 +254,7 @@ or NaN type.
 A duplicate lookup key can multiply records without warning. Declare the
 relationship you expect when duplicates would indicate bad data:
 
-In the 2.5.0 in-memory Python join path, errors from a key's custom hash or equality operation
+In the in-memory Python join path, errors from a key's custom hash or equality operation
 propagate unchanged. Unhashable keys raise `TypeError`.
 
 ```python
@@ -283,8 +281,8 @@ be unique, or `m:m` to permit duplicates on both sides. Partitioned joins use
 the same checks, and errors name the duplicate side and key.
 
 In the ordinary in-memory path, inner, left, semi, and anti joins index the
-entire right input before reading the left; even an empty left input or a
-downstream `take(1)` does not avoid that right-side read. The right input must
+entire right input before reading the left. An empty left input or downstream
+`take(1)` does not avoid that read. The right input must
 therefore be finite for these operations to produce output. Semi and anti joins
 retain qualifying left records, including duplicates. Ordinary right and full
 joins materialize both sides. Spill and other execution paths have their own
@@ -309,7 +307,34 @@ unbounded bucket. Temporary files are removed. Pass a custom `SpillLimits` to
 Highly skewed or many-to-many input may exceed these limits even with spill
 enabled.
 
-## Null filtering and lookup failures (2.5.0)
+`Flow.with_limits()`, `Rows.with_limits()`, and `Pairs.with_limits()` accept
+`QueryLimits(max_spill_bytes=...)` to cap the current query's retained
+temporary files across spill runs and partitions.
+Every spill writer checks encoded growth before writing; SQLite-backed exact
+membership uses a page ceiling and refreshes current database size at
+transaction boundaries. The default is no query-level disk cap.
+
+Ordinary inner and left joins over supported primitive Arrow record sources and
+Boolean/integer NumPy record sources adapt the right-side build index to the
+query memory budget. When it no longer fits, the operator transfers cached keys
+and records into partitioned execution. Semi and anti joins adapt their right-side key set in
+the same source domains. Right and full joins select partitioned execution
+when the typed working-set estimate exceeds the query budget. For inner/left,
+semi/anti, right, and full, the adaptive spill path reads the complete right
+side before consuming the left side. Other sources keep their existing
+execution strategy. Skewed inner/left leaves can use disk-backed block probing;
+right/full skew and unique-left validation that cannot fit one leaf can still
+raise a resource-limit error.
+
+An explicit `partitions=...` join uses the same right-first unique-key validation
+for typed Arrow/Parquet and Boolean/integer NumPy direct-field keys. Those key
+domains have a stable primitive encoding for `ExactDiskSet`. For other key
+domains, the external join partitions both inputs before validating keys within
+the resulting leaves; unique-right errors can therefore occur after the left
+source has been consumed. Arbitrary Python keys keep Python equality and hashing
+semantics and are not encoded for disk membership.
+
+## Null filtering and lookup failures
 
 `drop_nulls()` propagates selected lookup failures. `None` remains null.
 The `how="any"` and `how="all"` policies inspect fields from left to right and
@@ -354,18 +379,40 @@ belong to the same group. In ordinary dictionary-row samples a `None` key is
 kept, while a missing selected key raises `SelectionError`. `group_by_sorted()`
 instead groups adjacent ascending keys and applies the constraints below.
 
-In the 2.5.0 in-memory Python grouping path, errors from a key's custom hash or equality
+For ordinary grouped aggregation over a typed Arrow/Parquet source, a large
+or unknown source-size estimate selects an adaptive path for project-owned
+`count`, integer `sum`, `min`, and `max`, and non-null numeric `sum`, `mean`,
+`variance`, and `std` lanes. Floating `min` and `max` remain on the ordinary
+path because Python's NaN ordering and first-representative behavior depend on
+encounter order. Composite primitive Arrow keys (Boolean, integer, string,
+binary, or null) and Boolean/integer NumPy columns are supported. Structured direct-field filters, projections, and renames can feed the Arrow
+path. The reader applies available Parquet pushdown. Arrow filters and
+projections retain RecordBatch columns, and selected values from the bounded
+batch enter the adaptive group state. Parquet schema metadata supplies field
+types during planning; scans still read RecordBatches incrementally. Unsupported
+or declined Arrow expressions run through their canonical Python operation path
+for that batch.
+
+Integer sums retain Python integer precision. Floating sums use ordinary
+floating-point addition within and between partial states, so partitioning can
+change rounding; signed zero follows that addition order. Bitwise equality with
+sequential execution is not promised. Mean, variance, and standard deviation use the
+project's `OnlineStatistics` state: inputs are converted to `float`, the mean
+uses compensated summation, and variance uses shifted-origin Welford updates
+with Chan merging. NaN and infinities are accepted; ordinary float arithmetic
+determines the mean, while variance and standard deviation become NaN after a
+non-finite observation. Empty groups do not occur; `ddof` retains the
+collector's existing finalization contract. Nullable Arrow value fields,
+arbitrary collectors, and Python iterator sources keep their existing path.
+The adaptive path keeps compact states in memory, then transfers them into the
+existing external grouping path when reservations no longer fit; call
+`spill()` to request external grouping explicitly.
+
+In the in-memory Python grouping path, errors from a key's custom hash or equality
 operation propagate unchanged. Unhashable keys raise `TypeError`.
 
-Since 2.2.0, Python grouping uses the current selector if a source
-or callback changes its code or closure. The previous field shortcut could keep
-using an old field and merge distinct groups.
-
-Grouping with one collector also uses the current `step` after truth-testing a
-custom `done` result. Temporary states and unused keys are released at the same
-points as in the general collector path, including when the output iterator is
-closed early. Release callbacks can therefore affect the next row or finisher as
-expected.
+Collector values are immutable through their supported public API. Group key
+selectors remain ordinary callbacks and retain their documented invocation order.
 
 ::: fpstreams.data.tabular.GroupedRows
     options:
@@ -373,7 +420,7 @@ expected.
       show_root_heading: true
       show_source: false
 
-## Grouping sorted records {#grouping-sorted-records-current-source}
+## Grouping sorted records {#grouping-sorted-records}
 
 `group_by_sorted()` uses the same key names and `.aggregate()` API as `group_by()`.
 The input must already be ascending by exact builtin int, str, bytes, or nonempty
@@ -391,11 +438,11 @@ result = (
 assert result == [{"region": "eu", "total": 5}]
 ```
 
-Added in 2.2.0. It buffers no
+It buffers no
 complete group. Aggregators that collect values still grow their own state;
 `.spill()` raises `ValueError` in this mode. Ordinary `group_by()` is unchanged.
 
-## Joining sorted records {#joining-sorted-records-current-source}
+## Joining sorted records {#joining-sorted-records}
 
 `join_sorted(other, on=..., how="inner", validate="m:m")` accepts ascending
 inputs and supports inner, left, semi, and anti joins. It preserves left order
@@ -414,7 +461,7 @@ Later records may omit columns but cannot introduce new ones. This restriction
 allows output to start without scanning the entire right source. Suffixes and
 shared key columns follow ordinary `join()` rules. Validation supports m:m,
 m:1, 1:m, and 1:1, and checks the consumed prefix. Neither method infers sorting
-or changes ordinary `join()` execution. This API was added in 2.2.0.
+or changes ordinary `join()` execution.
 
 Like `merge_sorted()`, a sorted join acquires source iterators in its composed
 branches before pulling rows. It rejects iterator aliases and closes acquired

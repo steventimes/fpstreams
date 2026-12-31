@@ -65,11 +65,7 @@ class _RollingStatistics:
     def _sum(self, value: float) -> None:
         """Maintain a compensated sum for mean output independently of variance updates."""
         combined = self.total + value
-        if (
-            math.isfinite(self.total)
-            and math.isfinite(value)
-            and math.isfinite(combined)
-        ):
+        if math.isfinite(self.total) and math.isfinite(value) and math.isfinite(combined):
             self.compensation += (
                 (self.total - combined) + value
                 if abs(self.total) >= abs(value)
@@ -125,9 +121,7 @@ class _RollingStatistics:
         if repair or self.updates >= self.size or not math.isfinite(self.m2):
             self._rebuild()
         mean = (self.total + self.compensation) / self.count if self.count else None
-        variance = (
-            self.m2 / (self.count - self.ddof) if self.count > self.ddof else None
-        )
+        variance = self.m2 / (self.count - self.ddof) if self.count > self.ddof else None
         if variance is not None and variance < 0:
             variance = 0.0
         return self.count, mean, variance
@@ -223,11 +217,7 @@ class OnlineStatistics:
         self.count += 1
 
         combined = self.total + value
-        if (
-            math.isfinite(self.total)
-            and math.isfinite(value)
-            and math.isfinite(combined)
-        ):
+        if math.isfinite(self.total) and math.isfinite(value) and math.isfinite(combined):
             self.compensation += (
                 (self.total - combined) + value
                 if abs(self.total) >= abs(value)
@@ -252,6 +242,47 @@ class OnlineStatistics:
         """
         mean = (self.total + self.compensation) / self.count if self.count else 0.0
         return self.count, mean, self.squared_deviations
+
+    def merge(self, other: OnlineStatistics) -> None:
+        """Merge one partition state with Chan's pairwise Welford equations.
+
+        The left state remains the destination. The merged result is mathematically
+        equivalent to processing both partitions, but floating-point rounding follows
+        this partition order and is not bitwise equal to a sequential pass.
+        """
+        right_count = other.count
+        if not right_count:
+            return
+        if not self.count:
+            self.count = right_count
+            self.total = other.total
+            self.compensation = other.compensation
+            self.rolling_mean = other.rolling_mean
+            self.squared_deviations = other.squared_deviations
+            self._origin = other._origin
+            return
+
+        left_count = self.count
+        count = left_count + right_count
+        right_mean = (other._origin - self._origin) + other.rolling_mean
+        delta = right_mean - self.rolling_mean
+        self.rolling_mean += delta * (right_count / count)
+        self.squared_deviations += other.squared_deviations + delta * delta * (
+            left_count * (right_count / count)
+        )
+
+        for value in (other.total, other.compensation):
+            combined = self.total + value
+            if math.isfinite(self.total) and math.isfinite(value) and math.isfinite(combined):
+                self.compensation += (
+                    (self.total - combined) + value
+                    if abs(self.total) >= abs(value)
+                    else (value - combined) + self.total
+                )
+            else:
+                self.compensation = 0.0
+            self.total = combined
+        self.count = count
 
 
 def compensated_mean(values: Iterable[Any]) -> float | None:

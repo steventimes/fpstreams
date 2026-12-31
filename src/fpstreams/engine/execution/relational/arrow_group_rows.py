@@ -132,9 +132,7 @@ def _materialize_arrow_group_rows(
         )
         return rows
 
-    if grouped.num_rows >= _TAKE_MIN_GROUPS and not types.is_dictionary(
-        grouped_key_values.type
-    ):
+    if grouped.num_rows >= _TAKE_MIN_GROUPS and not types.is_dictionary(grouped_key_values.type):
         order = pc.index_in(encounter_order, value_set=grouped_key_values)
         if order.null_count:
             return None

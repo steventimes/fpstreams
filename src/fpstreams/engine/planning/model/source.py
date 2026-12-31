@@ -95,8 +95,7 @@ class Source(Generic[T]):
         value_type = _BUILTIN_TYPE(value)
         # A custom metaclass can compare equal to a builtin without sharing its layout.
         safely_sized = (
-            _BUILTIN_TYPE(value_type) is _BUILTIN_TYPE
-            and value_type in _SAFE_SIZED_TYPES
+            _BUILTIN_TYPE(value_type) is _BUILTIN_TYPE and value_type in _SAFE_SIZED_TYPES
         )
         native_sequence = safely_sized and value_type in _NATIVE_SOURCE_TYPES
         try:
@@ -123,9 +122,7 @@ class Source(Generic[T]):
                     value,
                 )
             if not safely_sized:
-                source.facts = replace(
-                    source.facts, replayability=Replayability.UNKNOWN
-                )
+                source.facts = replace(source.facts, replayability=Replayability.UNKNOWN)
             return source
         iterator = iter(value)
         return cls(
@@ -213,9 +210,7 @@ class Source(Generic[T]):
         """Claim and return retained native data after validating its expected container type."""
         native_data = self.native_data
         if not isinstance(native_data, expected_type):
-            raise TypeError(
-                f"source does not provide {expected_type.__name__} native data"
-            )
+            raise TypeError(f"source does not provide {expected_type.__name__} native data")
         self._claim()
         return native_data
 

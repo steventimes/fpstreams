@@ -7,22 +7,22 @@ from collections.abc import Iterator
 from typing import Any, Literal as TypeLiteral
 
 from fpstreams.core.expressions.row_ir import Field
+from fpstreams.engine.execution.arrow import (
+    _ARROW_PYTHON_EXTREME_MAX_ROWS,
+    _ARROW_REDUCTION_MISSING,
+    _EXPECTED_ARROW_ERRORS,
+    ArrowI64Reduction as _ArrowI64Reduction,
+    _arrow_modules,
+    _expr_of,
+    arrow_schema_has_primitive_rows,
+    observe_arrow_batch_rows,
+)
 from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan
 from fpstreams.engine.planning.backends.arrow.source import (
     ArrowBatchSource as _ArrowBatchSource,
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.sync import MapOp
-from fpstreams.engine.execution.arrow import (
-    ArrowI64Reduction as _ArrowI64Reduction,
-    _ARROW_PYTHON_EXTREME_MAX_ROWS,
-    _ARROW_REDUCTION_MISSING,
-    _EXPECTED_ARROW_ERRORS,
-    _arrow_modules,
-    _expr_of,
-    arrow_schema_has_primitive_rows,
-    observe_arrow_batch_rows,
-)
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 
 
@@ -76,7 +76,7 @@ def _reduce_arrow_i64_extreme_batches(
     kind: TypeLiteral["min", "max"],
     pc: Any,
     *,
-    capture_source_value_error: bool,
+    capture_source_error: bool,
 ) -> _ArrowI64Reduction:
     """Reduce one exact int64 extreme while keeping source failures distinct."""
     seen = False
@@ -87,20 +87,26 @@ def _reduce_arrow_i64_extreme_batches(
         except StopIteration:
             break
         except ValueError as error:
-            if capture_source_value_error:
+            if capture_source_error:
                 value = None if current is _ARROW_REDUCTION_MISSING else current
                 return _ArrowI64Reduction(seen, value, error)
             raise
         try:
             observe_arrow_batch_rows(batch)
         except ValueError as error:
-            if capture_source_value_error:
+            if capture_source_error:
                 value = None if current is _ARROW_REDUCTION_MISSING else current
                 return _ArrowI64Reduction(seen, value, error)
             raise
         if batch.num_rows:
             seen = True
-            current = arrow_i64_extreme(current, batch.column(field_index), kind, pc)
+            current = arrow_i64_extreme(
+                current,
+                batch.column(field_index),
+                kind,
+                pc,
+                missing=_ARROW_REDUCTION_MISSING,
+            )
     return _ArrowI64Reduction(
         seen,
         None if current is _ARROW_REDUCTION_MISSING else current,
@@ -114,14 +120,14 @@ def reduce_arrow_i64_batches(
     pa: Any,
     pc: Any,
     *,
-    capture_source_value_error: bool = False,
+    capture_source_error: bool = False,
 ) -> _ArrowI64Reduction:
     """Reduce exact int64 columns without losing empty or ordered-null semantics."""
     seen = False
     try:
         iterator = iter(batches)
     except ValueError as error:
-        if capture_source_value_error:
+        if capture_source_error:
             identity = 0 if kind == "sum" else None
             return _ArrowI64Reduction(False, identity, error)
         raise
@@ -133,13 +139,13 @@ def reduce_arrow_i64_batches(
             except StopIteration:
                 break
             except ValueError as error:
-                if capture_source_value_error:
+                if capture_source_error:
                     return _ArrowI64Reduction(seen, total, error)
                 raise
             try:
                 observe_arrow_batch_rows(batch)
             except ValueError as error:
-                if capture_source_value_error:
+                if capture_source_error:
                     return _ArrowI64Reduction(seen, total, error)
                 raise
             row_count = int(batch.num_rows)
@@ -153,7 +159,7 @@ def reduce_arrow_i64_batches(
         field_index,
         kind,
         pc,
-        capture_source_value_error=capture_source_value_error,
+        capture_source_error=capture_source_error,
     )
 
 
@@ -190,7 +196,7 @@ def try_arrow_i64_field_reduction(
                 kind,
                 pa,
                 pc,
-                capture_source_value_error=True,
+                capture_source_error=True,
             )
         try:
             return reduce_arrow_i64_batches(
@@ -199,7 +205,7 @@ def try_arrow_i64_field_reduction(
                 kind,
                 pa,
                 pc,
-                capture_source_value_error=True,
+                capture_source_error=True,
             )
         except _EXPECTED_ARROW_ERRORS:
             return None

@@ -226,25 +226,6 @@ def test_statistics_reject_numpy_complex_before_conversion_and_close_source(term
     assert pulled == [0, 1] and closed == [True]
 
 
-@pytest.mark.parametrize("terminal", ["statistics", "rolling"])
-def test_numeric_fast_path_observes_live_classification(monkeypatch, terminal):
-    from fpstreams.core.collecting import statistics
-
-    calls = []
-
-    def reject(value, kind):
-        calls.append((value, kind))
-        return False
-
-    monkeypatch.setitem(statistics.__dict__, "isinstance", reject)
-    with pytest.raises(TypeError, match="real numeric values"):
-        if terminal == "statistics":
-            flow([1]).collect(fpstreams.Collectors.statistics())
-        else:
-            flow([1]).rolling_statistics(2).to_list()
-    assert calls == [(1, statistics.Number)]
-
-
 def test_shared_numeric_validation_retains_real_protocols_and_nonfinite_policies():
     from decimal import Decimal
     from fractions import Fraction
@@ -891,45 +872,13 @@ def test_ranked_aggregation_keeps_comparison_errors_primary(kind):
     assert events == ["closed"]
 
 
-@pytest.mark.parametrize("reduction_type", [fpstreams.Aggregator, fpstreams.Collector])
-def test_multi_metric_grouping_observes_sibling_and_self_lifecycle_replacements(reduction_type):
-    events = []
-
-    def replacement_step(state, row):
-        events.append(("second", row["value"]))
-        return state + 10
-
-    second = reduction_type(lambda: 0, lambda state, _row: state + 1)
-
-    def first_step(state, row):
-        value = row["value"]
-        events.append(("first", value))
-        object.__setattr__(second, "step", replacement_step)
-        if value == 1:
-            object.__setattr__(second, "done", lambda state: state >= 10)
-        if value == 2:
-            from fpstreams.core.collecting._collector_base import _never_done
-
-            object.__setattr__(second, "done", _never_done)
-            object.__setattr__(first, "step", lambda state, row: state + row["value"] * 10)
-            object.__setattr__(first, "finish", lambda state: ("finished", state))
-        return state + value
-
-    first = reduction_type(lambda: 0, first_step)
-    actual = (
-        fpstreams.rows([{"id": 1, "value": value} for value in (1, 2, 3)])
-        .with_engine("python")
-        .group_by("id")
-        .aggregate(first=first, second=second)
-        .to_list()
-    )
-    assert actual == [{"id": 1, "first": ("finished", 33), "second": 30}]
-    assert events == [("first", 1), ("second", 1), ("first", 2), ("second", 2), ("second", 3)]
-
-
-@pytest.mark.parametrize("kind,index", [("min_by", 1), ("max_by", 0)])
-@pytest.mark.parametrize("selector", ["score", lambda row: row["score"]])
-def test_extremum_by_returns_first_winning_item_without_comparing_payloads(kind, index, selector):
+@pytest.mark.parametrize(
+    ("kind", "index", "selector"),
+    [("min_by", 1, "score"), ("max_by", 0, "score")],
+)
+def test_extremum_by_returns_first_winning_item_without_comparing_payloads(
+    kind: str, index: int, selector: str
+) -> None:
     records = [
         {"score": 8, "payload": object()},
         {"score": 2, "payload": object()},
@@ -1064,123 +1013,6 @@ def _sequential_native_pairs() -> list[tuple[int, int]]:
 
 
 # --- Collector composition ---
-
-
-@pytest.mark.parametrize("collector_type", [fpstreams.Collector, fpstreams.Aggregator])
-def test_collector_lifecycle_fields_preserve_frozen_and_explicit_replacement_contract(
-    collector_type: Any,
-) -> None:
-    from dataclasses import FrozenInstanceError
-
-    def step(state: int, value: int) -> int:
-        return state + value
-
-    collector = collector_type(lambda: 0, step)
-    assert collector.step is step
-    assert collector([1, 2, 3]) == 6
-    with pytest.raises(FrozenInstanceError):
-        collector.step = lambda state, value: state + value * 10
-    assert collector.step is step
-
-    def replacement(state: int, value: int) -> int:
-        return state + value * 10
-
-    object.__setattr__(collector, "step", replacement)
-    assert collector.step is replacement
-    assert collector([1, 2, 3]) == 60
-    with pytest.raises(AttributeError, match=r"^__delete__$"):
-        object.__delattr__(collector, "step")
-    assert collector.step is replacement
-
-
-def test_collector_subclass_uses_inherited_live_lifecycle_fields() -> None:
-    class CustomCollector(fpstreams.Collector[int, int, int]):
-        __slots__ = ()
-
-    collector = CustomCollector(lambda: 0, lambda state, value: state + value)
-    object.__setattr__(collector, "finish", lambda state: state * 10)
-    assert collector([1, 2, 3]) == 60
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("asynchronous", [False, True])
-async def test_collapse_completed_collectors_observe_live_hooks_and_completion_truthiness(
-    asynchronous,
-):
-    from fpstreams.core.collecting._collector_base import _never_done
-
-    for resume in (False, True):
-        events = []
-
-        def step(state, value, events=events):
-            events.append(("step", value))
-            return [*state, value]
-
-        collector = fpstreams.Collector(list, step, tuple, done=bool)
-
-        def adjacent(left, right, events=events, collector=collector, resume=resume):
-            events.append(("pair", left, right))
-            if right == 3:
-                object.__setattr__(collector, "done", _never_done if resume else bool)
-                object.__setattr__(collector, "finish", lambda state: ("live", *state))
-            return right != 4
-
-        query = fpstreams.aflow([1, 2, 3, 4]) if asynchronous else flow([1, 2, 3, 4])
-        result = query.collapse(adjacent, collector).to_list()
-        if asynchronous:
-            result = await result
-        assert result == [("live", 1, 3) if resume else ("live", 1), ("live", 4)]
-        assert events == [
-            ("step", 1),
-            ("pair", 1, 2),
-            ("pair", 2, 3),
-            *([("step", 3)] if resume else []),
-            ("pair", 3, 4),
-            ("step", 4),
-        ]
-
-    checks = []
-
-    class Completed:
-        def __bool__(self):
-            checks.append("bool")
-            return True
-
-    collector = fpstreams.Collector(
-        list,
-        lambda state, value: [*state, value],
-        tuple,
-        done=lambda state: Completed() if state else False,
-    )
-    query = fpstreams.aflow([1, 2, 3, 4]) if asynchronous else flow([1, 2, 3, 4])
-    result = query.collapse(lambda _left, _right: True, collector).to_list()
-    if asynchronous:
-        result = await result
-    assert result == [(1,)]
-    assert checks == ["bool"] * 3
-
-    class LiveCollector(fpstreams.Collector):
-        armed = False
-
-        def __getattribute__(self, name):
-            if name == "done" and object.__getattribute__(self, "armed"):
-                object.__setattr__(self, "armed", False)
-                return _never_done
-            return super().__getattribute__(name)
-
-    # Arm the custom getter only after construction and the first completed state.
-    custom = LiveCollector(list, lambda state, value: [*state, value], tuple, done=bool)
-
-    def arm(left, _right):
-        if left == 1:
-            object.__setattr__(custom, "armed", True)
-        return True
-
-    query = fpstreams.aflow([1, 2, 3]) if asynchronous else flow([1, 2, 3])
-    result = query.collapse(arm, custom).to_list()
-    if asynchronous:
-        result = await result
-    assert result == [(1, 2)]
 
 
 def test_flow_conveniences_and_collectors_stay_thin_and_pythonic() -> None:
@@ -1588,39 +1420,6 @@ def test_teeing_requires_both_downstream_combiners(unmergeable):
         1 if unmergeable in {"left", "both"} else 3,
         1 if unmergeable in {"right", "both"} else 3,
     )
-
-
-@pytest.mark.parametrize("when", ["before", "during_left"])
-@pytest.mark.parametrize("remove", [False, True])
-def test_teeing_merge_observes_live_downstream_combiners(when, remove):
-    calls = []
-    left = fpstreams.Collectors.counting()
-    right = fpstreams.Collectors.summing()
-
-    def replace_right():
-        object.__setattr__(right, "combine", None if remove else lambda a, b: a + b + 100)
-
-    def combine_left(a, b):
-        calls.append("left")
-        if when == "during_left":
-            replace_right()
-        return a + b
-
-    object.__setattr__(left, "combine", combine_left)
-    collector = fpstreams.Collectors.teeing(left, right, lambda a, b: (a, b))
-    first, second = collector.initializer(), collector.initializer()
-    first = collector.step(first, 1)
-    second = collector.step(second, 2)
-    if when == "before":
-        replace_right()
-    assert collector.combine is not None
-    if remove:
-        with pytest.raises(ValueError, match="combine"):
-            collector.combine(first, second)
-        assert calls == ([] if when == "before" else ["left"])
-    else:
-        assert collector.finish(collector.combine(first, second)) == (2, 103)
-        assert calls == ["left"]
 
 
 def test_teeing_stops_when_both_downstreams_are_complete() -> None:
@@ -2043,46 +1842,6 @@ def test_pair_tail_fusion_checks_exact_policy_before_membership(tail: str) -> No
     assert events == ["opened", ("eq", "last"), "closed"]
 
 
-@pytest.mark.parametrize("tail", ["map_value", "map_pair", "filter_value", "filter_pair"])
-def test_pair_tail_fusion_rechecks_consumer_after_source_open(
-    monkeypatch: pytest.MonkeyPatch,
-    tail: str,
-) -> None:
-    """A source-open mutation of PairDictConsumer.__call__ disables every tail fusion."""
-    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
-
-    events: list[str] = []
-    marker: dict[object, object] = {"sentinel": object()}
-
-    def replacement_consumer(
-        _self: PairDictConsumer,
-        _iterator: Iterator[object],
-    ) -> dict[object, object]:
-        events.append("consumer")
-        return marker
-
-    class Source:
-        def __iter__(self) -> Iterator[tuple[str, int]]:
-            events.append("opened")
-            monkeypatch.setattr(PairDictConsumer, "__call__", replacement_consumer)
-            return iter((("a", 1),))
-
-    pairs = fpstreams.pairs(Source())
-    if tail == "map_value":
-        pipeline = pairs.map_values(lambda value: value * 10)
-    elif tail == "map_pair":
-        pipeline = pairs.map_pairs(lambda key, value: (key, value * 10))
-    elif tail == "filter_value":
-        pipeline = pairs.filter_values(lambda value: value > 0)
-    else:
-        pipeline = pairs.filter_pairs(lambda _key, value: value > 0)
-
-    result = pipeline.to_dict(on_duplicate="last")
-
-    assert result is marker
-    assert events == ["opened", "consumer"]
-
-
 def test_pair_filter_to_dict_consumes_the_structured_tail_directly(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2216,76 +1975,6 @@ def test_pair_filter_to_dict_truth_exhaustion_closes_the_source(
 
     assert result == {"a": 1}
     assert calls == [1, 2]
-    assert closed
-
-
-@pytest.mark.parametrize("side", ["value", "pair"])
-def test_pair_side_map_to_dict_retains_active_failpoint_boundaries(side: str) -> None:
-    """Instrumentation keeps the canonical callback transition instead of using fusion."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    error = RuntimeError("stop before callback")
-    pairs = fpstreams.pairs([("a", 1)])
-    values = (
-        pairs.map_values(lambda value: value * 10)
-        if side == "value"
-        else pairs.map_pairs(lambda key, value: (key, value * 10))
-    )
-
-    with failpoint("callback.before", error), pytest.raises(RuntimeError) as raised:
-        values.to_dict(on_duplicate="last")
-
-    assert raised.value is error
-
-
-@pytest.mark.parametrize("tail", ["map", "map_pair", "filter"])
-def test_pair_structured_to_dict_rechecks_failpoints_activated_while_opening_source(
-    tail: str,
-) -> None:
-    """A source-open side effect can require instrumentation before the first callback."""
-    from contextlib import AbstractContextManager
-
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    error = RuntimeError("stop before callback")
-    callbacks: list[int] = []
-    closed = False
-
-    class OpenedIterator(Iterator[tuple[str, int]]):
-        def __init__(self, scope: AbstractContextManager[None]) -> None:
-            self._values = iter((("a", 1),))
-            self._scope = scope
-
-        def __next__(self) -> tuple[str, int]:
-            return next(self._values)
-
-        def close(self) -> None:
-            nonlocal closed
-            closed = True
-            self._scope.__exit__(None, None, None)
-
-    class ActivatingSource:
-        def __iter__(self) -> Iterator[tuple[str, int]]:
-            scope = failpoint("callback.before", error)
-            scope.__enter__()
-            return OpenedIterator(scope)
-
-    def transform(value: int) -> int:
-        callbacks.append(value)
-        return value * 10
-
-    pairs = fpstreams.pairs(ActivatingSource())
-    if tail == "map":
-        values = pairs.map_values(transform)
-    elif tail == "map_pair":
-        values = pairs.map_pairs(lambda key, value: (key, transform(value)))
-    else:
-        values = pairs.filter_pairs(lambda _key, value: bool(transform(value)))
-    with pytest.raises(RuntimeError) as raised:
-        values.to_dict(on_duplicate="last")
-
-    assert raised.value is error
-    assert callbacks == []
     assert closed
 
 
@@ -2453,48 +2142,6 @@ def test_pair_row_expression_filter_native_threshold_is_128_rows(
     assert native_sizes == [128]
 
 
-@pytest.mark.parametrize(
-    "mutation",
-    ["program", "root", "expression", "row_program_call"],
-)
-def test_pair_row_expression_filter_rejects_mutated_cached_program(
-    monkeypatch: pytest.MonkeyPatch,
-    mutation: str,
-) -> None:
-    """Every live RowProgram component stays authoritative over native lowering."""
-    from fpstreams import _native
-    from fpstreams.core.expressions.row_eval import RowProgram
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("a mutated RowProgram reached native execution")
-
-    expression = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
-    expression((0, 0))
-    evaluator = expression._evaluate
-    program = evaluator._program
-    assert type(program) is RowProgram
-
-    if mutation == "program":
-        evaluator._program = lambda _row: False  # type: ignore[assignment]
-    elif mutation == "root":
-        object.__setattr__(program, "root", object())
-    elif mutation == "expression":
-        object.__setattr__(program, "expression", lambda _row: False)
-    else:
-        monkeypatch.setattr(RowProgram, "__call__", lambda _self, _row: False)
-    monkeypatch.setattr(_native, "pair_i64_row_filter_to_dict_exact_prefix", unexpected)
-
-    values = [(index, index + 1) for index in range(128)]
-    result = fpstreams.pairs(values).filter_pairs(expression).to_dict(on_duplicate="last")
-
-    expected = (
-        {key: value for key, value in values if (key + value) % 3 == 0}
-        if mutation == "root"
-        else {}
-    )
-    assert result == expected
-
-
 def test_pair_row_expression_native_boundary_resumes_python_on_the_same_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2543,92 +2190,6 @@ def test_pair_row_expression_duplicate_error_stays_on_the_python_sink(
 
     with pytest.raises(fpstreams.DuplicateKeyError, match=r"^Duplicate key: 0$"):
         fpstreams.pairs(values).filter_pairs(expression).to_dict()
-
-
-def test_pair_row_expression_rechecks_source_methods_before_live_retained_lookup(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A post-open class mutation must resume without calling the replaced lookup."""
-    from fpstreams.engine.planning.model.source import Source
-    from fpstreams.engine.runtime import failpoints
-
-    values = [(index, index + 1) for index in range(2_048)]
-    expression = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
-    original_hit = failpoints.hit
-
-    def replacement_retained(_source: Source[object]) -> object:
-        raise AssertionError("a post-open guard must not call a replaced source method")
-
-    def replace_after_open(name: str) -> None:
-        if name == "source.open.after":
-            monkeypatch.setattr(Source, "retained_sequence", replacement_retained)
-        original_hit(name)
-
-    monkeypatch.setattr(failpoints, "hit", replace_after_open)
-
-    assert fpstreams.pairs(values).filter_pairs(expression).to_dict(on_duplicate="last") == {
-        key: value for key, value in values if (key + value) % 3 == 0
-    }
-
-
-def test_pair_value_filter_rechecks_source_methods_after_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A source-open class mutation resumes without calling the replaced inspection hook."""
-    from fpstreams.engine.planning.model.source import Source
-
-    values = _sequential_native_pairs()
-    entries = fpstreams.pairs(values).filter_values(fpstreams.item >= 139_995)
-    source = entries.to_flow()._pipeline.source
-
-    def replacement_retained(_source: Source[object]) -> object:
-        raise AssertionError("a post-open guard must not call a replaced source method")
-
-    def open_and_replace_source_method() -> Iterator[tuple[int, int]]:
-        monkeypatch.setattr(Source, "retained_sequence", replacement_retained)
-        return iter(values)
-
-    source._factory = open_and_replace_source_method
-
-    assert entries.to_dict(on_duplicate="last") == {
-        index: index for index in range(139_995, 140_000)
-    }
-
-
-@pytest.mark.parametrize(
-    ("expression", "values"),
-    [
-        (fpstreams.item >= 139_995, _sequential_native_pairs()),
-        (
-            fpstreams.fitem >= 139_995.0,
-            [(index, index + 0.5) for index in range(140_000)],
-        ),
-    ],
-)
-def test_pair_value_filter_rejects_a_mismatched_cached_evaluator(
-    monkeypatch: pytest.MonkeyPatch,
-    expression: object,
-    values: list[tuple[int, object]],
-) -> None:
-    """Native instructions cannot bypass the evaluator used by the Python sink."""
-    from fpstreams import _native
-    from fpstreams.core.expressions.scalar import Expr, FExpr
-
-    assert isinstance(expression, (Expr, FExpr))
-    object.__setattr__(expression, "_evaluator", lambda _value: False)
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("a mismatched evaluator must retain canonical Python execution")
-
-    endpoint = (
-        "pair_i64_value_filter_to_dict_exact_prefix"
-        if isinstance(expression, Expr)
-        else "pair_f64_value_filter_to_dict_exact_prefix"
-    )
-    monkeypatch.setattr(_native, endpoint, unexpected)
-
-    entries = fpstreams.pairs(values).filter_values(expression)
-    assert entries.to_dict(on_duplicate="last") == {}
 
 
 def test_pair_value_filter_reuses_the_predicate_snapshotted_before_native_entry(
@@ -2840,98 +2401,6 @@ def test_pair_value_filter_native_signal_mutation_is_seen_by_the_opened_list_ite
     assert result == {"late": 2}
 
 
-def test_pair_value_filter_post_open_failpoint_closes_the_source_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A failpoint activated while opening deopts and leaves one cleanup owner."""
-    from contextlib import AbstractContextManager
-
-    from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    values = _sequential_native_pairs()
-    entries = fpstreams.pairs(values).filter_values(fpstreams.item >= 0)
-    source = entries.to_flow()._pipeline.source
-    error = RuntimeError("stop after pull")
-    closes = 0
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("an active failpoint must disable the native filter sink")
-
-    class OpenedIterator(Iterator[tuple[int, int]]):
-        def __init__(self, scope: AbstractContextManager[None]) -> None:
-            self._values = iter(values)
-            self._scope = scope
-
-        def __next__(self) -> tuple[int, int]:
-            return next(self._values)
-
-        def close(self) -> None:
-            nonlocal closes
-            closes += 1
-            if closes != 1:
-                raise AssertionError("source iterator was closed more than once")
-            self._scope.__exit__(None, None, None)
-
-    def open_with_failpoint() -> Iterator[tuple[int, int]]:
-        scope = failpoint("iterator.pull.after", error)
-        scope.__enter__()
-        return OpenedIterator(scope)
-
-    monkeypatch.setattr(
-        _native,
-        "pair_i64_value_filter_to_dict_exact_prefix",
-        unexpected,
-    )
-    source._factory = open_with_failpoint
-    with pytest.raises(RuntimeError) as raised:
-        entries.to_dict(on_duplicate="last")
-
-    assert raised.value is error
-    assert closes == 1
-
-
-@pytest.mark.parametrize("guard", ["endpoint", "operation"])
-def test_pair_value_filter_rechecks_live_endpoint_and_operation(
-    monkeypatch: pytest.MonkeyPatch,
-    guard: str,
-) -> None:
-    """Source opening cannot leave a stale endpoint or stale predicate in native execution."""
-    from fpstreams import _native
-    from fpstreams.engine.planning.backends.pairs import PairFilterDescriptor
-
-    values = [(index % 8, index) for index in range(140_000)]
-    entries = fpstreams.pairs(values).filter_values(fpstreams.item >= 139_995)
-    source = entries.to_flow()._pipeline.source
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("a changed live guard must retain Python execution")
-
-    if guard == "endpoint":
-
-        def open_and_replace() -> Iterator[tuple[int, int]]:
-            monkeypatch.setattr(
-                _native,
-                "pair_i64_value_filter_to_dict_exact_prefix",
-                unexpected,
-            )
-            return iter(values)
-
-        expected = {index % 8: index for index in range(139_995, 140_000)}
-    else:
-        operation = entries.to_flow()._pipeline.operations[0]
-        assert isinstance(operation.predicate, PairFilterDescriptor)
-
-        def open_and_replace() -> Iterator[tuple[int, int]]:
-            object.__setattr__(operation.predicate, "callback", lambda _value: False)
-            return iter(values)
-
-        expected = {}
-    source._factory = open_and_replace
-
-    assert entries.to_dict(on_duplicate="last") == expected
-
-
 def test_pair_value_filter_native_sink_stays_off_for_unsupported_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -3124,79 +2593,6 @@ def test_pair_unique_to_dict_does_not_compare_engine_subclass_during_eligibility
     assert candidate == canonical
 
 
-def test_pair_unique_to_dict_rechecks_policy_mutated_during_source_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A live policy subclass deopts before its observable comparisons are skipped."""
-    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
-
-    values = _sequential_native_pairs()
-    entries = fpstreams.pairs(values).unique_keys()
-    source = entries.to_flow()._pipeline.source
-    captured: list[PairDictConsumer] = []
-    events: list[object] = []
-    original_init = PairDictConsumer.__init__
-
-    class Policy(str):
-        __hash__ = str.__hash__
-
-        def __eq__(self, other: object) -> bool:
-            events.append(other)
-            return super().__eq__(other)
-
-    def capture_consumer(self: PairDictConsumer, policy: object) -> None:
-        original_init(self, policy)  # type: ignore[arg-type]
-        captured.append(self)
-
-    def open_and_mutate_policy() -> Iterator[tuple[int, int]]:
-        object.__setattr__(captured[0], "policy", Policy("error"))
-        return iter(values)
-
-    monkeypatch.setattr(PairDictConsumer, "__init__", capture_consumer)
-    source._factory = open_and_mutate_policy
-
-    assert entries.to_dict() == dict(values)
-    assert events == ["last", "first"]
-
-
-def test_pair_unique_to_dict_rechecks_consumer_class_mutated_during_source_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A live same-layout class replacement retains canonical dynamic dispatch."""
-    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
-
-    values = _sequential_native_pairs()
-    captured: list[PairDictConsumer] = []
-    original_init = PairDictConsumer.__init__
-
-    class Replacement(PairDictConsumer):
-        __slots__ = ()
-
-        def __call__(self, _iterator: Iterator[object]) -> dict[str, int]:
-            return {"replacement": 1}
-
-    def capture_consumer(self: PairDictConsumer, policy: object) -> None:
-        original_init(self, policy)  # type: ignore[arg-type]
-        captured.append(self)
-
-    monkeypatch.setattr(PairDictConsumer, "__init__", capture_consumer)
-
-    def run(engine: str) -> dict[object, object]:
-        entries = fpstreams.pairs(values).unique_keys()
-        source = entries.to_flow()._pipeline.source
-
-        def open_and_mutate_class() -> Iterator[tuple[int, int]]:
-            object.__setattr__(captured[-1], "__class__", Replacement)
-            return iter(values)
-
-        source._factory = open_and_mutate_class
-        if engine == "python":
-            entries = entries.with_engine("python")
-        return entries.to_dict()
-
-    assert run("auto") == run("python") == {"replacement": 1}
-
-
 def test_pair_unique_native_boundary_preserves_pep479_stop_iteration() -> None:
     """A custom hash exhaustion at the hybrid boundary remains a generator error."""
 
@@ -3262,44 +2658,6 @@ def test_pair_unique_native_boundary_preserves_malformed_pair_errors() -> None:
         fpstreams.pairs(values).unique_keys().with_engine("python").to_dict()  # type: ignore[arg-type]
 
 
-def test_pair_unique_to_dict_rechecks_failpoints_activated_during_source_open() -> None:
-    """A post-open failpoint resumes the instrumented canonical iterator exactly once."""
-    from contextlib import AbstractContextManager
-
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    values = _sequential_native_pairs()
-    entries = fpstreams.pairs(values).unique_keys()
-    source = entries.to_flow()._pipeline.source
-    error = RuntimeError("stop after pull")
-    closed = False
-
-    class OpenedIterator(Iterator[tuple[int, int]]):
-        def __init__(self, scope: AbstractContextManager[None]) -> None:
-            self._values = iter(values)
-            self._scope = scope
-
-        def __next__(self) -> tuple[int, int]:
-            return next(self._values)
-
-        def close(self) -> None:
-            nonlocal closed
-            closed = True
-            self._scope.__exit__(None, None, None)
-
-    def open_with_failpoint() -> Iterator[tuple[int, int]]:
-        scope = failpoint("iterator.pull.after", error)
-        scope.__enter__()
-        return OpenedIterator(scope)
-
-    source._factory = open_with_failpoint
-    with pytest.raises(RuntimeError) as raised:
-        entries.to_dict()
-
-    assert raised.value is error
-    assert closed
-
-
 @pytest.mark.parametrize("engine", ["auto", "python"])
 def test_pair_unique_post_open_fallback_closes_source_once(engine: str) -> None:
     """The canonical fallback exclusively owns a non-idempotent opened iterator."""
@@ -3327,135 +2685,6 @@ def test_pair_unique_post_open_fallback_closes_source_once(engine: str) -> None:
 
     assert entries.to_dict() == dict(values)
     assert closes == 1
-
-
-@pytest.mark.parametrize("engine", ["auto", "python"])
-def test_pair_unique_post_open_respects_noncallable_execution_hook(
-    monkeypatch: pytest.MonkeyPatch,
-    engine: str,
-) -> None:
-    """A source-open replacement of the live executor fails on both engine paths."""
-    from fpstreams.engine.execution.pipelines import physical
-
-    values = _sequential_native_pairs()
-    entries = fpstreams.pairs(values).unique_keys()
-    source = entries.to_flow()._pipeline.source
-
-    def open_and_remove_hook() -> Iterator[tuple[int, int]]:
-        monkeypatch.setattr(physical, "open_operations", None)
-        return iter(values)
-
-    source._factory = open_and_remove_hook
-    if engine == "python":
-        entries = entries.with_engine("python")
-
-    with pytest.raises(TypeError, match="not callable"):
-        entries.to_dict()
-
-
-@pytest.mark.parametrize(
-    "guard",
-    [
-        "source_open",
-        "endpoint_live",
-        "consumer_live",
-        "handler_live",
-        "operation_live",
-    ],
-)
-def test_pair_unique_to_dict_rechecks_live_native_guards(  # noqa: C901 - guard-specific drift
-    monkeypatch: pytest.MonkeyPatch,
-    guard: str,
-) -> None:
-    """Source opening cannot leave a stale endpoint or bypass a replaced opener."""
-    from fpstreams import _native
-    from fpstreams.engine.execution.pairs.dictionary import PairDictConsumer
-    from fpstreams.engine.execution.pipelines import sync_ops
-    from fpstreams.engine.planning.model.source import Source
-    from fpstreams.engine.planning.model.sync import UniqueOp
-
-    values = _sequential_native_pairs()
-    entries = fpstreams.pairs(values).unique_keys()
-    source = entries.to_flow()._pipeline.source
-    endpoint = _native.pair_unique_exact_prefix
-    opens = 0
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("a changed live guard must keep the canonical Python path")
-
-    if guard == "source_open":
-        original_open = Source.open
-
-        def wrapped_open(self: Source[object]) -> Iterator[object]:
-            nonlocal opens
-            opens += 1
-            return original_open(self)
-
-        monkeypatch.setattr(Source, "open", wrapped_open)
-        monkeypatch.setattr(_native, "pair_unique_exact_prefix", unexpected)
-    elif guard == "endpoint_live":
-
-        def open_and_replace_endpoint() -> Iterator[tuple[int, int]]:
-            nonlocal opens
-            opens += 1
-            monkeypatch.setattr(_native, "pair_unique_exact_prefix", unexpected)
-            return iter(values)
-
-        source._factory = open_and_replace_endpoint
-    elif guard == "consumer_live":
-
-        def replacement_consumer(
-            _consumer: PairDictConsumer,
-            _iterator: Iterator[object],
-        ) -> dict[str, int]:
-            return {"replacement": 1}
-
-        def open_and_replace_consumer() -> Iterator[tuple[int, int]]:
-            nonlocal opens
-            opens += 1
-            monkeypatch.setattr(PairDictConsumer, "__call__", replacement_consumer)
-            return iter(values)
-
-        source._factory = open_and_replace_consumer
-    elif guard == "handler_live":
-
-        def empty_unique(
-            _iterator: Iterator[object],
-            _operation: UniqueOp,
-        ) -> Iterator[object]:
-            return iter(())
-
-        def open_and_replace_handler() -> Iterator[tuple[int, int]]:
-            nonlocal opens
-            opens += 1
-            monkeypatch.setitem(sync_ops.OPERATION_HANDLERS, UniqueOp, empty_unique)
-            return iter(values)
-
-        source._factory = open_and_replace_handler
-    else:
-        operation = entries.to_flow()._pipeline.operations[0]
-
-        def open_and_replace_operation() -> Iterator[tuple[int, int]]:
-            nonlocal opens
-            opens += 1
-            object.__setattr__(operation, "key", lambda _pair: 0)
-            return iter(values)
-
-        source._factory = open_and_replace_operation
-
-    expected: dict[object, object]
-    if guard == "consumer_live":
-        expected = {"replacement": 1}
-    elif guard == "handler_live":
-        expected = {}
-    elif guard == "operation_live":
-        expected = {0: 0}
-    else:
-        expected = dict(values)
-    assert entries.to_dict() == expected
-    assert opens == 1
-    if guard == "endpoint_live":
-        assert endpoint is not _native.pair_unique_exact_prefix
 
 
 def test_pairs_exposes_engine_control_without_consuming_input() -> None:
@@ -3677,198 +2906,6 @@ def test_aggregate_values_validates_before_opening_the_source() -> None:
     assert not opened
 
 
-@pytest.mark.parametrize("boundary", ["open", "first_pull"])
-def test_aggregate_values_revalidates_lanes_at_source_boundary(
-    monkeypatch: pytest.MonkeyPatch,
-    boundary: str,
-) -> None:
-    """Direct opening and the first lazy pull can replace a retained lifecycle."""
-    total = fpstreams.agg.sum()
-    replacement = _scaled_sum_step()
-    opens = 0
-
-    def lazy_source() -> Iterator[tuple[str, int]]:
-        monkeypatch.setattr(total.step, "__code__", replacement.__code__)
-        yield "a", 1
-        yield "a", 2
-
-    class Source:
-        def __iter__(self) -> Iterator[tuple[str, int]]:
-            nonlocal opens
-            opens += 1
-            monkeypatch.setattr(total.step, "__code__", replacement.__code__)
-            return iter((("a", 1), ("a", 2)))
-
-    source = Source() if boundary == "open" else lazy_source()
-    assert fpstreams.pairs(source).aggregate_values(total=total) == {"a": {"total": 30}}
-    assert opens == (1 if boundary == "open" else 0)
-
-
-@pytest.mark.parametrize("guard", ["helpers", "closed"])
-def test_aggregate_values_freezes_guards_before_direct_source_open(
-    monkeypatch: pytest.MonkeyPatch,
-    guard: str,
-) -> None:
-    """Direct source opening cannot replace the guard that validates its own mutations."""
-    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
-    total = fpstreams.agg.sum()
-
-    def replacement_step(
-        states: dict[str, int], items: tuple[tuple[str, object], ...], value: int
-    ) -> None:
-        for name, _aggregation in items:
-            states[name] += value * 10
-
-    class Source:
-        def __iter__(self) -> Iterator[tuple[str, int]]:
-            if guard == "helpers":
-                monkeypatch.setattr(pairs_module, "_aggregation_helpers_are_live", lambda: True)
-                monkeypatch.setattr(pairs_module, "step_aggregations", replacement_step)
-            else:
-                from fpstreams.engine.execution.pairs import ClosedPairAggregations
-
-                monkeypatch.setattr(ClosedPairAggregations, "is_live", lambda _self: True)
-                monkeypatch.setattr(
-                    total.step,
-                    "__code__",
-                    _scaled_sum_step().__code__,
-                )
-            return iter((("a", 1), ("a", 2)))
-
-    assert fpstreams.pairs(Source()).aggregate_values(total=total) == {"a": {"total": 30}}
-
-
-def test_aggregate_values_revalidates_helpers_after_the_first_lazy_pull(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """In-place helper code changes remain authoritative over compact lanes."""
-    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
-
-    def replacement(_states: object, _items: object, _value: object) -> None:
-        raise RuntimeError("live step helper")
-
-    def source() -> Iterator[tuple[str, int]]:
-        monkeypatch.setattr(
-            pairs_module.step_aggregations,
-            "__code__",
-            replacement.__code__,
-        )
-        yield "a", 1
-
-    with pytest.raises(RuntimeError, match="live step helper"):
-        fpstreams.pairs(source()).aggregate_values(total=fpstreams.agg.sum())
-
-
-def test_aggregate_values_observes_step_mutation_after_the_first_value() -> None:
-    """A value callback can replace the lifecycle used by the next pair."""
-    total = fpstreams.agg.sum()
-    events: list[str] = []
-
-    def replacement(state: int, _value: object) -> int:
-        events.append("replacement")
-        return state + 100
-
-    class Value:
-        def __radd__(self, state: int) -> int:
-            events.append("radd")
-            object.__setattr__(total, "step", replacement)
-            return state + 2
-
-    result = (
-        fpstreams.pairs([("key", Value()), ("key", 3)])
-        .with_engine("python")
-        .aggregate_values(total=total)
-    )
-
-    assert result == {"key": {"total": 102}}
-    assert events == ["radd", "replacement"]
-
-
-def test_aggregate_values_freezes_helper_guard_code_before_lazy_pull(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A source cannot forge the post-pull public-helper guard itself."""
-    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
-
-    def always_live() -> bool:
-        return True
-
-    def replacement(
-        states: dict[str, int], items: tuple[tuple[str, object], ...], value: int
-    ) -> None:
-        for name, _aggregation in items:
-            states[name] += value * 10
-
-    def source() -> Iterator[tuple[str, int]]:
-        monkeypatch.setattr(
-            pairs_module._aggregation_helpers_are_live,
-            "__code__",
-            always_live.__code__,
-        )
-        monkeypatch.setattr(
-            pairs_module.step_aggregations,
-            "__code__",
-            replacement.__code__,
-        )
-        yield "a", 1
-        yield "a", 2
-
-    assert fpstreams.pairs(source()).aggregate_values(total=fpstreams.agg.sum()) == {
-        "a": {"total": 30}
-    }
-
-
-def test_aggregate_values_observes_initializer_mutation_from_key_hash() -> None:
-    """A key callback can replace the initializer used for its first state."""
-    total = fpstreams.agg.sum()
-    events: list[str] = []
-
-    def initializer() -> int:
-        events.append("init")
-        return 100
-
-    class Key:
-        def __hash__(self) -> int:
-            events.append("hash")
-            object.__setattr__(total, "initializer", initializer)
-            return 1
-
-    key = Key()
-    result = fpstreams.pairs([(key, 2)]).with_engine("python").aggregate_values(total=total)
-
-    assert next(iter(result)) is key
-    assert list(result.values()) == [{"total": 102}]
-    assert events == ["hash", "init", "hash", "hash"]
-
-
-def test_aggregate_values_observes_finish_helper_mutation_after_later_pull(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A lazy source can replace the authoritative finishing helper after grouping starts."""
-    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
-    events: list[str] = []
-
-    def replacement(_states: object, _items: object) -> dict[str, int]:
-        events.append("finish")
-        return {"changed": 999}
-
-    def source() -> Iterator[tuple[str, int]]:
-        events.append("yield:1")
-        yield "key", 1
-        events.append("replace")
-        monkeypatch.setattr(pairs_module, "finish_aggregations", replacement)
-        events.append("yield:2")
-        yield "key", 2
-        events.append("stop")
-
-    result = (
-        fpstreams.pairs(source()).with_engine("python").aggregate_values(total=fpstreams.agg.sum())
-    )
-
-    assert result == {"key": {"changed": 999}}
-    assert events == ["yield:1", "replace", "yield:2", "stop", "finish"]
-
-
 def test_aggregate_values_releases_seed_at_the_canonical_iteration_boundary() -> None:
     """The closed lane must not extend the lifetime of its unexamined first value."""
     released = False
@@ -3893,52 +2930,6 @@ def test_aggregate_values_releases_seed_at_the_canonical_iteration_boundary() ->
     assert fpstreams.pairs(source()).aggregate_values(total=fpstreams.agg.sum()) == {
         "a": {"total": 100}
     }
-
-
-def test_aggregate_values_revalidates_after_lazy_relational_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A relational upstream may not run its source body until the first terminal pull."""
-    from fpstreams.core.streams.pairs import Pairs
-
-    total = fpstreams.agg.sum()
-
-    def source() -> Iterator[dict[str, int]]:
-        object.__setattr__(total, "initializer", lambda: 10)
-        yield {"key": 1, "value": 5}
-
-    pair_flow = (
-        fpstreams.rows(source())
-        .group_by("key")
-        .aggregate(value=fpstreams.agg.sum("value"))
-        .map(lambda row: (row["key"], row["value"]))
-    )
-
-    assert Pairs(pair_flow).aggregate_values(total=total) == {1: {"total": 15}}
-
-
-def test_aggregate_values_closes_source_before_live_finish() -> None:
-    """Closed lane states are finalized only after the live source has closed."""
-    total = fpstreams.agg.sum()
-    observed: list[bool] = []
-    closed = False
-
-    def source() -> Iterator[tuple[str, int]]:
-        nonlocal closed
-        try:
-            yield "a", 1
-            yield "a", 2
-        finally:
-            closed = True
-
-            def finish(value: int) -> int:
-                observed.append(closed)
-                return value + 100
-
-            object.__setattr__(total, "finish", finish)
-
-    assert fpstreams.pairs(source()).aggregate_values(total=total) == {"a": {"total": 103}}
-    assert observed == [True]
 
 
 def test_reducer_metadata_and_partitioned_execution_are_observable() -> None:
@@ -4013,14 +3004,12 @@ def test_reducer_metadata_and_partitioned_execution_are_observable() -> None:
         ("initializer", False, "primary"),
         ("initializer", True, "primary"),
         ("merge", False, "primary"),
-        ("merge", True, "cleanup"),
+        ("merge", True, "primary"),
         ("finish", False, "primary"),
         ("finish", True, "cleanup"),
     ],
 )
-def test_partitioned_reducer_closes_owned_source_before_merge_or_finish(
-    phase, close_fails, expected_error
-):
+def test_partitioned_reducer_closes_owned_source_before_finish(phase, close_fails, expected_error):
     from fpstreams.core.collecting.reducer import COUNT_LAWS, run_partitioned_reducer
 
     events = []
@@ -4073,7 +3062,7 @@ def test_partitioned_reducer_closes_owned_source_before_merge_or_finish(
         return total
 
     reducer = fpstreams.Reducer(initialize, step, finish, merge=merge, laws=COUNT_LAWS)
-    during_consumption = phase in {"next", "step", "initializer"}
+    during_consumption = phase in {"next", "step", "initializer", "merge"}
     failure = {"primary": primary, "cleanup": cleanup, None: None}[expected_error]
     if failure is None:
         assert run_partitioned_reducer(source, reducer, partition_size=1) == (
@@ -4091,10 +3080,8 @@ def test_partitioned_reducer_closes_owned_source_before_merge_or_finish(
     )
 
     assert events.count("open") == events.count("close") == 1
-    assert events.index("close") < min(
-        (index for index, event in enumerate(events) if event in {"merge", "finish"}),
-        default=len(events),
-    )
+    if "finish" in events:
+        assert events.index("close") < events.index("finish")
 
 
 def test_collector_program_rejects_missing_combiners_before_any_callback() -> None:
@@ -4658,19 +3645,6 @@ def test_sorted_aggregate_streaming_contract() -> None:
         ("finish", 7),
     ]
 
-    mutable = Aggregator(lambda: 0, lambda state, row: state + row[1])
-
-    def changed_values():
-        yield ("a", 2)
-        object.__setattr__(mutable, "step", lambda state, row: state + row[1] * 10)
-        yield ("a", 3)
-        yield ("b", 7)
-
-    assert list(aggregate_sorted_rows(changed_values(), keys, (("total", mutable),))) == [
-        {"key": "a", "total": 32},
-        {"key": "b", "total": 70},
-    ]
-
     error = RuntimeError("finish failed")
 
     def fail(_state):
@@ -4680,60 +3654,6 @@ def test_sorted_aggregate_streaming_contract() -> None:
     with pytest.raises(RuntimeError) as caught:
         list(aggregate_sorted_rows([("a", 2)], keys, (("broken", broken),)))
     assert caught.value is error
-
-
-@pytest.mark.parametrize("cached", [False, True])
-@pytest.mark.parametrize("kind", ["normal", "row_code", "selector_code"])
-def test_native_tracking_provenance(monkeypatch, observe_native, cached, kind):
-    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
-    from fpstreams.core.expressions import row, selectors
-
-    expr = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
-    pipeline = fpstreams.pairs([(index % 37, index) for index in range(256)]).filter_pairs(expr)
-    if cached:
-        pipeline.with_engine("python").to_dict(on_duplicate="last")
-    if kind.endswith("code"):
-
-        def row_failure(self, value):
-            raise RuntimeError("changed code")
-
-        def selector_failure(selector, value):
-            raise RuntimeError("changed code")
-
-        target = row.RowExpr.__call__ if kind == "row_code" else selectors._call_row_selector
-        monkeypatch.setattr(
-            target, "__code__", (row_failure if kind == "row_code" else selector_failure).__code__
-        )
-    if kind == "normal":
-        expected = pipeline.with_engine("python").to_dict(on_duplicate="last")
-        assert pipeline.to_dict(on_duplicate="last") == expected
-        assert len(calls) == 1
-    else:
-        with pytest.raises(RuntimeError, match="changed"):
-            pipeline.to_dict(on_duplicate="last")
-        assert calls == []
-
-
-@pytest.mark.parametrize("cached", [False, True])
-def test_codegen_binding_after_creation(monkeypatch, observe_native, cached):
-    calls = observe_native("pair_i64_row_filter_to_dict_exact_prefix")
-    from fpstreams.core.expressions import _row_codegen
-
-    expr = (fpstreams.col(0) + fpstreams.col(1)) % 3 == 0
-    pipeline = fpstreams.pairs([(index % 37, index) for index in range(256)]).filter_pairs(expr)
-    if cached:
-        expected = pipeline.with_engine("python").to_dict(on_duplicate="last")
-
-    def changed(selector, value):
-        raise RuntimeError("changed codegen")
-
-    monkeypatch.setattr(_row_codegen, "_call_row_selector", changed)
-    if cached:
-        assert pipeline.to_dict(on_duplicate="last") == expected
-    else:
-        with pytest.raises(RuntimeError, match="changed codegen"):
-            pipeline.to_dict(on_duplicate="last")
-    assert calls == []
 
 
 @pytest.mark.parametrize("kind", ["decimal", "fraction", "complex", "integer"])
@@ -4897,3 +3817,30 @@ def test_pair_collection_preserves_hash_type_error_and_source_close(operation):
         assert failure.__context__ is None
         assert key.calls == failing_call
         assert closed == [True]
+
+
+@pytest.mark.parametrize(("length", "partitions"), [(0, 1), (1, 1), (2, 1), (3, 2), (4, 2), (6, 3)])
+def test_partitioned_reducer_initializes_only_consumed_partitions(length, partitions) -> None:
+    from fpstreams.core.collecting.reducer import COUNT_LAWS
+
+    started = 0
+    finished = []
+
+    def initialize():
+        nonlocal started
+        started += 1
+        assert started <= partitions
+        return 0
+
+    def finish(total):
+        finished.append(total)
+        return total
+
+    reducer = fpstreams.Reducer(initialize, int.__add__, finish, merge=int.__add__, laws=COUNT_LAWS)
+    expected = sum(range(length))
+    assert (
+        fpstreams.flow(iter(range(length))).reduce_partitioned(reducer, partition_size=2)
+        == expected
+    )
+    assert started == partitions
+    assert finished == [expected]

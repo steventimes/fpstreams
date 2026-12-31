@@ -9,6 +9,7 @@ from functools import lru_cache
 from typing import Any, Literal, cast
 
 from fpstreams.core.expressions._codegen import generated_function, locate_generated_ast
+from fpstreams.core.expressions.lowering import ExpressionSource
 from fpstreams.core.expressions.scalar import (
     _OPCODE_NAMES,
     _OPCODES,
@@ -17,7 +18,6 @@ from fpstreams.core.expressions.scalar import (
     FExpr,
     _ast_binary,
 )
-from fpstreams.core.expressions.lowering import ExpressionSource
 from fpstreams.engine.physical.plan import CompiledExpressionPhysicalNode, PhysicalNode
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp
 
@@ -106,11 +106,7 @@ def _is_canonical_scalar_graph(
             return False
         operation = current.operation
         if operation == "item":
-            if (
-                current.left is not None
-                or current.right is not None
-                or current.value is not None
-            ):
+            if current.left is not None or current.right is not None or current.value is not None:
                 return False
             continue
         if operation == "const":
@@ -129,10 +125,7 @@ def _is_canonical_scalar_graph(
             if current.right is not None:
                 return False
             continue
-        if (
-            operation not in _BINARY_OPERATIONS
-            or type(current.right) is not expression_type
-        ):
+        if operation not in _BINARY_OPERATIONS or type(current.right) is not expression_type:
             return False
         stack.append(current.right)
     return True
@@ -159,18 +152,12 @@ def _compile_scalar_loop(stages: tuple[ScalarStage, ...]) -> ScalarLoop:
             continue
         body.append(
             ast.If(
-                test=(
-                    expression
-                    if negate
-                    else ast.UnaryOp(op=ast.Not(), operand=expression)
-                ),
+                test=(expression if negate else ast.UnaryOp(op=ast.Not(), operand=expression)),
                 body=[ast.Continue()],
                 orelse=[],
             )
         )
-    body.append(
-        ast.Expr(value=ast.Yield(value=ast.Name(id="_current", ctx=ast.Load())))
-    )
+    body.append(ast.Expr(value=ast.Yield(value=ast.Name(id="_current", ctx=ast.Load()))))
     function = generated_function(
         name="_fpstreams_scalar_loop",
         arguments=ast.arguments(

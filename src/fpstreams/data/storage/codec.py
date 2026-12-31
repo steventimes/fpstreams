@@ -34,9 +34,7 @@ class _SpillBatch:
 
     records: tuple[object, ...]
 
-    def __reduce_ex__(
-        self, _protocol: SupportsIndex
-    ) -> tuple[object, tuple[object, ...]]:
+    def __reduce_ex__(self, _protocol: SupportsIndex) -> tuple[object, tuple[object, ...]]:
         """Avoid the reflective state walker generated for frozen slot dataclasses."""
         return type(self), (self.records,)
 
@@ -87,11 +85,13 @@ class SpillCodec:
 
     def write_records(self, handle: BinaryIO, values: tuple[object, ...]) -> int:
         """Encode a non-empty bounded batch as one frame and return bytes written."""
-        if not values:
-            return 0
-        frame = self.encode_record(_SpillBatch(values))
+        frame = self.encode_records(values)
         handle.write(frame)
         return len(frame)
+
+    def encode_records(self, values: tuple[object, ...]) -> bytes:
+        """Encode a bounded logical batch before a caller opens the file for writing."""
+        return b"" if not values else self.encode_record(_SpillBatch(values))
 
     def encode_record(self, value: object) -> bytes:
         """Serialize one complete frame without opening or retaining a file handle.
@@ -113,6 +113,4 @@ class SpillCodec:
         try:
             return pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL)
         except (pickle.PicklingError, AttributeError, TypeError, ValueError) as error:
-            raise _CodecSerializationError(
-                f"spill record is not serializable: {error}"
-            ) from error
+            raise _CodecSerializationError(f"spill record is not serializable: {error}") from error

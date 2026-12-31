@@ -96,9 +96,7 @@ def _row_stage_registry() -> tuple[
     metadata: dict[int, _RowStageMetadata] = {}
     lock = RLock()
 
-    def register(
-        function: _RowFunction, descriptor: RowStageDescriptor
-    ) -> _RowFunction:
+    def register(function: _RowFunction, descriptor: RowStageDescriptor) -> _RowFunction:
         """Register an exact function and return that same callable unchanged."""
         if type(function) is not FunctionType:
             raise TypeError("planned row stages require an exact Python function")
@@ -124,10 +122,7 @@ def _row_stage_registry() -> tuple[
         # One builtin dict lookup keeps an owned immutable entry alive even if another
         # thread replaces it. Check the weak owner before trusting a recycled identity.
         registered = metadata.get(id(function))
-        if (
-            registered is None
-            or registered.owner() is not function
-        ):
+        if registered is None or registered.owner() is not function:
             return None
         return registered.descriptor
 
@@ -172,8 +167,7 @@ def _projection_is_current(prefix: ArrowPrefixPlan) -> bool:
     if prefix.projection is None:
         return True
     return (
-        bool(prefix.operations)
-        and _direct_projection(prefix.operations[-1]) == prefix.projection
+        bool(prefix.operations) and _direct_projection(prefix.operations[-1]) == prefix.projection
     )
 
 
@@ -182,9 +176,13 @@ def _direct_primitive_filter(operation: MapOp | FilterOp) -> bool:
     if not isinstance(operation, FilterOp) or operation.negate:
         return False
     predicate = operation.predicate
-    if type(predicate) is not RowExpr:
-        return False
-    root = predicate._node
+    if type(predicate) is RowExpr:
+        root = predicate._node
+    else:
+        descriptor = _row_stage_descriptor(predicate)
+        if descriptor is None or descriptor.kind != "where":
+            return False
+        root = descriptor.predicate
     if not isinstance(root, Binary) or root.kind not in {
         "==",
         "!=",
@@ -319,9 +317,7 @@ def plan_arrow_reduction_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
     map is the only initial shape whose batch evaluation cannot run user code or introduce a
     later expression error before the terminal observes an earlier value.
     """
-    if plan.engine != "auto" or not isinstance(
-        plan.source.native_data, ArrowBatchSource
-    ):
+    if plan.engine != "auto" or not isinstance(plan.source.native_data, ArrowBatchSource):
         return None
     operations = plan.operations
     if plan.parallel is not None or not operations or operations[1:]:
@@ -336,11 +332,7 @@ def plan_arrow_reduction_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
     if type(root) is not Field or type(root.name) is not str or "." in root.name:
         return None
     prefix = plan_arrow_prefix(plan)
-    if (
-        prefix is None
-        or prefix.operation_count != 1
-        or prefix.operations[0] is not operation
-    ):
+    if prefix is None or prefix.operation_count != 1 or prefix.operations[0] is not operation:
         return None
     return prefix
 
@@ -351,15 +343,55 @@ def plan_arrow_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
     Forced engines and non-Arrow sources return ``None``. Planning stops at the first
     unsupported operation or opaque Python callable; accepted expression nodes remain guarded
     because runtime schema and kernel support are checked by the Arrow executor. A direct
-    projection is eligible alone or after a chain of direct primitive comparisons. Other
-    expression/projection combinations discard the tentative prefix to retain Python semantics.
+    projection is eligible alone or after direct primitive comparisons. It may precede those
+    comparisons only when it preserves every projected field name used by the filters.
     """
     if plan.engine != "auto":
         return None
     if not isinstance(plan.source.native_data, ArrowBatchSource):
         return None
+    operations = plan.operations
+    if len(operations) > 1 and isinstance(operations[0], MapOp):
+        projection = _direct_projection(operations[0])
+        filters = operations[1:]
+        if (
+            projection is not None
+            and all(output == source for output, source in projection.selectors)
+            and all(
+                isinstance(operation, FilterOp) and isinstance(operation.predicate, RowExpr)
+                for operation in filters
+            )
+            and all(
+                isinstance(operation, FilterOp) and _direct_primitive_filter(operation)
+                for operation in filters
+            )
+        ):
+            projected_fields = {output for output, _source in projection.selectors}
+            filter_fields = {
+                field
+                for operation in filters
+                if isinstance(operation, FilterOp) and isinstance(operation.predicate, RowExpr)
+                for field in (operation.predicate.inspect().fields or ())
+            }
+            if filter_fields <= projected_fields:
+                reordered = Pipeline(
+                    plan.source,
+                    (*filters, operations[0]),
+                    plan.engine,
+                    plan.parallel,
+                )
+                prefix = plan_arrow_prefix(reordered)
+                if prefix is not None and prefix.operation_count == len(operations):
+                    return ArrowPrefixPlan(
+                        len(operations),
+                        prefix.operations,
+                        prefix.boundary_reason,
+                        prefix.guarded,
+                        prefix.projection,
+                        prefix.first_only,
+                    )
     accepted: list[MapOp | FilterOp] = []
-    for index, operation in enumerate(plan.operations):
+    for index, operation in enumerate(operations):
         if not isinstance(operation, (MapOp, FilterOp)):
             return ArrowPrefixPlan(
                 len(accepted),
@@ -369,9 +401,7 @@ def plan_arrow_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
             )
         # A final direct select may follow only guarded primitive comparisons. Other
         # expression stages can expose Python overflow, null, cast, or callback protocols.
-        callable_node = getattr(
-            operation, "function", getattr(operation, "predicate", None)
-        )
+        callable_node = getattr(operation, "function", getattr(operation, "predicate", None))
         if type(callable_node) is RowExpr:
             if isinstance(operation, FilterOp) and operation.negate:
                 return ArrowPrefixPlan(
@@ -383,7 +413,7 @@ def plan_arrow_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
             accepted.append(operation)
             continue
         projection = _direct_projection(operation)
-        if projection is not None and len(plan.operations) == 1:
+        if projection is not None and len(operations) == 1:
             accepted.append(operation)
             return ArrowPrefixPlan(
                 len(accepted),
@@ -394,7 +424,7 @@ def plan_arrow_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
             )
         if (
             projection is not None
-            and index == len(plan.operations) - 1
+            and index == len(operations) - 1
             and len(accepted) == index
             and all(_direct_primitive_filter(operation) for operation in accepted)
         ):
@@ -417,9 +447,7 @@ def plan_arrow_prefix(plan: Pipeline) -> ArrowPrefixPlan | None:
         return ArrowPrefixPlan(
             len(accepted), tuple(accepted), ArrowBoundaryReason.OPAQUE_EXPRESSION, True
         )
-    return ArrowPrefixPlan(
-        len(accepted), tuple(accepted), ArrowBoundaryReason.FULL_PREFIX, True
-    )
+    return ArrowPrefixPlan(len(accepted), tuple(accepted), ArrowBoundaryReason.FULL_PREFIX, True)
 
 
 def supports_arrow_table_materialization(prefix: ArrowPrefixPlan) -> bool:

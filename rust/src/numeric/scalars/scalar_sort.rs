@@ -6,7 +6,7 @@ use pyo3::prelude::*;
 #[cfg(not(Py_GIL_DISABLED))]
 use pyo3::types::{PyInt, PyList, PyTuple};
 #[cfg(not(Py_GIL_DISABLED))]
-use std::cmp::{Ordering, Reverse};
+use std::cmp::Reverse;
 
 #[cfg(not(Py_GIL_DISABLED))]
 struct SortEntry {
@@ -20,14 +20,6 @@ enum DenseSortResult {
     Fallback(Vec<SortEntry>),
 }
 
-#[cfg(not(Py_GIL_DISABLED))]
-const ADAPTIVE_SORT_MIN_ROWS: usize = 32_768;
-#[cfg(not(Py_GIL_DISABLED))]
-const ORDER_SAMPLE_INTERVALS: usize = 512;
-#[cfg(not(Py_GIL_DISABLED))]
-const LOCAL_RUN_SAMPLES: usize = 128;
-#[cfg(not(Py_GIL_DISABLED))]
-const LOCAL_RUN_STRIDE: usize = 16;
 // Keep the random-write counting table inside a modest cache footprint. Beyond this width the
 // comparison sorter wins even when the integer range is technically dense.
 #[cfg(not(Py_GIL_DISABLED))]
@@ -47,15 +39,6 @@ fn sequence_len(source: &Bound<'_, PyAny>) -> Option<usize> {
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
-fn sequence_item<'py>(source: &Bound<'py, PyAny>, index: usize) -> PyResult<Bound<'py, PyAny>> {
-    if let Ok(values) = source.cast_exact::<PyList>() {
-        values.get_item(index)
-    } else {
-        source.cast_exact::<PyTuple>()?.get_item(index)
-    }
-}
-
-#[cfg(not(Py_GIL_DISABLED))]
 fn exact_i64_value(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Option<i64>> {
     if !value.is_exact_instance_of::<PyInt>() {
         return Ok(None);
@@ -65,88 +48,6 @@ fn exact_i64_value(py: Python<'_>, value: &Bound<'_, PyAny>) -> PyResult<Option<
         Err(error) if error.is_instance_of::<PyOverflowError>(py) => Ok(None),
         Err(error) => Err(error),
     }
-}
-
-#[cfg(not(Py_GIL_DISABLED))]
-fn direction(left: i64, right: i64) -> i8 {
-    match right.cmp(&left) {
-        Ordering::Less => -1,
-        Ordering::Equal => 0,
-        Ordering::Greater => 1,
-    }
-}
-
-/// Detect inputs for which CPython's adaptive Timsort is already the better engine.
-///
-/// Evenly spaced comparisons distinguish random order from monotone, nearly monotone, and
-/// few-run inputs without allocating or scanning the whole source. False negatives only choose
-/// the canonical fallback; the full native validator still protects against false positives.
-#[cfg(not(Py_GIL_DISABLED))]
-fn prefers_python_adaptive_sort(source: &Bound<'_, PyAny>) -> PyResult<bool> {
-    let Some(length) = sequence_len(source) else {
-        return Ok(true);
-    };
-    if length < 2 {
-        return Ok(false);
-    }
-    if length < ADAPTIVE_SORT_MIN_ROWS {
-        return Ok(false);
-    }
-    let intervals = (length - 1).min(ORDER_SAMPLE_INTERVALS);
-    let py = source.py();
-    let Some(mut previous) = exact_i64_value(py, &sequence_item(source, 0)?)? else {
-        return Ok(true);
-    };
-    let mut previous_direction = 0_i8;
-    let mut non_equal = 0_usize;
-    let mut direction_changes = 0_usize;
-    for sample in 1..=intervals {
-        let index = sample * (length - 1) / intervals;
-        let Some(current) = exact_i64_value(py, &sequence_item(source, index)?)? else {
-            return Ok(true);
-        };
-        let current_direction = direction(previous, current);
-        if current_direction != 0 {
-            non_equal += 1;
-            if previous_direction != 0 && current_direction != previous_direction {
-                direction_changes += 1;
-            }
-            previous_direction = current_direction;
-        }
-        previous = current;
-    }
-    if non_equal < 16 || direction_changes < 8 || direction_changes * 16 < non_equal {
-        return Ok(true);
-    }
-
-    // Widely spaced samples can make shuffled long runs look random. Probe short local windows
-    // as well: Timsort can reuse those runs, while random order changes direction frequently.
-    let local_span = LOCAL_RUN_STRIDE * 2;
-    let local_samples = (length - local_span).min(LOCAL_RUN_SAMPLES);
-    let mut informative = 0_usize;
-    let mut local_changes = 0_usize;
-    for sample in 0..local_samples {
-        let index = (sample * 2 + 1) * (length - local_span) / (local_samples * 2);
-        let Some(first) = exact_i64_value(py, &sequence_item(source, index)?)? else {
-            return Ok(true);
-        };
-        let Some(second) = exact_i64_value(py, &sequence_item(source, index + LOCAL_RUN_STRIDE)?)?
-        else {
-            return Ok(true);
-        };
-        let Some(third) = exact_i64_value(py, &sequence_item(source, index + local_span)?)? else {
-            return Ok(true);
-        };
-        let first_direction = direction(first, second);
-        let second_direction = direction(second, third);
-        if first_direction != 0 && second_direction != 0 {
-            informative += 1;
-            if first_direction != second_direction {
-                local_changes += 1;
-            }
-        }
-    }
-    Ok(informative >= 16 && local_changes * 4 < informative)
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
@@ -295,9 +196,6 @@ pub(crate) fn sort_i64_exact_sequence(
 
     #[cfg(not(Py_GIL_DISABLED))]
     {
-        if prefers_python_adaptive_sort(source)? {
-            return Ok(None);
-        }
         let py = source.py();
         let Some(items) = exact_sequence_items(source)? else {
             return Ok(None);
@@ -409,7 +307,7 @@ mod tests {
     }
 
     #[test]
-    fn shuffled_long_natural_runs_decline_to_python_timsort() {
+    fn shuffled_long_natural_runs_use_exact_native_sort() {
         Python::initialize();
         Python::attach(|py| {
             let chunk_size = 512_i64;
@@ -421,23 +319,38 @@ mod tests {
             }
             let values = PyList::new(py, values).unwrap();
 
-            assert!(
-                sort_i64_exact_sequence(values.as_any(), false)
-                    .unwrap()
-                    .is_none()
-            );
+            let sorted = sort_i64_exact_sequence(values.as_any(), false)
+                .unwrap()
+                .unwrap();
+            let sorted = sorted.bind(py).cast_exact::<PyList>().unwrap();
+            for (expected, item) in sorted.iter().enumerate() {
+                assert_eq!(item.extract::<i64>().unwrap(), expected as i64);
+            }
         });
     }
 
     #[test]
-    fn modular_permutation_is_not_mistaken_for_long_natural_runs() {
+    fn modular_permutation_uses_exact_native_sort() {
         Python::initialize();
         Python::attach(|py| {
             let size = 524_288_i64;
             let values =
                 PyList::new(py, (0..size).map(|position| (position * 48_271) % size)).unwrap();
+            let sorted = sort_i64_exact_sequence(values.as_any(), false)
+                .unwrap()
+                .unwrap();
+            let sorted = sorted.bind(py).cast_exact::<PyList>().unwrap();
 
-            assert!(!prefers_python_adaptive_sort(values.as_any()).unwrap());
+            assert_eq!(sorted.len(), size as usize);
+            assert_eq!(sorted.get_item(0).unwrap().extract::<i64>().unwrap(), 0);
+            assert_eq!(
+                sorted
+                    .get_item(size as usize - 1)
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                size - 1
+            );
         });
     }
 }

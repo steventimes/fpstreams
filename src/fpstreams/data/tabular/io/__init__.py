@@ -6,6 +6,7 @@ import csv
 import json
 import os
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from pathlib import Path
 from typing import Any, Generic, Literal, TypeAlias, TypeVar, cast
 
 from fpstreams.core.collecting.collector import _collect_columns
@@ -52,27 +53,27 @@ def _direct_numpy_field_values(
     if len(field_names) == 1:
         name = field_names[0]
         select = compiled[0]
-        selected_rows: list[Any] = []
+        rows: list[Any] = []
         for row in iterator:
             if type(row) is not dict:
-                selected_rows.append(select(row))
+                rows.append(select(row))
                 continue
             try:
-                selected_rows.append(row[name])
+                rows.append(row[name])
             except (AttributeError, KeyError, TypeError) as error:
                 raise SelectionError(
                     f"Could not resolve selector {name!r}; failed at {name!r}"
                 ) from error
-        return selected_rows, 1
+        return rows, 1
 
     if len(field_names) == 2:
         first_name, second_name = field_names
         first_select, second_select = compiled
-        selected_rows = []
+        rows = []
         for row in iterator:
             if type(row) is not dict:
-                selected_rows.append(first_select(row))
-                selected_rows.append(second_select(row))
+                rows.append(first_select(row))
+                rows.append(second_select(row))
                 continue
             try:
                 first = row[first_name]
@@ -86,24 +87,24 @@ def _direct_numpy_field_values(
                 raise SelectionError(
                     f"Could not resolve selector {second_name!r}; failed at {second_name!r}"
                 ) from error
-            selected_rows.append(first)
-            selected_rows.append(second)
-        return selected_rows, 2
+            rows.append(first)
+            rows.append(second)
+        return rows, 2
 
-    selected_rows = []
+    rows = []
     for row in iterator:
         if type(row) is not dict:
             for select in compiled:
-                selected_rows.append(select(row))
+                rows.append(select(row))
             continue
         for name in field_names:
             try:
-                selected_rows.append(row[name])
+                rows.append(row[name])
             except (AttributeError, KeyError, TypeError) as error:
                 raise SelectionError(
                     f"Could not resolve selector {name!r}; failed at {name!r}"
                 ) from error
-    return selected_rows, len(field_names)
+    return rows, len(field_names)
 
 
 def _numpy_matrix_values_from_iterator(
@@ -116,11 +117,11 @@ def _numpy_matrix_values_from_iterator(
         if all(type(selector) is str and "." not in selector for selector in selectors):
             field_names = cast(tuple[str, ...], selectors)
             return _direct_numpy_field_values(iterator, field_names, compiled)
-        selected_values = []
+        values = []
         for row in iterator:
             for select in compiled:
-                selected_values.append(select(row))
-        return selected_values, len(compiled)
+                values.append(select(row))
+        return values, len(compiled)
 
     names: list[str] = []
     seen: set[str] = set()
@@ -201,10 +202,7 @@ class RowsIOMixin(Generic[T]):
         """
         from fpstreams.data.tabular.rows import Rows
 
-        direct_flow = (
-            type(self) is Rows
-            and type(self._flow) is Flow
-        )
+        direct_flow = type(self) is Rows and type(self._flow) is Flow
         if not direct_flow:
             iterator = iter(self)
             with closing_iterators((iterator,)):
@@ -242,6 +240,7 @@ class RowsIOMixin(Generic[T]):
                 guarded_numpy_identity_source,
                 numpy_identity_columns,
             )
+
             if isinstance(descriptor, NumpyRowSource):
                 guarded = guarded_numpy_identity_source(pipeline.source)
                 if guarded is None:
@@ -354,9 +353,7 @@ class RowsIOMixin(Generic[T]):
             return array.reshape((row_count, width, *array.shape[1:]))
         return array
 
-    def arrow_batches(
-        self, *, batch_size: int = 65_536, schema: Any = None
-    ) -> Flow[Any]:
+    def arrow_batches(self, *, batch_size: int = 65_536, schema: Any = None) -> Flow[Any]:
         """Return a lazy Flow of bounded PyArrow RecordBatch objects.
 
         Args:
@@ -377,10 +374,7 @@ class RowsIOMixin(Generic[T]):
         def batches() -> Iterator[Any]:
             from fpstreams.data.tabular.rows import Rows
 
-            if (
-                type(self) is Rows
-                and type(self._flow) is Flow
-            ):
+            if type(self) is Rows and type(self._flow) is Flow:
                 try:
                     pipeline = self._flow._pipeline
                 except TypeError:
@@ -388,9 +382,7 @@ class RowsIOMixin(Generic[T]):
                 if pipeline is not None:
                     from fpstreams.engine.execution.arrow import try_arrow_batch_factory
 
-                    factory = try_arrow_batch_factory(
-                        pipeline, batch_size=size, schema=schema
-                    )
+                    factory = try_arrow_batch_factory(pipeline, batch_size=size, schema=schema)
                     if factory is not None:
                         yield from factory()
                         return
@@ -433,6 +425,7 @@ class RowsIOMixin(Generic[T]):
                 guarded_numpy_identity_source,
                 numpy_identity_arrow_table,
             )
+
             descriptor = pipeline.source.native_data
             if (
                 isinstance(descriptor, NumpyRowSource)
@@ -467,6 +460,7 @@ class RowsIOMixin(Generic[T]):
             and not pipeline.operations
         ):
             from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+
             descriptor = pipeline.source.native_data
             pa, _dataset, _parquet = _arrow_modules()
             # PyArrow 25 does not close the Python iterable held by ``from_batches`` when
@@ -487,18 +481,13 @@ class RowsIOMixin(Generic[T]):
                     finally:
                         _close(opened)
 
-                reader = pa.RecordBatchReader.from_batches(
-                    descriptor.schema_hint, batches()
-                )
+                reader = pa.RecordBatchReader.from_batches(descriptor.schema_hint, batches())
                 try:
                     return reader.__arrow_c_stream__(requested_schema)
                 except BaseException:
                     _close(reader)
                     raise
-            if (
-                requested_schema is None
-                and type(descriptor) in {list, tuple}
-            ):
+            if requested_schema is None and type(descriptor) in {list, tuple}:
                 opened = iter(self.arrow_batches())
                 try:
                     first_batch = next(opened)
@@ -526,9 +515,7 @@ class RowsIOMixin(Generic[T]):
                     raise
         return self.to_arrow().__arrow_c_stream__(requested_schema)
 
-    def polars_batches(
-        self, *, batch_size: int = 65_536, schema: Any = None
-    ) -> Flow[Any]:
+    def polars_batches(self, *, batch_size: int = 65_536, schema: Any = None) -> Flow[Any]:
         """Return a lazy Flow of Polars DataFrames converted from bounded Arrow batches.
 
         Args:
@@ -647,20 +634,14 @@ class RowsIOMixin(Generic[T]):
                     else:
                         writer.writeheader()
                 writer.writerow(
-                    {
-                        name: spreadsheet_safe_cell(value)
-                        for name, value in first.items()
-                    }
+                    {name: spreadsheet_safe_cell(value) for name, value in first.items()}
                     if spreadsheet_safe
                     else first
                 )
                 for row in iterator:
                     record = _as_record(row)
                     writer.writerow(
-                        {
-                            name: spreadsheet_safe_cell(value)
-                            for name, value in record.items()
-                        }
+                        {name: spreadsheet_safe_cell(value) for name, value in record.items()}
                         if spreadsheet_safe
                         else record
                     )
@@ -702,9 +683,7 @@ class RowsIOMixin(Generic[T]):
             iterator = iter(self)
             with (
                 closing_iterators((iterator,)),
-                _closing_output_writer(
-                    open(destination, "w", encoding=encoding)
-                ) as handle,
+                _closing_output_writer(open(destination, "w", encoding=encoding)) as handle,
             ):
                 for row in iterator:
                     json.dump(
@@ -746,17 +725,23 @@ class RowsIOMixin(Generic[T]):
         Returns:
             The number of source rows published.
         """
-        return write_parquet_rows(
-            self,
-            path,
-            if_exists=if_exists,
-            batch_size=batch_size,
-            schema=schema,
-            compression=compression,
-            use_dictionary=use_dictionary,
-            write_statistics=write_statistics,
-            writer_options=writer_options,
-            as_record=_record_view,
+        path_value = os.fspath(path)
+        if "://" in path_value:
+            raise ValueError("to_parquet() atomic writes currently require a local path")
+        target = Path(path_value).absolute()
+        return self._flow._consume(
+            lambda iterator: write_parquet_rows(
+                iterator,
+                target,
+                if_exists=if_exists,
+                batch_size=batch_size,
+                schema=schema,
+                compression=compression,
+                use_dictionary=use_dictionary,
+                write_statistics=write_statistics,
+                writer_options=writer_options,
+                as_record=_record_view,
+            )
         )
 
     def to_db(
@@ -781,12 +766,14 @@ class RowsIOMixin(Generic[T]):
         Returns:
             The number of source rows submitted, independent of cursor.rowcount.
         """
-        return write_db_rows(
-            self,
-            connect,
-            statement,
-            parameters=parameters,
-            batch_size=batch_size,
+        return self._flow._consume(
+            lambda iterator: write_db_rows(
+                iterator,
+                connect,
+                statement,
+                parameters=parameters,
+                batch_size=batch_size,
+            )
         )
 
     def to_sqlite(
@@ -823,16 +810,18 @@ class RowsIOMixin(Generic[T]):
         Returns:
             Source records submitted, including records ignored by SQLite conflicts.
         """
-        return write_sqlite_rows(
-            self,
-            database,
-            table,
-            if_exists=if_exists,
-            conflict=conflict,
-            columns=columns,
-            schema=schema,
-            batch_size=batch_size,
-            timeout=timeout,
-            uri=uri,
-            as_record=_record_view,
+        return self._flow._consume(
+            lambda iterator: write_sqlite_rows(
+                iterator,
+                database,
+                table,
+                if_exists=if_exists,
+                conflict=conflict,
+                columns=columns,
+                schema=schema,
+                batch_size=batch_size,
+                timeout=timeout,
+                uri=uri,
+                as_record=_record_view,
+            )
         )

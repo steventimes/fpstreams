@@ -300,18 +300,6 @@ def test_flow_supports_ranges_larger_than_ssize_t(
     assert values.chunk(3).take(1).to_list() == [tuple(prefix)]
 
 
-def test_retained_source_metadata_declines_replaced_instance_factory() -> None:
-    """Cached size and native data cannot outrank the live source factory."""
-    values = flow([1, 2, 3])
-    values._pipeline.source._factory = lambda: iter((9, 8))
-
-    assert values.to_list() == [9, 8]
-    assert values.count() == 2
-    assert values.last() == 8
-    assert values.nth(0) == 9
-    assert values.frequencies() == {9: 1, 8: 1}
-
-
 def test_intermediate_operations_are_lazy_and_do_not_mutate_the_parent() -> None:
     seen: list[int] = []
     base = flow([1, 2, 3]).tap(seen.append)
@@ -593,13 +581,12 @@ def test_direct_operator_add_scan_respects_the_live_operator_binding(
     assert replacement_calls == 2
 
 
-def test_direct_scan_materialization_declines_active_failpoints(
+def test_direct_scan_materialization_uses_canonical_scan_handler(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Instrumentation retains the canonical scan iterator boundary."""
+    """The scan handler remains the canonical iterator boundary."""
     from fpstreams.engine.execution.pipelines import sync_ops
     from fpstreams.engine.planning.model.sync import ScanOp
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     handler = sync_ops.OPERATION_HANDLERS[ScanOp]
     calls = 0
@@ -610,35 +597,11 @@ def test_direct_scan_materialization_declines_active_failpoints(
         return handler(*arguments, **keywords)  # type: ignore[arg-type]
 
     monkeypatch.setitem(sync_ops.OPERATION_HANDLERS, ScanOp, tracked)
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        result = (
-            flow([1, 2, 3])
-            .with_engine("python")
-            .scan(0, lambda total, value: total + value)
-            .to_list()
-        )
+    result = (
+        flow([1, 2, 3]).with_engine("python").scan(0, lambda total, value: total + value).to_list()
+    )
 
     assert result == [1, 3, 6]
-    assert calls == 1
-
-
-def test_direct_flat_map_respects_a_replaced_list_terminal(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A live replacement for list remains the terminal owner instead of the direct sink."""
-    from fpstreams.core.streams import flow_terminals
-
-    canonical_list = list
-    calls = 0
-
-    def replacement(values: Iterable[object]) -> list[object]:
-        nonlocal calls
-        calls += 1
-        return canonical_list(values)
-
-    monkeypatch.setattr(flow_terminals, "list", replacement, raising=False)
-
-    assert flow([1, 2]).flat_map(lambda value: [value, -value]).to_list() == [1, -1, 2, -2]
     assert calls == 1
 
 
@@ -881,41 +844,6 @@ def test_direct_materialization_captures_constructor_before_source_open(
 
     assert getattr(pipeline, terminal)() == expected
     assert events == ["open"]
-
-
-@pytest.mark.parametrize(
-    ("terminal", "global_name"),
-    [("to_list", "list"), ("to_tuple", "tuple")],
-)
-def test_replaced_materializer_keeps_source_lazy(
-    monkeypatch: pytest.MonkeyPatch,
-    terminal: str,
-    global_name: str,
-) -> None:
-    """A noncanonical constructor receives the canonical lazy executor without an eager open."""
-    from fpstreams.core.streams import flow_terminals
-    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-
-    opens = 0
-    marker = object()
-    received: list[object] = []
-
-    def open_source() -> Iterator[int]:
-        nonlocal opens
-        opens += 1
-        return iter((1, 2, 3))
-
-    def replacement(values: Iterable[object]) -> object:
-        received.append(values)
-        return marker
-
-    monkeypatch.setattr(flow_terminals, global_name, replacement, raising=False)
-    source = Source(open_source, SourceCapabilities(reiterable=True, exact_size=None))
-    pipeline = fpstreams.Flow(source).with_engine("python").map(lambda value: value + 1)
-
-    assert getattr(pipeline, terminal)() is marker
-    assert opens == 0
-    assert len(received) == 1
 
 
 def test_direct_materialization_converts_source_open_stop_iteration() -> None:
@@ -1272,39 +1200,6 @@ def test_direct_materialization_preserves_close_failure_boundaries(
     assert closes == 1
 
 
-@pytest.mark.parametrize(
-    ("size", "consume", "expected"),
-    [
-        (4, lambda values: values.map(lambda value: value % 2).to_set(), {0, 1}),
-        (
-            8,
-            lambda values: values.map_parallel(
-                lambda value: value + 1, workers=2, backend="thread", buffer=2
-            ).to_list(),
-            list(range(1, 9)),
-        ),
-    ],
-    ids=["nonretained-set", "parallel-list"],
-)
-def test_materialization_preserves_canonical_executor_routes(
-    monkeypatch: pytest.MonkeyPatch, size, consume, expected
-) -> None:
-    from fpstreams.core.streams import flow_terminals
-
-    executions = 0
-    execute_physical = flow_terminals.execute_physical
-
-    def tracked_executor(plan: object) -> Iterator[Any]:
-        nonlocal executions
-        executions += 1
-        return execute_physical(plan)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(flow_terminals, "execute_physical", tracked_executor)
-
-    assert consume(flow(value for value in range(size)).with_engine("python")) == expected
-    assert executions == 1
-
-
 def test_direct_linear_sink_preserves_live_list_pulls_and_take_while_boundary() -> None:
     """Callbacks can still affect later list pulls, and take_while stops at its boundary."""
     values = [0, 1, 2, 3]
@@ -1354,20 +1249,6 @@ def test_retained_sequence_windows_preserve_operation_order(
     result = getattr(build(flow(source).with_engine(engine)), terminal)()
 
     assert result == (expected if terminal == "to_list" else tuple(expected))
-
-
-@pytest.mark.parametrize("terminal", ["to_list", "to_tuple"])
-def test_retained_sequence_windows_leave_active_failpoints_observable(terminal: str) -> None:
-    """A structural sink must not bypass an instrumented source-open boundary."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    failure = RuntimeError("instrumented source")
-    pipeline = flow(list(range(8))).with_engine("python").drop(2).take(4)
-
-    with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
-        getattr(pipeline, terminal)()
-
-    assert captured.value is failure
 
 
 @pytest.mark.parametrize(
@@ -1492,40 +1373,8 @@ def test_retained_sequence_windows_preserve_oversized_count_errors(
         getattr(pipeline, terminal)()
 
 
-@pytest.mark.parametrize(
-    ("terminal", "global_name", "build"),
-    [
-        ("to_list", "list", lambda values: values.drop(1).take(1)),
-        ("to_list", "list", lambda values: values.sorted()),
-        ("to_tuple", "tuple", lambda values: values.drop(1).take(1)),
-    ],
-)
-def test_direct_structural_routes_decline_replaced_materializers(
-    monkeypatch: pytest.MonkeyPatch,
-    terminal: str,
-    global_name: str,
-    build: Callable[[Any], Any],
-) -> None:
-    """A replaced terminal constructor still receives the canonical lazy executor."""
-    from fpstreams.core.streams import flow_terminals
-
-    marker = object()
-    received: list[Iterable[object]] = []
-
-    def replacement(values: Iterable[object]) -> object:
-        received.append(values)
-        return marker
-
-    monkeypatch.setattr(flow_terminals, global_name, replacement, raising=False)
-    pipeline = build(flow([3, 1, 2]).with_engine("python"))
-
-    assert getattr(pipeline, terminal)() is marker
-    assert len(received) == 1
-
-
-def test_direct_linear_sink_preserves_container_subclasses_and_declines_failpoints() -> None:
-    """Container protocols remain live while instrumentation keeps canonical ownership."""
-    from fpstreams.engine.runtime.failpoints import failpoint
+def test_direct_linear_sink_preserves_container_subclasses() -> None:
+    """Container protocols remain live on the direct linear path."""
 
     class ObservableList(list[int]):
         opens = 0
@@ -1544,19 +1393,6 @@ def test_direct_linear_sink_preserves_container_subclasses_and_declines_failpoin
     )
     assert pipeline.to_list() == [1, 3, 15, 21]
     assert source.opens == 1
-
-    instrumented = (
-        flow(list(range(6)))
-        .with_engine("python")
-        .map(lambda value: value + 1)
-        .scan(0, lambda total, value: total + value)
-        .filter(bool)
-    )
-    with (
-        failpoint("callback.before", RuntimeError("instrumented callback")),
-        pytest.raises(RuntimeError, match="instrumented callback"),
-    ):
-        instrumented.to_list()
 
 
 def test_flow_row_bridge_matches_rows_projection_enrichment_and_grouping() -> None:
@@ -1626,8 +1462,8 @@ def test_flow_and_rows_bridge_share_one_shot_source_claim() -> None:
         row_view.to_list()
 
 
-def test_lazy_callable_map_filter_does_not_retain_an_emitted_value() -> None:
-    """Manual iteration releases one emitted value when the caller drops its reference."""
+def test_lazy_callable_map_filter_releases_an_emitted_value_on_close() -> None:
+    """Closing a suspended iterator releases its current yielded item."""
     import gc
     from weakref import ref
 
@@ -1654,10 +1490,10 @@ def test_lazy_callable_map_filter_does_not_retain_an_emitted_value() -> None:
 
     emitted = next(iterator)
     del emitted
+    iterator.close()
     gc.collect()
 
     assert reference() is None
-    iterator.close()
 
 
 def test_flow_row_bridge_runtime_type_hints_resolve() -> None:
@@ -2408,10 +2244,9 @@ def test_identity_callable_any_executes_the_constructed_query() -> None:
     assert RedirectedFlow([0]).any(lambda value: value == 1)
 
 
-def test_callable_any_shortcut_preserves_open_and_instrumentation_boundaries() -> None:
-    """The planning shortcut keeps source PEP 479 and active compiler failpoints intact."""
+def test_callable_any_shortcut_preserves_source_open_errors() -> None:
+    """The planning shortcut keeps source PEP 479 behavior."""
     from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     open_failure = StopIteration("source open stopped")
 
@@ -2425,14 +2260,6 @@ def test_callable_any_shortcut_preserves_open_and_instrumentation_boundaries() -
     with pytest.raises(RuntimeError, match=r"^generator raised StopIteration$") as captured:
         fpstreams.Flow(stopped_source).with_engine("python").any(lambda value: value > 0)
     assert captured.value.__cause__ is open_failure
-
-    compile_failure = RuntimeError("instrumented expression compilation")
-    with (
-        failpoint("expression.guard.before", compile_failure),
-        pytest.raises(RuntimeError) as instrumented,
-    ):
-        flow(range(4)).map(fpstreams.item + 1).any(lambda value: value > 0)
-    assert instrumented.value is compile_failure
 
 
 def test_any_resolves_live_builtin_after_open_with_a_generator_argument(
@@ -2641,115 +2468,6 @@ def test_auto_unique_materializes_proven_distinct_ranges_without_hashing(values:
     assert "without hashing" in execution.report.reason
 
 
-def test_auto_unique_range_metadata_validates_the_live_iterator() -> None:
-    """A changed retained-source closure cannot make duplicate values bypass uniqueness."""
-    query = flow(range(4_096)).unique()
-    source = query._pipeline.source
-    factory_cell = source._factory.__closure__[0]
-    factory_cell.cell_contents = [1, 1, 2, 1]
-
-    execution = query.run_with_report("to_list")
-
-    assert execution.value == [1, 2]
-    assert execution.report.strategy == "planned:native"
-
-
-def test_auto_unique_range_fallback_closes_a_changed_iterator_once() -> None:
-    """Falling back after opening changed source data must retain single close ownership."""
-
-    class Values(Iterator[int]):
-        def __init__(self) -> None:
-            self.values = iter((1, 1, 2, 1))
-            self.close_calls = 0
-
-        def __next__(self) -> int:
-            return next(self.values)
-
-        def close(self) -> None:
-            self.close_calls += 1
-
-    query = flow(range(4_096)).unique()
-    values = Values()
-    query._pipeline.source._factory.__closure__[0].cell_contents = values
-
-    assert query.to_list() == [1, 2]
-    assert values.close_calls == 1
-
-
-@pytest.mark.parametrize(
-    ("terminal", "engine", "expected"),
-    [("sum", "python", 9), ("mean", "auto", 3.0), ("to_tuple", "python", (2, 3, 4))],
-)
-def test_terminal_helpers_keep_live_operation_opener(
-    monkeypatch: pytest.MonkeyPatch, terminal: str, engine: str, expected: object
-) -> None:
-    """Helper extraction must keep the terminal owner's opener and single close observable."""
-    from fpstreams.core.streams import flow_terminals
-
-    events: list[str] = []
-    original = flow_terminals.open_operations
-
-    def tracked(*args, **kwargs):
-        events.append("operations")
-        return original(*args, **kwargs)
-
-    def source() -> Iterator[int]:
-        events.append("open")
-        try:
-            yield from (1, 2, 3)
-        finally:
-            events.append("close")
-
-    monkeypatch.setattr(flow_terminals, "open_operations", tracked)
-    query = flow(source()).with_engine(engine).map(lambda value: value + 1)
-
-    assert getattr(query, terminal)() == expected
-    assert events == ["operations", "open", "close"]
-
-
-def test_auto_unique_range_deopts_when_wrapped_iterator_builder_changes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Mutating contextmanager internals cannot leave the direct range sink eligible."""
-    from fpstreams.core.streams import flow_terminals
-
-    wrapped = flow_terminals.open_operations.__wrapped__
-
-    def replacement(
-        source_iterator: Iterator[object],
-        operations: tuple[object, ...],
-        *,
-        runtime: object = None,
-        fuse_callable_map_filter: bool = False,
-    ) -> Iterator[Iterator[object]]:
-        del source_iterator, operations, runtime, fuse_callable_map_filter
-        yield iter(())
-
-    monkeypatch.setattr(wrapped, "__code__", replacement.__code__)
-
-    execution = flow(range(4_096)).unique().run_with_report("to_list")
-
-    assert execution.value == list(range(4_096))
-    assert execution.report.strategy != "python_direct"
-
-
-def test_auto_unique_range_checks_retained_method_code_before_calling_it(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Changed retained metadata access must be declined without executing injected code."""
-    from fpstreams.engine.planning.model.source import Source
-
-    def injected(_source: Source[object]) -> None:
-        raise AssertionError("changed retained_sequence code executed")
-
-    monkeypatch.setattr(Source.retained_sequence, "__code__", injected.__code__)
-
-    execution = flow(range(4_096)).unique().run_with_report("to_list")
-
-    assert execution.value == list(range(4_096))
-    assert execution.report.strategy != "python_direct"
-
-
 def test_auto_unique_high_cardinality_uses_exact_i64_prefix_sink(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2876,81 +2594,6 @@ def test_auto_unique_reused_objects_select_the_identity_cached_sink(
     assert all(result.value[index] is first_objects[index] for index in range(16))
     assert result.report.strategy == "rust_direct"
     assert identity_calls == 1
-
-
-def test_auto_unique_samples_once_after_opening_the_live_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Endpoint selection uses one post-open sample and does not scan retained data twice."""
-    from fpstreams.core.streams._terminals import unique as _flow_unique_list
-    from fpstreams.engine.planning.model import source as source_module
-
-    values = [int(str(1_000 + index % 16)) for index in range(131_072)]
-    query = flow(values).unique()
-    canonical_iter = iter
-    canonical_sample = _flow_unique_list._ORIGINAL_SAMPLE_EXACT_I64
-    opened = False
-    sample_calls = 0
-
-    def tracked_iter(value: Iterable[object]) -> Iterator[object]:
-        nonlocal opened
-        opened = True
-        return canonical_iter(value)
-
-    def tracked_sample(source: list[object] | tuple[object, ...]) -> int:
-        nonlocal sample_calls
-        assert opened
-        sample_calls += 1
-        return canonical_sample(source)
-
-    monkeypatch.setattr(source_module, "iter", tracked_iter, raising=False)
-    monkeypatch.setattr(_flow_unique_list, "_CANONICAL_SAMPLE_EXACT_I64", tracked_sample)
-    monkeypatch.setattr(_flow_unique_list, "_ORIGINAL_SAMPLE_EXACT_I64", tracked_sample)
-    monkeypatch.setattr(
-        _flow_unique_list,
-        "_CANONICAL_SAMPLE_EXACT_I64_CODE",
-        tracked_sample.__code__,
-    )
-
-    assert query.to_list() == list(range(1_000, 1_016))
-    assert sample_calls == 1
-
-
-def test_auto_unique_replaced_sampler_alias_deopts_before_sampling(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A replaced private sampler cannot run only on the automatic engine."""
-    from fpstreams import _native
-    from fpstreams.core.streams._terminals import unique as _flow_unique_list
-
-    values = [int(str(1_000 + index % 16)) for index in range(131_072)]
-    sample_calls = 0
-
-    def sample(_source: object) -> int:
-        nonlocal sample_calls
-        sample_calls += 1
-        return _flow_unique_list._UNIQUE_SAMPLE_CACHED
-
-    def reject_direct(*_arguments: object) -> None:
-        raise AssertionError("a replaced sampler alias must bypass the direct sink")
-
-    monkeypatch.setattr(_flow_unique_list, "_CANONICAL_SAMPLE_EXACT_I64", sample)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
-    monkeypatch.setattr(
-        _native,
-        "unique_i64_exact_prefix_cached",
-        reject_direct,
-    )
-    monkeypatch.setattr(
-        _native,
-        "unique_i64_exact_prefix_identity_cached",
-        reject_direct,
-    )
-
-    result = flow(values).unique().to_list()
-
-    assert result == list(range(1_000, 1_016))
-    assert sample_calls == 0
 
 
 def test_auto_unique_cached_sink_falls_back_for_an_older_native_module(
@@ -3236,281 +2879,6 @@ def test_auto_unique_i64_prefix_keeps_the_generator_stop_iteration_boundary() ->
         flow(values).unique().to_list()
 
 
-def test_auto_unique_i64_prefix_declines_a_replaced_unique_handler(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A customized mixed-value operation remains owned by canonical execution."""
-    from fpstreams import _native
-    from fpstreams.engine.execution.pipelines import sync_ops
-    from fpstreams.engine.planning.model.sync import UniqueOp
-
-    handler = sync_ops.OPERATION_HANDLERS[UniqueOp]
-    calls = 0
-
-    def tracked(*arguments: object, **keywords: object) -> Iterator[object]:
-        nonlocal calls
-        calls += 1
-        return handler(*arguments, **keywords)  # type: ignore[arg-type]
-
-    def reject_direct(*_arguments: object) -> None:
-        raise AssertionError("a replaced operation handler must bypass the direct sink")
-
-    monkeypatch.setitem(sync_ops.OPERATION_HANDLERS, UniqueOp, tracked)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
-    marker: list[str] = ["mixed"]
-    result = flow([*range(131_072), marker, marker]).unique().to_list()
-
-    assert result == [*range(131_072), marker]
-    assert calls == 1
-
-
-@pytest.mark.parametrize("scope", ["globals", "builtins"])
-def test_auto_unique_i64_prefix_declines_a_replaced_set_protocol(
-    scope: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A dynamically replaced canonical set constructor remains observable."""
-    import builtins
-
-    from fpstreams import _native
-    from fpstreams.core.streams._terminals import unique as _flow_unique_list
-    from fpstreams.engine.execution.pipelines import sync_ops
-
-    marker: list[str] = ["mixed"]
-    values: list[object] = [index % 16 for index in range(131_072)]
-    values.append(marker)
-    python_plan = flow(values).with_engine("python").unique()
-    automatic_plan = flow(values).unique()
-
-    def reject_direct(*_arguments: object) -> None:
-        raise AssertionError("a replaced set constructor must bypass the direct sink")
-
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
-    monkeypatch.setattr(
-        _native,
-        "unique_i64_exact_prefix_identity_cached",
-        reject_direct,
-    )
-
-    with monkeypatch.context() as protocol_patch:
-        owner = sync_ops if scope == "globals" else builtins
-        protocol_patch.setattr(owner, "set", lambda: {0}, raising=False)
-        assert not _flow_unique_list._canonical_unique_start_intact()
-        expected = python_plan.to_list()
-        result = automatic_plan.to_list()
-
-    assert result == expected == [*range(1, 16), marker]
-
-
-def test_auto_unique_i64_prefix_declines_replaced_handler_code(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Mutating the canonical function object cannot bypass its code guard."""
-    from fpstreams import _native
-    from fpstreams.engine.execution.pipelines import sync_ops
-    from fpstreams.engine.planning.model.sync import UniqueOp
-
-    marker: list[str] = ["mixed"]
-    values: list[object] = [index % 16 for index in range(131_072)]
-    values.append(marker)
-    handler = sync_ops.OPERATION_HANDLERS[UniqueOp]
-
-    def empty_unique(_iterator: Iterator[object], _operation: object) -> Iterator[object]:
-        yield from ()
-
-    def reject_direct(*_arguments: object) -> None:
-        raise AssertionError("replaced handler code must bypass the direct sink")
-
-    monkeypatch.setattr(handler, "__code__", empty_unique.__code__)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
-    monkeypatch.setattr(
-        _native,
-        "unique_i64_exact_prefix_identity_cached",
-        reject_direct,
-    )
-
-    assert flow(values).unique().to_list() == []
-
-
-def test_auto_unique_i64_prefix_declines_replaced_pair_selector_binding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The canonical handler's startup branch remains dynamically observable."""
-    from fpstreams import _native
-    from fpstreams.engine.execution.pipelines import sync_ops
-
-    marker: list[str] = ["mixed"]
-    values: list[object] = [index % 16 for index in range(131_072)]
-    values.append(marker)
-    python_plan = flow(values).with_engine("python").unique()
-    automatic_plan = flow(values).unique()
-
-    def reject_direct(*_arguments: object) -> None:
-        raise AssertionError("a replaced pair selector must bypass the direct sink")
-
-    monkeypatch.setattr(sync_ops, "PAIR_KEY_SELECTOR", None)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
-    monkeypatch.setattr(
-        _native,
-        "unique_i64_exact_prefix_identity_cached",
-        reject_direct,
-    )
-
-    with pytest.raises(TypeError) as expected:
-        python_plan.to_list()
-    with pytest.raises(TypeError) as actual:
-        automatic_plan.to_list()
-
-    assert str(actual.value) == str(expected.value)
-
-
-def test_direct_unique_dispatch_observes_the_live_module_binding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The eager canonical snapshot must not freeze the public optimizer hook."""
-    from fpstreams.core.streams._terminals import unique as _flow_unique_list
-
-    def replacement(*_arguments: object) -> tuple[bool, list[str]]:
-        return True, ["replacement"]
-
-    monkeypatch.setattr(_flow_unique_list, "try_direct_unique_list", replacement)
-
-    assert flow([1, 1]).unique().to_list() == ["replacement"]
-
-
-def test_auto_unique_sampler_code_is_guarded_before_execution(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Replacing the sampler function's code deopts without running injected code."""
-    from fpstreams import _native
-    from fpstreams.core.streams._terminals import unique as _flow_unique_list
-
-    marker: list[str] = ["mixed"]
-    values: list[object] = [index % 16 for index in range(131_072)]
-    values.append(marker)
-    sampler = _flow_unique_list._ORIGINAL_SAMPLE_EXACT_I64
-
-    def injected_sampler(_source: object) -> int:
-        raise AssertionError("injected sampler code executed")
-
-    def reject_direct(*_arguments: object) -> None:
-        raise AssertionError("replaced sampler code must bypass the direct sink")
-
-    monkeypatch.setattr(sampler, "__code__", injected_sampler.__code__)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix_cached", reject_direct)
-    monkeypatch.setattr(
-        _native,
-        "unique_i64_exact_prefix_identity_cached",
-        reject_direct,
-    )
-
-    assert flow(values).unique().to_list() == [*range(16), marker]
-
-
-def test_unique_live_binding_resolver_preserves_missing_name_metadata() -> None:
-    """A missing canonical LOAD_GLOBAL retains the name on its NameError."""
-    from fpstreams.core.streams._terminals import unique as _flow_unique_list
-
-    handler = _flow_unique_list._CANONICAL_UNIQUE_HANDLER
-    globals_namespace = handler.__globals__
-    builtins_namespace = handler.__builtins__
-    missing = object()
-    previous_global = globals_namespace.pop("any", missing)
-    previous_builtin = builtins_namespace.pop("any")
-    captured: NameError | None = None
-    try:
-        try:
-            _flow_unique_list._resolved_unique_binding("any")
-        except NameError as error:
-            captured = error
-    finally:
-        builtins_namespace["any"] = previous_builtin
-        if previous_global is not missing:
-            globals_namespace["any"] = previous_global
-
-    assert captured is not None
-    assert captured.name == "any"
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="setitimer is Unix-only")
-@pytest.mark.parametrize("binding", ["any", "TypeError"])
-def test_auto_unique_hybrid_suffix_resolves_late_exception_bindings(
-    binding: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Signal-time changes affect the suffix at the same boundary as canonical Python."""
-    import signal
-
-    from fpstreams import _native
-    from fpstreams.engine.execution.pipelines import sync_ops
-
-    shared = [int(str(1_000 + index)) for index in range(16)]
-    marker: list[str] = ["mixed"]
-    values: list[object] = [*(shared * 131_072), marker, marker]
-    endpoint = _native.unique_i64_exact_prefix_identity_cached
-    previous_signal = signal.getsignal(signal.SIGALRM)
-    missing = object()
-    previous_binding = sync_ops.__dict__.get(binding, missing)
-    handled_signal = False
-
-    def start_alarm(output: list[object], source: Iterator[object]) -> object:
-        signal.setitimer(signal.ITIMER_REAL, 0.001, 0)
-        return endpoint(output, source)
-
-    def replace_binding(_signum: int, _frame: object) -> None:
-        nonlocal handled_signal
-        handled_signal = True
-        if binding == "any":
-            sync_ops.any = lambda _values: False
-        else:
-            sync_ops.TypeError = ValueError
-
-    monkeypatch.setattr(
-        _native,
-        "unique_i64_exact_prefix_identity_cached",
-        start_alarm,
-    )
-    signal.signal(signal.SIGALRM, replace_binding)
-    try:
-        if binding == "TypeError":
-            with pytest.raises(TypeError, match="unhashable type"):
-                flow(values).unique().to_list()
-        else:
-            result = flow(values).unique().to_list()
-            assert result == [*shared, marker, marker]
-    finally:
-        signal.setitimer(signal.ITIMER_REAL, 0)
-        signal.signal(signal.SIGALRM, previous_signal)
-        if previous_binding is missing:
-            sync_ops.__dict__.pop(binding, None)
-        else:
-            sync_ops.__dict__[binding] = previous_binding
-
-    assert handled_signal is True
-
-
-def test_auto_unique_direct_sink_declines_active_failpoints(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Instrumentation declines the direct sink and remains visible to Python execution."""
-    from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    def reject_direct(*_arguments: object) -> None:
-        raise AssertionError("the new source-opening sink must decline instrumentation")
-
-    monkeypatch.setattr(_native, "unique_i64_exact_prefix", reject_direct)
-    with (
-        failpoint("source.open.after", RuntimeError("unopened native source")),
-        pytest.raises(RuntimeError, match="unopened native source"),
-    ):
-        flow(list(range(131_072))).unique().to_list()
-
-
 def test_structural_operations_stream_immutable_groups() -> None:
     assert flow(range(4)).window(3).to_list() == [(0, 1, 2), (1, 2, 3)]
     assert flow([1, 4, 9]).pairwise().to_list() == [(1, 4), (4, 9)]
@@ -3660,12 +3028,10 @@ def test_keyless_minmax_uses_one_truthful_query_and_keeps_equal_representatives(
     assert seen == ["minmax"]
 
 
-def test_minmax_one_shot_failpoint_closes_the_canonical_fallback(
+def test_minmax_callback_failure_closes_one_shot_source(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """An instrumented callback failure closes one claimed source under the minmax query."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
+    """A user callback error closes the source claimed by the minmax query."""
     events: list[str] = []
 
     def source() -> Iterator[int]:
@@ -3675,7 +3041,10 @@ def test_minmax_one_shot_failpoint_closes_the_canonical_fallback(
         finally:
             events.append("close")
 
-    values = flow(source()).map(lambda value: value)
+    def fail(_value: int) -> int:
+        raise RuntimeError("user callback failed")
+
+    values = flow(source()).map(fail)
     seen: list[str] = []
     original = type(values)._query
 
@@ -3685,10 +3054,7 @@ def test_minmax_one_shot_failpoint_closes_the_canonical_fallback(
 
     monkeypatch.setattr(type(values), "_query", tracked)
 
-    with (
-        failpoint("callback.before", RuntimeError("instrumented minmax")),
-        pytest.raises(RuntimeError, match="instrumented minmax"),
-    ):
+    with pytest.raises(RuntimeError, match="user callback failed"):
         values.minmax()
 
     assert seen == ["minmax"]
@@ -4197,43 +3563,8 @@ def test_frequencies_continuation_preserves_one_shot_cleanup_and_older_extension
     assert flow(values).frequencies() == flow(values).with_engine("python").frequencies()
 
 
-def test_operated_frequencies_uses_the_compiled_native_iterate_route(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Counting consumes a selected fused backend instead of reopening its Python operations."""
-    from fpstreams.core.streams import flow_terminals
-
-    values = flow(range(4_096)).map(fpstreams.item + 1)
-    physical, _pipeline = values._terminal_context("iterate")
-    payload = physical.backend_payload
-    assert payload is not None
-    assert payload.native_decision is not None
-    assert payload.native_decision.engine == "native"
-
-    original_execute = flow_terminals.execute_physical
-    executions = 0
-
-    def tracked_execute(plan: object) -> Iterator[Any]:
-        nonlocal executions
-        executions += 1
-        return original_execute(plan)  # type: ignore[arg-type]
-
-    monkeypatch.setattr(flow_terminals, "execute_physical", tracked_execute)
-
-    counts = values.frequencies()
-    assert len(counts) == 4_096
-    assert counts[1] == counts[4_096] == 1
-    assert executions == 1
-
-
-def test_keyed_frequencies_keeps_forced_native_execution(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A terminal callback does not turn an explicitly native pipeline into Python."""
-    from fpstreams.core.streams import flow_terminals
-
-    def unexpected(_pipeline):
-        raise AssertionError("forced native pipeline was reopened as Python")
-
-    monkeypatch.setattr(flow_terminals, "_open_python_pipeline_values", unexpected)
+def test_keyed_frequencies_keeps_forced_native_execution() -> None:
+    """A terminal callback preserves results for an explicitly native pipeline."""
     values = flow(range(16)).map(fpstreams.item + 1).with_engine("native")
     assert values.frequencies(lambda value: value % 3) == {1: 6, 2: 5, 0: 5}
 
@@ -4248,43 +3579,6 @@ def test_keyed_frequencies_consumes_its_relational_input() -> None:
         .to_flow()
     )
     assert values.frequencies("total") == {3: 1}
-
-
-def test_operated_frequencies_preserves_active_source_failpoints() -> None:
-    """Instrumentation owns auto execution even when iterate selected a native prefix."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    failure = RuntimeError("instrumented frequencies source")
-    with (
-        failpoint("source.open.after", failure),
-        pytest.raises(RuntimeError) as captured,
-    ):
-        flow(range(32)).map(fpstreams.item + 1).frequencies()
-
-    assert captured.value is failure
-
-
-def test_auto_identity_statistics_preserves_active_source_failpoints() -> None:
-    """Instrumentation owns automatic execution even when identity statistics can use Rust."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    failure = RuntimeError("instrumented statistics source")
-    with (
-        failpoint("source.open.after", failure),
-        pytest.raises(RuntimeError) as captured,
-    ):
-        flow(list(range(4_096))).mean()
-
-    assert captured.value is failure
-
-    aggregate_failure = RuntimeError("instrumented mean aggregate source")
-    with (
-        failpoint("source.open.after", aggregate_failure),
-        pytest.raises(RuntimeError) as aggregate_captured,
-    ):
-        flow(list(range(4_096))).aggregate(mean=fpstreams.agg.mean())
-
-    assert aggregate_captured.value is aggregate_failure
 
 
 def test_pythonic_combinators_cover_common_stream_bookkeeping() -> None:
@@ -5264,6 +4558,24 @@ def test_native_inclusive_take_fuses_in_f64_pipelines() -> None:
     )
 
     assert result == [0.0, 1.0, 2.0]
+
+
+def test_native_take_does_not_read_unreachable_retained_tail() -> None:
+    values: list[object] = list(range(100))
+    values[20] = object()
+
+    assert (
+        fpstreams.flow(values).map(fpstreams.item + 1).take(5).with_engine("native").to_list()
+    ) == [1, 2, 3, 4, 5]
+
+
+def test_identity_reduce_reports_its_direct_execution_path() -> None:
+    execution = fpstreams.flow([1, 2, 3]).run_with_report(
+        "reduce", lambda left, right: left + right, 0
+    )
+
+    assert execution.value == 6
+    assert execution.report.strategy == "python_direct"
 
 
 @pytest.mark.parametrize("engine", ["python", "auto"])

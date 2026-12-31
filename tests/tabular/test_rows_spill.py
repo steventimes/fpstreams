@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 import pytest
 
 import fpstreams
@@ -271,6 +272,38 @@ def test_spilled_join_rejects_an_oversized_skewed_partition_and_cleans_up(tmp_pa
     assert list(tmp_path.iterdir()) == []
 
 
+def test_retained_arrow_join_uses_its_reserved_workspace() -> None:
+    left_schema = pa.schema(
+        [
+            pa.field("id", pa.int64(), nullable=False),
+            pa.field("left", pa.int64(), nullable=False),
+        ]
+    )
+    right_schema = pa.schema(
+        [
+            pa.field("id", pa.int64(), nullable=False),
+            pa.field("right", pa.int64(), nullable=False),
+        ]
+    )
+    left = pa.Table.from_arrays([pa.array([0]), pa.array([7])], schema=left_schema)
+    right = pa.Table.from_arrays(
+        [pa.array([0] * 4_096), pa.array(range(4_096))],
+        schema=right_schema,
+    )
+    query = fpstreams.rows.from_arrow(left).with_limits(
+        fpstreams.QueryLimits(max_working_memory_bytes=1024 * 1024)
+    )
+
+    execution = query.join(fpstreams.rows.from_arrow(right), on="id").run_with_report("to_list")
+
+    assert execution.value[0] == {"id": 0, "left": 7, "right": 0}
+    assert execution.value[-1] == {"id": 0, "left": 7, "right": 4_095}
+    assert len(execution.value) == 4_096
+    assert execution.report.strategy == "arrow_direct"
+    assert execution.report.spill_bytes_written == 0
+    assert execution.report.peak_working_memory_reserved_bytes <= 1024 * 1024
+
+
 def test_spilled_group_rejects_distinct_colliding_keys_without_unbounded_load(tmp_path) -> None:
     limits = fpstreams.SpillLimits(
         max_partition_rows=2,
@@ -502,3 +535,26 @@ def test_spilled_join_max_matches_per_key_counts_the_whole_key(tmp_path) -> None
         .to_list()
         == left
     )
+
+
+@pytest.mark.parametrize(("memory_kib", "spill_kib"), [(32, 40), (80, 40), (88, 64)])
+def test_exact_distinct_preserves_workspace_and_reconciles_growth(
+    memory_kib, spill_kib, tmp_path, monkeypatch
+) -> None:
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
+    query = (
+        fpstreams.rows.from_arrow(pa.table({"k": list(range(3000)) * 2}))
+        .unique_by("k")
+        .with_limits(
+            fpstreams.QueryLimits(
+                max_working_memory_bytes=memory_kib * 1024, max_spill_bytes=spill_kib * 1024
+            )
+        )
+    )
+
+    result = query.run_with_report("to_list")
+
+    assert result.value == [{"k": k} for k in range(3000)]
+    assert 0 < result.report.peak_retained_spill_bytes <= spill_kib * 1024
+    assert result.report.retained_spill_bytes == 0
+    assert list(tmp_path.iterdir()) == []

@@ -92,9 +92,7 @@ def atomic_output_path(
             _add_cleanup_failure(active_error, [error])
 
 
-def _paths_refer_to_same_file(
-    left: str | os.PathLike[str], right: str | os.PathLike[str]
-) -> bool:
+def _paths_refer_to_same_file(left: str | os.PathLike[str], right: str | os.PathLike[str]) -> bool:
     """Return whether two paths name one file, through aliases or hard links.
 
     Equal canonical paths match even before either file exists, so a missing

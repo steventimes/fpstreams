@@ -77,11 +77,15 @@ class SpillPartitionWriters:
     """
 
     __slots__ = (
+        "_buffer_limit",
         "_buffer_rows",
         "_buffered_bytes",
         "_buffers",
         "_closed",
+        "_extra_reserved",
+        "_memory",
         "_operation",
+        "_reserved_buffer_bytes",
         "_rows",
         "_store",
         "_virtual_frame_bytes",
@@ -96,15 +100,32 @@ class SpillPartitionWriters:
         *,
         operation: str,
         store: SpillStore,
+        buffer_limit: int = _PARTITION_BUFFER_BYTES,
+        reserved_buffer_bytes: int = 0,
     ) -> None:
         """Prepare partition paths and per-file counters without opening any files."""
-        self.paths = tuple(
-            directory / f"{prefix}-{position}.bin" for position in range(count)
-        )
+        self.paths = tuple(directory / f"{prefix}-{position}.bin" for position in range(count))
+        memory = store._runtime.memory
+        if reserved_buffer_bytes:
+            buffer_limit = reserved_buffer_bytes
+        else:
+            memory.refresh()
+            buffer_limit = min(buffer_limit, max(1, memory.available_bytes))
+            if not memory.reserve(buffer_limit):
+                from fpstreams.errors import BufferLimitError
+
+                raise BufferLimitError(
+                    f"{operation} spill buffers require {buffer_limit} bytes; "
+                    f"available={memory.available_bytes}"
+                )
+        self._memory = memory
         self._operation = operation
         self._rows = [0] * count
         self._virtual_frame_bytes = [0] * count
         self._store = store
+        self._buffer_limit = buffer_limit
+        self._reserved_buffer_bytes = reserved_buffer_bytes
+        self._extra_reserved = 0
         self._closed = False
         self._buffers = [bytearray() for _position in range(count)]
         self._buffer_rows = [0] * count
@@ -124,9 +145,7 @@ class SpillPartitionWriters:
         try:
             frame = self._store._codec.encode_record(value)
         except TypeError as error:
-            raise TypeError(
-                f"{self._operation} spill data must be picklable"
-            ) from error
+            raise TypeError(f"{self._operation} spill data must be picklable") from error
         self.dump_encoded(
             position,
             frame,
@@ -141,9 +160,7 @@ class SpillPartitionWriters:
         try:
             return self._store._codec.encode_record(value)
         except TypeError as error:
-            raise TypeError(
-                f"{self._operation} spill data must be picklable"
-            ) from error
+            raise TypeError(f"{self._operation} spill data must be picklable") from error
 
     def encoded_size(self, value: Any) -> int:
         """Measure a real canonical frame without retaining its physical bytes."""
@@ -152,9 +169,7 @@ class SpillPartitionWriters:
         try:
             return self._store._codec.encoded_size(value)
         except TypeError as error:
-            raise TypeError(
-                f"{self._operation} spill data must be picklable"
-            ) from error
+            raise TypeError(f"{self._operation} spill data must be picklable") from error
 
     def dump_encoded(
         self,
@@ -169,17 +184,28 @@ class SpillPartitionWriters:
             raise RuntimeError("partition writers are closed")
         if type(virtual_rows) is not int or virtual_rows < 1:
             raise ValueError("virtual_rows must be a positive integer")
-        accounted_bytes = (
-            len(frame) if virtual_frame_bytes is None else virtual_frame_bytes
-        )
+        accounted_bytes = len(frame) if virtual_frame_bytes is None else virtual_frame_bytes
         if type(accounted_bytes) is not int or accounted_bytes < 1:
             raise ValueError("virtual_frame_bytes must be a positive integer")
+        if len(frame) > self._buffer_limit:
+            self._flush_buffers()
+            extra = len(frame) - self._buffer_limit
+            if not self._memory.reserve(extra):
+                from fpstreams.errors import BufferLimitError
+
+                raise BufferLimitError(
+                    f"one spill frame requires {len(frame)} bytes; "
+                    f"available={self._memory.available_bytes}"
+                )
+            self._buffer_limit += extra
+            self._extra_reserved += extra
         self._buffers[position].extend(frame)
+        self._memory.account(len(frame), reclaimable=True)
         self._buffer_rows[position] += 1
         self._rows[position] += virtual_rows
         self._virtual_frame_bytes[position] += accounted_bytes
         self._buffered_bytes += len(frame)
-        if self._buffered_bytes >= _PARTITION_BUFFER_BYTES:
+        if self._buffered_bytes >= self._buffer_limit:
             self._flush_buffers()
 
     def _flush_buffers(self) -> None:
@@ -203,8 +229,13 @@ class SpillPartitionWriters:
             finally:
                 _close_writer(writer, active_error)
             self._buffered_bytes -= len(buffered)
+            self._memory.release(len(buffered), reclaimable=True)
             buffered.clear()
             self._buffer_rows[position] = 0
+        if self._extra_reserved:
+            self._memory.return_reservation(self._extra_reserved)
+            self._buffer_limit -= self._extra_reserved
+            self._extra_reserved = 0
 
     def close(self, active_error: BaseException | None = None) -> None:
         """Flush on success, close handles, and preserve an active pipeline error."""
@@ -219,21 +250,26 @@ class SpillPartitionWriters:
                 self._flush_buffers()
             except BaseException as error:
                 errors.append(error)
+                for buffered in self._buffers:
+                    self._memory.release(len(buffered), reclaimable=True)
+                    buffered.clear()
+                self._buffer_rows[:] = [0] * len(self._buffer_rows)
+                self._buffered_bytes = 0
         else:
             # The query will delete its temporary directory; writing buffered rows
             # after a primary failure only creates a chance to mask that failure.
             for buffered in self._buffers:
+                self._memory.release(len(buffered), reclaimable=True)
                 buffered.clear()
             self._buffer_rows[:] = [0] * len(self._buffer_rows)
             self._buffered_bytes = 0
+        self._memory.return_reservation(self._buffer_limit - self._reserved_buffer_bytes)
         _add_cleanup_failure(active_error, errors)
 
     def files(self) -> tuple[PartitionFile, ...]:
         """Return row and byte metadata after all partition handles have closed."""
         if not self._closed or self._buffered_bytes:
-            raise RuntimeError(
-                "partition writers must be closed before reading file statistics"
-            )
+            raise RuntimeError("partition writers must be closed before reading file statistics")
         return tuple(
             PartitionFile(
                 path,
@@ -293,9 +329,7 @@ class SpillLazyWriter:
         try:
             self._handle.write(value)
         except TypeError as error:
-            raise TypeError(
-                f"{self._operation} spill data must be picklable"
-            ) from error
+            raise TypeError(f"{self._operation} spill data must be picklable") from error
 
     def close(self, active_error: BaseException | None = None) -> None:
         """Close the lazily opened output while preserving an active error."""
@@ -365,9 +399,7 @@ def _merge_ordered_records(
         # ``generator.close()`` injects GeneratorExit, but callers cannot inspect
         # notes attached to that internal signal.  Treat early close as having no
         # primary failure so the first reader-close error remains observable.
-        effective_active = (
-            None if isinstance(active_error, GeneratorExit) else active_error
-        )
+        effective_active = None if isinstance(active_error, GeneratorExit) else active_error
         _add_cleanup_failure(effective_active, errors)
 
 
@@ -402,9 +434,7 @@ def merge_ordered(
     while len(current) > final_fan_in:
         fan_in = available - 1
         if fan_in < 2:
-            raise RuntimeError(
-                "ordered spill merge requires max_open_files of at least 3"
-            )
+            raise RuntimeError("ordered spill merge requires max_open_files of at least 3")
         replacement: list[Path] = []
         for serial, batch in enumerate(_batched_paths(current, fan_in)):
             if len(batch) == 1:
@@ -417,7 +447,7 @@ def merge_ordered(
             )
             replacement.append(run.path)
             for path in batch:
-                path.unlink(missing_ok=True)
+                store._runtime.spills.delete(path)
         current = replacement
         generation += 1
 
@@ -436,6 +466,7 @@ def repartition(
     operation: str,
     salt: int,
     store: SpillStore,
+    buffer_limit: int = _PARTITION_BUFFER_BYTES,
 ) -> tuple[PartitionFile, ...]:
     """Redistribute one oversized partition using a new hash salt."""
     writers = SpillPartitionWriters(
@@ -444,6 +475,7 @@ def repartition(
         count,
         operation=operation,
         store=store,
+        buffer_limit=buffer_limit,
     )
     values = read(source.path, store=store)
     active_error: BaseException | None = None
@@ -469,9 +501,7 @@ def repartition(
         from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 
         errors: list[BaseException] = []
-        effective_active = (
-            None if isinstance(active_error, GeneratorExit) else active_error
-        )
+        effective_active = None if isinstance(active_error, GeneratorExit) else active_error
         try:
             writers.close(active_error)
         except BaseException as error:

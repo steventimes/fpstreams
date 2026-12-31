@@ -9,13 +9,14 @@ from itertools import chain
 from typing import Any
 
 from fpstreams.core.collecting.aggregation import _MISSING
-from fpstreams.engine.execution.relational.arrow_source import (
-    planning_operations,
-    table_from_source,
-)
+from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
 from fpstreams.engine.execution.relational.arrow_group_rows import (
     _arrow_group_lane_columns,
     _materialize_arrow_group_rows,
+)
+from fpstreams.engine.execution.relational.arrow_source import (
+    planning_operations,
+    table_from_source,
 )
 from fpstreams.engine.physical.relational import (
     ArrowGroupAggregateSpec,
@@ -35,6 +36,8 @@ from fpstreams.engine.planning.backends.arrow.source import (
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.runtime._distinct import reraise_key_type_error
+from fpstreams.engine.runtime.ownership.query import QueryRuntime
+
 _BATCH_SCALAR_MAX_ROWS = 128
 _FILE_MIN_ROWS = 1_024
 _READER_MULTI_MIN_ROWS = 384
@@ -45,9 +48,7 @@ _CSV_MIN_BYTES = 32 * 1_024
 
 def _is_supported_arrow_group_key_type(types: Any, key_type: Any) -> bool:
     """Return whether Arrow keys have the same scalar equality as Python grouping."""
-    logical_key_type = (
-        key_type.value_type if types.is_dictionary(key_type) else key_type
-    )
+    logical_key_type = key_type.value_type if types.is_dictionary(key_type) else key_type
     return bool(
         types.is_null(logical_key_type)
         or types.is_boolean(logical_key_type)
@@ -71,9 +72,9 @@ def _prepare_arrow_group_keys(
     if key_values.num_chunks == 0:
         return None
     dictionary = key_values.chunk(0).dictionary
-    if dictionary.null_count or pc.count_distinct(
-        dictionary, mode="all"
-    ).as_py() != len(dictionary):
+    if dictionary.null_count or pc.count_distinct(dictionary, mode="all").as_py() != len(
+        dictionary
+    ):
         # Arrow groups dictionary indices. Duplicate or null dictionary values can
         # therefore split values that Python regards as one logical key.
         return None
@@ -132,7 +133,10 @@ def _arrow_group_batch_totals(
                 "__fpstreams_group_value": sum_values,
             }
         )
-        .group_by("__fpstreams_group_key", use_threads=False)
+        .group_by(
+            "__fpstreams_group_key",
+            use_threads=row_count >= _READER_MULTI_MIN_ROWS,
+        )
         .aggregate([("__fpstreams_group_value", "sum")])
     )
     totals_by_key = dict(
@@ -163,11 +167,7 @@ def _consume_arrow_group_batches(
             continue
         key_values = batch.column(key_index)
         sum_values = batch.column(value_index)
-        if (
-            row_count <= _BATCH_SCALAR_MAX_ROWS
-            or sum_values.null_count
-            or not use_arrow
-        ):
+        if row_count <= _BATCH_SCALAR_MAX_ROWS or sum_values.null_count or not use_arrow:
             _consume_arrow_group_batch_as_scalars(groups, key_values, sum_values)
             continue
         try:
@@ -257,9 +257,7 @@ def _try_arrow_reader_group_sum(
     value_index = names.index(spec.value_field)
     key_type = schema.field(key_index).type
     types = pa.types
-    if types.is_dictionary(key_type) or not _is_supported_arrow_group_key_type(
-        types, key_type
-    ):
+    if types.is_dictionary(key_type) or not _is_supported_arrow_group_key_type(types, key_type):
         return None
     if not types.is_int64(schema.field(value_index).type):
         return None
@@ -324,9 +322,7 @@ def _merge_arrow_group_multi_partials(
         else:
             state = _new_arrow_group_multi_state(spec)
             groups[key] = state
-        for position, (lane, output_name) in enumerate(
-            zip(spec.lanes, output_names, strict=True)
-        ):
+        for position, (lane, output_name) in enumerate(zip(spec.lanes, output_names, strict=True)):
             value = row[output_name]
             current = state[position]
             if lane.kind in {"count", "sum"}:
@@ -391,12 +387,12 @@ def _arrow_reader_group_multi_layout(
     key_index = names.index(spec.key_field)
     key_type = schema.field(key_index).type
     types = pa.types
-    if types.is_dictionary(key_type) or not _is_supported_arrow_group_key_type(
-        types, key_type
-    ):
+    if types.is_dictionary(key_type) or not _is_supported_arrow_group_key_type(types, key_type):
         return None
     lane_indexes: list[int | None] = []
     for lane in spec.lanes:
+        if lane.kind == "mean":
+            return None
         value_field = lane.value_field
         if lane.kind == "count":
             lane_indexes.append(None)
@@ -435,9 +431,7 @@ def _execute_claimed_arrow_reader_group_rows(
     """Resume canonical grouping from a reader batch already claimed for cardinality probing."""
     spec = node.closed_group
     if spec is None:
-        raise RuntimeError(
-            "claimed Arrow reader group is missing its canonical fallback"
-        )
+        raise RuntimeError("claimed Arrow reader group is missing its canonical fallback")
     from fpstreams.data.tabular.adapters.arrow import (
         batch_to_rows as canonical_batch_to_rows,
     )
@@ -575,9 +569,7 @@ def _try_arrow_file_group_sum(
     columns = tuple(dict.fromkeys((spec.key_field, spec.value_field)))
     # Default CSV projection is admitted only with large-file evidence before this function.
     # Custom parse/callback sources have no projection opener and retain their one base stream.
-    use_projection = (
-        descriptor.kind == "parquet" or descriptor.projection_opener is not None
-    )
+    use_projection = descriptor.kind == "parquet" or descriptor.projection_opener is not None
     batches = descriptor.open_batches(columns=columns if use_projection else None)
 
     def canonical_from(first: Any) -> list[dict[str, Any]]:
@@ -622,10 +614,7 @@ def _try_arrow_file_group_sum(
                 pc=pc,
             )
             key_name = node.key_names[0]
-            return [
-                {key_name: key, spec.output_name: total}
-                for key, total in groups.items()
-            ]
+            return [{key_name: key, spec.output_name: total} for key, total in groups.items()]
         return []
     except BaseException as error:
         active_error = error
@@ -668,9 +657,7 @@ def _try_arrow_retained_group_aggregate(
         aggregate_fields: list[str] = []
         wide_sums: list[bool] = []
         count_requested = False
-        for position, (lane, values) in enumerate(
-            zip(spec.lanes, lane_columns, strict=True)
-        ):
+        for position, (lane, values) in enumerate(zip(spec.lanes, lane_columns, strict=True)):
             if values is None:
                 if not count_requested:
                     aggregate_requests.append(([], "count_all"))
@@ -692,7 +679,10 @@ def _try_arrow_retained_group_aggregate(
             wide_sums.append(wide_sum)
         grouped = (
             pa.table(compact_columns)
-            .group_by("__fpstreams_group_key", use_threads=False)
+            .group_by(
+                "__fpstreams_group_key",
+                use_threads=table.num_rows >= _READER_MULTI_MIN_ROWS,
+            )
             .aggregate(aggregate_requests)
         )
         grouped_names = tuple(grouped.schema.names)
@@ -715,6 +705,246 @@ def _try_arrow_retained_group_aggregate(
         )
     except (ArithmeticError, NotImplementedError, TypeError, ValueError):
         return None
+
+
+def _try_arrow_float_group_aggregate(
+    node: GroupAggregatePhysicalNode,
+    runtime: QueryRuntime,
+) -> list[dict[str, Any]] | None:
+    """Group retained primitive keys with sequential native float reduction states."""
+    spec = node.adaptive_group
+    source_node = node.input
+    if (
+        spec is None
+        or not isinstance(source_node, SourcePhysicalNode)
+        or not spec.key_fields
+        or not spec.lanes
+        or any(lane.kind not in {"count", "sum", "mean"} for lane in spec.lanes)
+    ):
+        return None
+    descriptor = source_node.source.native_data
+    if not isinstance(descriptor, ArrowBatchSource) or descriptor.kind not in {
+        "table",
+        "record_batch",
+    }:
+        return None
+
+    pa = import_module("pyarrow")
+    table = descriptor.materialized_data
+    if table is None:
+        return None
+    if table.num_rows == 0:
+        return []
+    from fpstreams.engine.execution.arrow import retained_table_rows_are_valid
+
+    if isinstance(table, pa.RecordBatch):
+        table = pa.Table.from_batches([table])
+    names = tuple(table.schema.names)
+    has_float_lane = any(
+        lane.kind in {"sum", "mean"}
+        and lane.value_field is not None
+        and names.count(lane.value_field) == 1
+        and pa.types.is_float64(table.schema.field(lane.value_field).type)
+        for lane in spec.lanes
+    )
+    if not has_float_lane:
+        if len(spec.key_fields) != 1 or any(
+            lane.kind not in {"count", "sum"} for lane in spec.lanes
+        ):
+            return None
+        pc = import_module("pyarrow.compute")
+        workspace = table.num_rows * (192 + 32 * len(spec.key_fields)) + 4096
+        memory = runtime.memory
+        memory.refresh()
+        if not memory.reserve(workspace):
+            return None
+        memory.account(workspace, reclaimable=True)
+        try:
+            arrow_spec = node.arrow_i64_sum
+            if not isinstance(arrow_spec, ArrowGroupAggregateSpec):
+                return None
+            return _try_arrow_retained_group_aggregate(
+                table,
+                arrow_spec,
+                node.key_names[0],
+                pa,
+                pc,
+            )
+        finally:
+            memory.release(workspace, reclaimable=True)
+            memory.return_reservation(workspace)
+    if not retained_table_rows_are_valid(table):
+        return None
+    pc = import_module("pyarrow.compute")
+    if any(names.count(field) != 1 for field in spec.key_fields):
+        return None
+    key_values = tuple(table.column(names.index(field)) for field in spec.key_fields)
+    for values in key_values:
+        key_type = values.type
+        if values.null_count or not (
+            pa.types.is_boolean(key_type)
+            or pa.types.is_integer(key_type)
+            or pa.types.is_string(key_type)
+            or pa.types.is_large_string(key_type)
+            or pa.types.is_binary(key_type)
+            or pa.types.is_large_binary(key_type)
+        ):
+            return None
+
+    fields = tuple(
+        dict.fromkeys(lane.value_field for lane in spec.lanes if lane.value_field is not None)
+    )
+    indexes: dict[str, int] = {}
+    integer_fields: set[str] = set()
+    for field in fields:
+        if names.count(field) != 1:
+            return None
+        idx = names.index(field)
+        values = table.column(idx)
+        if values.null_count:
+            return None
+        if pa.types.is_int64(values.type):
+            integer_fields.add(field)
+        elif not pa.types.is_float64(values.type):
+            return None
+        indexes[field] = idx
+    for lane in spec.lanes:
+        if lane.value_field is None:
+            continue
+        if lane.value_field in integer_fields:
+            if lane.kind != "sum":
+                return None
+        elif lane.kind not in {"sum", "mean"}:
+            return None
+
+    nrows = table.num_rows
+    workspace = nrows * (192 + 32 * len(key_values)) + 4096
+    memory = runtime.memory
+    memory.refresh()
+    if not memory.reserve(workspace):
+        return None
+    memory.account(workspace, reclaimable=True)
+    try:
+        np = import_module("numpy")
+        encoded = tuple(pc.dictionary_encode(values.combine_chunks()) for values in key_values)
+        dense_codes = False
+        if len(encoded) == 1:
+            codes = encoded[0].indices.to_numpy(zero_copy_only=False)
+            group_count = len(encoded[0].dictionary)
+        else:
+            key_codes = tuple(item.indices.to_numpy(zero_copy_only=False) for item in encoded)
+            group_space = 1
+            for item in encoded:
+                group_space *= len(item.dictionary)
+            dense_codes = group_space <= min(nrows, 2**63 - 1)
+            if dense_codes:
+                codes = key_codes[0].copy()
+                for item, values in zip(encoded[1:], key_codes[1:], strict=True):
+                    codes *= len(item.dictionary)
+                    codes += values
+                group_count = group_space
+            else:
+                dtype = [(f"key_{idx}", "int64") for idx in range(len(key_codes))]
+                composite = np.empty(nrows, dtype=dtype)
+                for idx, values in enumerate(key_codes):
+                    composite[f"key_{idx}"] = values
+                _unique, codes = np.unique(composite, return_inverse=True)
+                group_count = len(_unique)
+        first = np.full(group_count, nrows, dtype="int64")
+        np.minimum.at(first, codes, np.arange(nrows, dtype="int64"))
+        code_order = np.argsort(first, kind="stable")
+        if dense_codes:
+            code_order = code_order[first[code_order] < nrows]
+            first[first == nrows] = 0
+        row_order = np.argsort(codes, kind="stable")
+        boundaries = np.flatnonzero(np.diff(codes[row_order])) + 1
+        starts = np.concatenate((np.array([0]), boundaries))
+        stops = np.concatenate((boundaries, np.array([nrows])))
+        groups = {
+            int(codes[row_order[start]]): (int(start), int(stop))
+            for start, stop in zip(starts, stops, strict=True)
+        }
+        ordered_codes = [int(code) for code in code_order]
+        first_idx = pa.array(first, type=pa.int64())
+        keys = tuple(values.combine_chunks().take(first_idx).to_pylist() for values in key_values)
+
+        try:
+            from fpstreams import _native
+        except ImportError:
+            return None
+
+        columns = {
+            field: table.column(idx).combine_chunks().to_numpy(zero_copy_only=False)
+            for field, idx in indexes.items()
+            if field not in integer_fields
+        }
+        integer_totals: dict[str, dict[tuple[Any, ...], int]] = {}
+        if integer_fields:
+            group_columns = {
+                field: values.combine_chunks()
+                for field, values in zip(spec.key_fields, key_values, strict=True)
+            }
+            requests: list[tuple[str, str]] = []
+            aggregate_names: dict[str, str] = {}
+            for idx, field in enumerate(sorted(integer_fields)):
+                values = table.column(indexes[field]).combine_chunks()
+                bounds = pc.min_max(values).as_py()
+                wide = max(abs(bounds["min"]), abs(bounds["max"])) * nrows > 2**63 - 1
+                if wide:
+                    values = pc.cast(values, pa.decimal128(38, 0))
+                aggregate_name = f"__fpstreams_value_{idx}"
+                group_columns[aggregate_name] = values
+                requests.append((aggregate_name, "sum"))
+                aggregate_names[field] = f"{aggregate_name}_sum"
+            grouped = (
+                pa.table(group_columns)
+                .group_by(
+                    list(spec.key_fields),
+                    use_threads=table.num_rows >= _READER_MULTI_MIN_ROWS,
+                )
+                .aggregate(requests)
+            )
+            grouped_rows = grouped.to_pylist()
+            for field, aggregate_name in aggregate_names.items():
+                integer_totals[field] = {
+                    tuple(row[name] for name in spec.key_fields): int(row[aggregate_name])
+                    for row in grouped_rows
+                }
+        output: list[dict[str, Any]] = []
+        for code in ordered_codes:
+            start, stop = groups[code]
+            row_idx = row_order[start:stop]
+            group_key = tuple(values[code] for values in keys)
+            row: dict[str, Any] = (
+                {node.key_names[0]: group_key[0]}
+                if len(node.key_names) == 1
+                else {name: group_key[idx] for idx, name in enumerate(node.key_names)}
+            )
+            for lane in spec.lanes:
+                count = stop - start
+                if lane.kind == "count":
+                    row[lane.output_name] = count
+                    continue
+                if lane.value_field is None:
+                    return None
+                if lane.value_field in integer_fields:
+                    row[lane.output_name] = integer_totals[lane.value_field][group_key]
+                    continue
+                selected = columns[lane.value_field][row_idx]
+                if lane.kind == "sum":
+                    row[lane.output_name] = _native.update_sum_f64_buffer(selected, 0.0)
+                else:
+                    accepted, total, compensation = _native.update_mean_f64_buffer(
+                        selected, 0, 0.0, 0.0
+                    )
+                    row[lane.output_name] = (total + compensation) / accepted if accepted else None
+            output.append(row)
+        return output
+    except (ArithmeticError, NotImplementedError, TypeError, ValueError):
+        return None
+    finally:
+        memory.release(workspace, reclaimable=True)
+        memory.return_reservation(workspace)
 
 
 def _source_arrow_group_spec(
@@ -856,9 +1086,7 @@ def _try_arrow_group_sum(  # noqa: C901 - guarded source/backend dispatch
             from fpstreams.engine.execution.relational import _execute_authoritative_group
 
             return list(_execute_authoritative_group(values, node))
-        raise RuntimeError(
-            "claimed Arrow group input has no canonical aggregate fallback"
-        )
+        raise RuntimeError("claimed Arrow group input has no canonical aggregate fallback")
 
     if not isinstance(node.input, SourcePhysicalNode):
         return None
@@ -909,7 +1137,6 @@ def _try_arrow_group_sum(  # noqa: C901 - guarded source/backend dispatch
         from fpstreams.data.tabular.adapters.arrow import (
             batch_to_rows as canonical_batch_to_rows,
         )
-
         from fpstreams.engine.execution.relational import _execute_authoritative_group
 
         return list(_execute_authoritative_group(iter(canonical_batch_to_rows(table)), node))
@@ -975,7 +1202,8 @@ def _try_arrow_group_sum(  # noqa: C901 - guarded source/backend dispatch
             }
         )
         grouped = compact.group_by(
-            "__fpstreams_group_key", use_threads=False
+            "__fpstreams_group_key",
+            use_threads=table.num_rows >= _READER_MULTI_MIN_ROWS,
         ).aggregate([("__fpstreams_group_value", "sum")])
         grouped_names = tuple(grouped.schema.names)
         key_field = "__fpstreams_group_key"

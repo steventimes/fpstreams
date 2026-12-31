@@ -5,15 +5,13 @@ from __future__ import annotations
 import builtins
 from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
-from typing import Any, cast
+from typing import Any
 
 from fpstreams.core.streams._terminals import structural as _flow_structural_list
 from fpstreams.engine.execution.pipelines.physical import operations_from_physical_nodes
 from fpstreams.engine.execution.pipelines.sync import open_operations
 from fpstreams.engine.physical.plan import (
     PhysicalPlan,
-    SortPhysicalNode,
-    SortStrategy,
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import (
@@ -26,50 +24,17 @@ from fpstreams.engine.planning.model.sync import (
     SortOp,
     TakeOp,
 )
+from fpstreams.engine.runtime.limits import QueryLimits
 from fpstreams.engine.runtime.ownership.iterators import (
-    close_iterators,
     closing_iterators,
 )
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 from fpstreams.engine.runtime.report import _record_direct_strategy
 
-
 _BUILTIN_LIST: type[list[Any]] = builtins.list
 _BUILTIN_TUPLE: type[tuple[Any, ...]] = builtins.tuple
 _BUILTIN_SET: type[set[Any]] = builtins.set
-_BUILTIN_ITER = builtins.iter
-_BUILTIN_SORTED = builtins.sorted
-_LIST_ITERATOR_TYPE = type(iter([]))
-_TUPLE_ITERATOR_TYPE = type(iter(()))
-_RANGE_ITERATOR_TYPE = type(iter(range(0)))
-_LONG_RANGE_ITERATOR_TYPE = type(iter(range(1 << 100, (1 << 100) + 1)))
 _SCALAR_FUSION_MIN_ROWS = 4_096
-_NATIVE_IDENTITY_SORT_MIN_ROWS = 32_768
-
-
-def _iterator_starts_at_retained_sequence(
-    iterator: Iterator[Any],
-    source: list[Any] | tuple[Any, ...] | range,
-) -> bool:
-    """Prove a built-in iterator starts at offset zero over its retained source."""
-    source_type = type(source)
-    iterator_type = type(iterator)
-    expected_iterators = (
-        (_LIST_ITERATOR_TYPE,)
-        if source_type is list
-        else (_TUPLE_ITERATOR_TYPE,)
-        if source_type is tuple
-        else (_RANGE_ITERATOR_TYPE, _LONG_RANGE_ITERATOR_TYPE)
-    )
-    if iterator_type not in expected_iterators:
-        return False
-    constructor, arguments, offset = iterator.__reduce__()
-    if constructor is not _BUILTIN_ITER or len(arguments) != 1:
-        return False
-    remaining = arguments[0]
-    if source_type is range:
-        return remaining == source and offset is None
-    return remaining is source and offset == 0
 
 
 def materialize_terminal(
@@ -116,10 +81,6 @@ def materialize_terminal(
             return rows
 
     if target == "list":
-        handled, result = _try_direct_sort_list(physical, pipeline)
-        if handled:
-            return result
-
         from fpstreams.engine.execution.arrays.numpy_prefix import try_numpy_prefix_list
 
         handled, result = try_numpy_prefix_list(owner, physical, pipeline)
@@ -161,9 +122,7 @@ def materialize_terminal(
     ):
         from fpstreams.engine.execution import try_native_materialize
 
-        handled, result = try_native_materialize(
-            pipeline, target, payload.native_decision
-        )
+        handled, result = try_native_materialize(pipeline, target, payload.native_decision)
         if handled:
             return result
 
@@ -174,6 +133,43 @@ def materialize_terminal(
         materializer,
     )
     return result if handled else materializer(execute_physical(physical))
+
+
+def _try_retained_sort(
+    physical: PhysicalPlan,
+    operations: tuple[Operation, ...],
+    retained_source: list[Any] | tuple[Any, ...] | range | None,
+    target: str,
+    materializer: Callable[[Iterable[Any]], Any],
+) -> tuple[bool, list[Any] | None]:
+    """Sort one eligible retained sequence while its query owns workspace."""
+    if (
+        target != "list"
+        or materializer is not _BUILTIN_LIST
+        or len(operations) != 1
+        or not isinstance(operations[0], SortOp)
+        or operations[0].key is not None
+        or operations[0].buffer_size is not None
+        or not isinstance(retained_source, (list, tuple))
+    ):
+        return False, None
+    from fpstreams.engine.execution.pipelines.sorting import sort_retained_identity
+
+    with QueryRuntime(physical.limits) as runtime:
+        sorted_values = sort_retained_identity(
+            retained_source,
+            reverse=operations[0].reverse,
+            runtime=runtime,
+        )
+    if sorted_values is None:
+        return False, None
+    values, native = sorted_values
+    _record_direct_strategy(
+        physical,
+        "rust_direct" if native else "python_direct",
+        "retained sequence sorted under a query workspace reservation",
+    )
+    return True, values
 
 
 def _try_direct_python_materialize(
@@ -199,6 +195,17 @@ def _try_direct_python_materialize(
         return False, None
 
     retained_source = _flow_structural_list._retained_sequence(pipeline.source)
+    operations = operations_from_physical_nodes(physical.nodes)
+    handled, result = _try_retained_sort(
+        physical,
+        operations,
+        retained_source,
+        target,
+        materializer,
+    )
+    if handled:
+        return True, result
+
     if retained_source is not None:
         scalar_loop = _direct_python_scalar_loop(physical, pipeline, retained_source)
         if scalar_loop is not None:
@@ -207,7 +214,6 @@ def _try_direct_python_materialize(
     elif target not in ("list", "tuple"):
         return False, None
 
-    operations = operations_from_physical_nodes(physical.nodes)
     # An opaque identity iterator may expose a user-defined __length_hint__ that the
     # canonical executor's forwarding generators intentionally hide. Every planned
     # operation produces an fpstreams-owned iterator boundary, while exact retained
@@ -216,16 +222,7 @@ def _try_direct_python_materialize(
         return False, None
     if any(isinstance(operation, ParallelMapOp) for operation in operations):
         return False, None
-    if any(
-        isinstance(node, SortPhysicalNode)
-        and node.strategy is SortStrategy.ARROW_STABLE
-        for node in physical.nodes
-    ):
-        return False, None
-
-    with _open_direct_python_materialize_values(
-        pipeline, operations
-    ) as iterator:
+    with _open_direct_python_materialize_values(pipeline, operations, physical.limits) as iterator:
         return True, materializer(iterator)
 
 
@@ -233,9 +230,10 @@ def _try_direct_python_materialize(
 def _open_direct_python_materialize_values(
     pipeline: Pipeline,
     operations: tuple[Operation, ...],
+    limits: QueryLimits,
 ) -> Generator[Iterator[Any], None, None]:
     """Own one real source open and its canonical linear iterator chain."""
-    runtime = QueryRuntime()
+    runtime = QueryRuntime(limits)
     active_error: BaseException | None = None
     try:
         source_iterator = pipeline.source.open()
@@ -287,6 +285,7 @@ def _direct_python_scalar_loop(
         or retained_source is None
         or exact_size is None
         or exact_size < _SCALAR_FUSION_MIN_ROWS
+        or any(isinstance(operation, SortOp) for operation in pipeline.operations)
     ):
         return None
     from fpstreams.engine.execution.pipelines._scalar_fusion import (
@@ -316,9 +315,7 @@ def _try_direct_python_scalar_sum(
 ) -> tuple[bool, Any | None]:
     """Reduce one large closed scalar Python plan without per-stage callbacks."""
     retained_source = (
-        None
-        if pipeline is None
-        else _flow_structural_list._retained_sequence(pipeline.source)
+        None if pipeline is None else _flow_structural_list._retained_sequence(pipeline.source)
     )
     scalar_loop = _direct_python_scalar_loop(physical, pipeline, retained_source)
     if scalar_loop is None or pipeline is None:
@@ -390,9 +387,7 @@ def _try_direct_arrow_list(
     }:
         return False, None
     if pipeline.operations:
-        prefix = (
-            physical.backend_payload.arrow_prefix if physical.backend_payload else None
-        )
+        prefix = physical.backend_payload.arrow_prefix if physical.backend_payload else None
         if (
             prefix is None
             or prefix.first_only
@@ -432,112 +427,3 @@ def _try_direct_arrow_list(
     finally:
         arrow_adapter._close(batches)
     return True, result
-
-
-def _materialize_opened_python_sort(
-    source_iterator: Iterator[Any],
-    operation: SortOp,
-) -> list[Any]:
-    """Finish one already-opened source through the canonical sort boundary."""
-    with (
-        QueryRuntime() as runtime,
-        open_operations(
-            source_iterator, (operation,), runtime=runtime
-        ) as iterator,
-    ):
-        return _BUILTIN_LIST(iterator)
-
-
-def _try_direct_sort_list(
-    physical: PhysicalPlan,
-    pipeline: Pipeline | None,
-) -> tuple[bool, list[Any] | None]:
-    """Materialize one planner-selected direct Arrow or retained Python sort."""
-    if len(physical.nodes) != 1 or not isinstance(
-        node := physical.nodes[0], SortPhysicalNode
-    ):
-        return False, None
-    if node.strategy is SortStrategy.ARROW_STABLE:
-        from fpstreams.engine.execution.arrow import (
-            materialize_retained_stable_sort,
-        )
-
-        result = materialize_retained_stable_sort(physical)
-        return result is not None, result
-    operation = node.operation
-    payload = physical.backend_payload
-    python_selected = payload is not None and (
-        payload.arrow_prefix is None
-        and payload.native_decision is not None
-        and payload.native_decision.engine == "python"
-    )
-    if (
-        pipeline is None
-        or node.strategy is not SortStrategy.IN_MEMORY
-        or type(operation) is not SortOp
-        or physical.parallel is not None
-        or physical.engine != "auto"
-        or pipeline.engine != "auto"
-        or physical.source is not pipeline.source
-        or type(pipeline.source) is not Source
-        or len(pipeline.operations) != 1
-        or pipeline.operations[0] is not operation
-        or operation.key is not None
-        or operation.buffer_size is not None
-        or not python_selected
-        or builtins.sorted is not _BUILTIN_SORTED
-    ):
-        return False, None
-    retained = pipeline.source.retained_sequence()
-    if type(retained) not in (list, tuple):
-        return False, None
-    source = cast(list[Any] | tuple[Any, ...], retained)
-    if (
-        len(source) < _NATIVE_IDENTITY_SORT_MIN_ROWS
-        or type(operation.reverse) is not bool
-    ):
-        return False, None
-    try:
-        source_iterator = pipeline.source.open()
-    except StopIteration as error:
-        raise RuntimeError("generator raised StopIteration") from error
-
-    try:
-        from fpstreams import _native
-    except ImportError:
-        return True, _materialize_opened_python_sort(source_iterator, operation)
-    native_sort = getattr(_native, "sort_i64_exact_sequence", None)
-    if (
-        not callable(native_sort)
-        or builtins.sorted is not _BUILTIN_SORTED
-        or pipeline.source.retained_sequence() is not source
-        or not _iterator_starts_at_retained_sequence(source_iterator, source)
-    ):
-        result = _materialize_opened_python_sort(source_iterator, operation)
-        _record_direct_strategy(
-            physical,
-            "python_direct",
-            "the opened sort source continued through canonical Python execution",
-        )
-        return True, result
-
-    try:
-        result = native_sort(source, operation.reverse)
-    except BaseException as error:
-        close_iterators((source_iterator,), active_error=error)
-        raise
-    if result is None:
-        result = _materialize_opened_python_sort(source_iterator, operation)
-        _record_direct_strategy(
-            physical,
-            "python_direct",
-            "the adaptive integer sort retained canonical Python execution",
-        )
-        return True, result
-    close_iterators((source_iterator,))
-    _record_direct_strategy(
-        physical,
-        "rust_direct",
-        "retained exact integers were stably sorted by the Rust direct sink",
-    )
-    return True, cast(list[Any], result)

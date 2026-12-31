@@ -3,7 +3,33 @@
 This file records user-visible and compatibility-relevant changes in fpstreams,
 including changed defaults.
 
-## Unreleased
+## 3.0.0
+
+fpstreams continues to provide lazy functional pipelines for Python values, records and async inputs. This release adds adaptive resource management and external execution for supported workloads on one machine.
+
+### Breaking changes
+
+- Import `Flow` and `AsyncFlow` from `fpstreams`. The `Stream`, `AsyncStream`, and `ParallelStream` aliases and the previous compatibility modules have been removed. Prefer documented root imports for public types and helpers. Old pickles that name removed modules may no longer load.
+- A `Gatherer` integrator receives the current state, an input and a downstream. Call `downstream.push(value)` to emit and return whether to continue. Legacy integrators and finishers that return iterables are no longer accepted by the constructor.
+- `Rows.drop_nulls()` and `dropna()` raise selection errors for missing fields. The `missing=` option is gone. Have an optional selector return `None` when absence should be treated as null.
+- `ExecutionReport` adds required constructor fields for working memory and temporary storage. Use `run_with_report()` to obtain runtime reports. Serialized reports use schema version 3. Schema-1 consumers must update their parser.
+- `SpillLimits.max_matches_per_key` counts all matched rows for a key. A partitioned join can now reject output that passed under the former per-left-row behavior.
+- Install `fpstreams[test]` for test tools. The `all` extra installs runtime integrations. Arrow integrations require PyArrow 26.0.1 or newer.
+
+### Functional APIs and execution
+
+- Configure managed working memory and spill capacity with `QueryLimits` and `with_limits()`. The automatic budget on Linux considers available memory and effective cgroup limits. Execution reports include peak managed reservations and retained temporary-file bytes.
+- Use `reduce_partitioned()` with a lawful reducer for ordered, sequential partition merging. Finishing occurs once. Exact input boundaries no longer allocate an unused next partition.
+- Supported sorts, grouped aggregations, joins and exact distinct operations can spill temporary state. Exact distinct still emits first representatives incrementally after it switches to disk.
+- Selected Arrow and Parquet filters, projections and aggregate lanes run over batches. Checked integer expressions fall back where Arrow arithmetic differs from Python. Column pruning preserves required source conversion errors.
+- Typed native and columnar kernels cover additional numerical and relational workloads. Row-oriented Python execution remains available.
+- Async flows support keyed event-time tumbling windows with explicit `Watermark` values. A complete consecutive-key run still takes memory proportional to its size.
+
+### Resource boundaries
+
+Working-memory limits govern managed execution estimates. Caller-owned inputs, materialized outputs and allocations in external libraries also affect process memory. Skewed external joins may reread duplicate-run files. Framed spill-write totals exclude SQLite page writes.
+
+### Additional fixes
 
 - Exporting CSV/JSON/JSONL onto an identifiable pipeline source file (for
   example `rows.from_csv(path).to_csv(path)`) now publishes atomically even

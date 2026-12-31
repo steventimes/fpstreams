@@ -211,11 +211,11 @@ fn duplicate_error(
     py: Python<'_>,
     error_type: &Bound<'_, PyType>,
     key_values: &[*mut ffi::PyObject],
-    current_key: Option<&Bound<'_, PyTuple>>,
+    group_key: Option<&Bound<'_, PyTuple>>,
     column: *mut ffi::PyObject,
 ) -> PyResult<PyErr> {
     let owned_key;
-    let key = if let Some(key) = current_key {
+    let key = if let Some(key) = group_key {
         key
     } else {
         owned_key = tuple_from_borrowed(py, key_values)?;
@@ -427,12 +427,12 @@ pub(crate) fn pivot_exact_dict_rows(
                 columns.push(unsafe { Borrowed::from_ptr(py, column).to_owned().unbind() });
             }
 
-            let current_tuple = if key_values.len() == 1 {
+            let key_tuple = if key_values.len() == 1 {
                 None
             } else {
                 Some(tuple_from_borrowed(py, &key_values)?)
             };
-            let lookup_key = current_tuple
+            let lookup_key = key_tuple
                 .as_ref()
                 .map_or(key_values[0], |values| values.as_ptr());
             let cells = if let Some(cells) = dict_item(py, group_index.as_ptr(), lookup_key)? {
@@ -440,7 +440,7 @@ pub(crate) fn pivot_exact_dict_rows(
             } else {
                 let cells = new_dict(py)?;
                 set_dict_item(py, group_index.as_ptr(), lookup_key, cells.as_ptr())?;
-                let group_key = if let Some(values) = &current_tuple {
+                let group_key = if let Some(values) = &key_tuple {
                     PivotGroupKey::Multiple(values.clone().unbind())
                 } else {
                     // SAFETY: the exact row retains the selected scalar; own the first equal key
@@ -468,7 +468,7 @@ pub(crate) fn pivot_exact_dict_rows(
                     py,
                     &duplicate_error_type,
                     &key_values,
-                    current_tuple.as_ref(),
+                    key_tuple.as_ref(),
                     column,
                 )?);
             }

@@ -33,8 +33,7 @@ _NON_CLOSING_ITERTOOLS_TYPES = frozenset(
     and not hasattr(value, "aclose")
 )
 _NON_CLOSING_TYPE_IDENTITIES = {
-    id(kind): kind
-    for kind in (*_NON_CLOSING_BUILTIN_ITERATORS, *_NON_CLOSING_ITERTOOLS_TYPES)
+    id(kind): kind for kind in (*_NON_CLOSING_BUILTIN_ITERATORS, *_NON_CLOSING_ITERTOOLS_TYPES)
 }
 
 
@@ -72,7 +71,7 @@ def prepend_boundary(first: Any, source: Iterator[Any]) -> Iterator[Any]:
     yield from source
 
 
-def close_iterator(iterator: Iterator[Any]) -> None:
+def close_iterator(iterator: object) -> None:
     """Call an iterator's optional synchronous close hook."""
     close = getattr(iterator, "close", None)
     if callable(close):
@@ -80,7 +79,7 @@ def close_iterator(iterator: Iterator[Any]) -> None:
 
 
 def close_iterators(
-    iterators: Iterable[Iterator[Any]],
+    iterators: Iterable[object],
     *,
     active_error: BaseException | None = None,
 ) -> None:

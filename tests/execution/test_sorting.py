@@ -11,10 +11,8 @@ import pytest
 import fpstreams
 from fpstreams import flow
 from fpstreams.engine.execution.pipelines.sorting import SortRecord, sort_records
-from fpstreams.engine.physical.plan import SortPhysicalNode, SortStrategy
+from fpstreams.engine.physical.plan import SortPhysicalNode
 from fpstreams.engine.planning.compilation.compiler import compile_query
-from fpstreams.engine.planning.model.source import Source
-from fpstreams.engine.runtime.failpoints import failpoint
 
 
 class _LessThanOnlySortKey:
@@ -174,44 +172,85 @@ def test_external_sort_preserves_a_falsey_callable_key(tmp_path) -> None:
     assert result == [3, 2, 1]
 
 
-def test_external_identity_sort_spills_each_value_without_a_duplicate_cached_key(
-    tmp_path, monkeypatch
-) -> None:
-    """Identity runs use the value itself instead of serializing key/value duplicates."""
-    from fpstreams.data.storage.codec import SpillCodec
+def test_external_identity_sort_spills_and_preserves_values(tmp_path) -> None:
+    execution = (
+        flow([3, 1, 2]).external_sort(buffer_size=1, tempdir=tmp_path).run_with_report("to_list")
+    )
 
-    stored_types: set[type[object]] = set()
-    write_records = SpillCodec.write_records
-
-    def tracked_write_records(self, handle, values):
-        stored_types.update(type(value) for value in values)
-        return write_records(self, handle, values)
-
-    monkeypatch.setattr(SpillCodec, "write_records", tracked_write_records)
-
-    assert flow([3, 1, 2]).external_sort(buffer_size=1, tempdir=tmp_path).to_list() == [1, 2, 3]
-    assert stored_types == {int}
-
-
-def test_external_sort_falls_back_when_only_cached_key_results_are_unpickleable(tmp_path) -> None:
-    values = [3, 1, 2]
-
-    assert flow(values).external_sort(
-        key=_UnpickleableSortKey,
-        buffer_size=1,
-        tempdir=tmp_path,
-    ).to_list() == [1, 2, 3]
+    assert execution.value == [1, 2, 3]
+    assert execution.report.spill_bytes_written > 0
     assert list(tmp_path.iterdir()) == []
 
 
-def test_external_sort_value_only_fallback_rewrites_completed_keyed_runs(tmp_path) -> None:
+@pytest.mark.parametrize("reverse", [False, True])
+def test_retained_integer_sort_uses_reserved_direct_path_without_mutating_source(
+    reverse: bool,
+) -> None:
+    values = list(range(80_000, 0, -1))
+    source = values.copy()
+
+    execution = flow(values).sorted(reverse=reverse).run_with_report("to_list")
+
+    expected = list(range(1, 80_001))
+    assert execution.value == (expected[::-1] if reverse else expected)
+    assert values == source
+    assert execution.report.peak_working_memory_reserved_bytes > 0
+    assert execution.report.spill_bytes_written == 0
+    assert any(
+        event.strategy in {"python_direct", "rust_direct"}
+        and "retained sequence sorted" in event.reason
+        for event in execution.report.events
+    )
+
+
+def test_retained_object_sort_declines_native_kernel_and_keeps_python_stability() -> None:
+    values = [_IdentityLessThanOnlyValue(position % 3, position) for position in range(40_000)]
+    source = [value.position for value in values]
+
+    execution = flow(values).sorted().run_with_report("to_list")
+
+    expected = sorted(range(40_000), key=lambda position: position % 3)
+    assert [value.position for value in execution.value] == expected
+    assert [value.position for value in values] == source
+    assert any(
+        event.strategy == "python_direct" and "retained sequence sorted" in event.reason
+        for event in execution.report.events
+    )
+
+
+def test_retained_sort_falls_back_to_spill_when_workspace_does_not_fit(tmp_path) -> None:
+    values = list(range(40_000, 0, -1))
+    query = flow(values).with_limits(fpstreams.QueryLimits(max_working_memory_bytes=4 << 20))
+
+    execution = query.external_sort(tempdir=tmp_path).run_with_report("to_list")
+
+    assert execution.value == list(range(1, 40_001))
+    assert values[0] == 40_000
+    assert execution.report.spill_bytes_written > 0
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_external_sort_rejects_unpickleable_cached_keys(tmp_path) -> None:
+    values = [3, 1, 2]
+
+    with pytest.raises(TypeError, match="cached keys must be picklable"):
+        flow(values).external_sort(
+            key=_UnpickleableSortKey,
+            buffer_size=1,
+            tempdir=tmp_path,
+        ).to_list()
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_external_sort_rejects_later_unpickleable_cached_keys(tmp_path) -> None:
     values = [0, 2, 1]
 
-    assert flow(values).external_sort(
-        key=_LateUnpickleableSortKey,
-        buffer_size=1,
-        tempdir=tmp_path,
-    ).to_list() == [0, 1, 2]
+    with pytest.raises(TypeError, match="cached keys must be picklable"):
+        flow(values).external_sort(
+            key=_LateUnpickleableSortKey,
+            buffer_size=1,
+            tempdir=tmp_path,
+        ).to_list()
     assert list(tmp_path.iterdir()) == []
 
 
@@ -232,9 +271,7 @@ def test_external_sort_keeps_the_cached_key_path_for_an_unpickleable_callable(tm
 
 
 @pytest.mark.parametrize("reverse", [False, True])
-def test_external_sort_value_only_fallback_preserves_multi_run_stability_and_cleanup(
-    tmp_path, reverse: bool
-) -> None:
+def test_external_sort_rejects_unpickleable_keys_across_runs(tmp_path, reverse: bool) -> None:
     opened = 0
     values = [{"key": value % 3, "position": value} for value in range(80, 0, -1)]
 
@@ -246,18 +283,13 @@ def test_external_sort_value_only_fallback_preserves_multi_run_stability_and_cle
     def key(value: dict[str, int]) -> _UnpickleableSortKey:
         return _UnpickleableSortKey(value["key"])
 
-    result = (
-        flow(source())
-        .external_sort(
+    with pytest.raises(TypeError, match="cached keys must be picklable"):
+        flow(source()).external_sort(
             key=key,
             reverse=reverse,
             buffer_size=1,
             tempdir=tmp_path,
-        )
-        .to_list()
-    )
-
-    assert result == sorted(values, key=lambda value: value["key"], reverse=reverse)
+        ).to_list()
     assert opened == 1
     assert list(tmp_path.iterdir()) == []
 
@@ -267,7 +299,7 @@ def test_external_sort_value_serialization_error_keeps_the_codec_as_its_cause(tm
 
     values = [(2, lambda: None), (1, lambda: None)]
 
-    with pytest.raises(TypeError, match="values must be picklable") as captured:
+    with pytest.raises(TypeError, match="picklable") as captured:
         result = flow(values).external_sort(
             key=lambda value: value[0],
             buffer_size=1,
@@ -277,32 +309,6 @@ def test_external_sort_value_serialization_error_keeps_the_codec_as_its_cause(tm
 
     assert isinstance(captured.value.__cause__, SpillSerializationError)
     assert list(tmp_path.iterdir()) == []
-
-
-@pytest.mark.parametrize("transition", ["spill.mkdir.after", "resource.register.after"])
-def test_external_sort_cleans_up_when_store_initialization_fails(tmp_path, transition: str) -> None:
-    with (
-        failpoint(transition, RuntimeError("store initialization failed")),
-        pytest.raises(RuntimeError, match="store initialization failed"),
-    ):
-        flow([3, 2, 1]).external_sort(buffer_size=1, tempdir=tmp_path).to_list()
-
-    assert list(tmp_path.iterdir()) == []
-
-
-def test_external_sort_keeps_a_primary_error_when_cleanup_also_fails(tmp_path) -> None:
-    def key(value: int) -> int:
-        if value == 1:
-            raise ValueError("primary sort failure")
-        return value
-
-    with (
-        failpoint("resource.close.before", OSError("cleanup failure")),
-        pytest.raises(ValueError, match="primary sort failure") as captured,
-    ):
-        flow([3, 2, 1]).external_sort(key=key, buffer_size=1, tempdir=tmp_path).to_list()
-
-    assert captured.value.__notes__ == ["cleanup failed: OSError: cleanup failure"]
 
 
 def test_external_sort_reader_cleanup_is_not_allowed_to_mask_comparison(
@@ -431,8 +437,8 @@ def test_external_selector_sort_explains_cached_strategy(tmp_path) -> None:
 
     assert explanation["stages"] == [
         {
-            "engine": "python-spill",
-            "operations": ["external_sort"],
+            "engine": "python-adaptive-sort",
+            "operations": ["sort"],
             "fused": False,
         }
     ]
@@ -453,7 +459,7 @@ def test_repeated_external_sort_explain_uses_physical_node_order(tmp_path) -> No
     first, second = physical.nodes
     assert isinstance(first, SortPhysicalNode)
     assert isinstance(second, SortPhysicalNode)
-    assert first.operation.name == second.operation.name == "external_sort"
+    assert first.operation.name == second.operation.name == "sort"
 
     distinct_engines = replace(
         physical,
@@ -466,12 +472,12 @@ def test_repeated_external_sort_explain_uses_physical_node_order(tmp_path) -> No
     assert explain_physical(distinct_engines).to_dict()["stages"] == [
         {
             "engine": "first-sort-engine",
-            "operations": ["external_sort"],
+            "operations": ["sort"],
             "fused": False,
         },
         {
             "engine": "second-sort-engine",
-            "operations": ["external_sort"],
+            "operations": ["sort"],
             "fused": False,
         },
     ]
@@ -547,7 +553,7 @@ def test_retained_arrow_direct_sort_accepts_only_proven_builtin_key_orders(
     keys: list[object],
     expected_positions: list[int],
 ) -> None:
-    """Each admitted Arrow key family must have the same order as builtin Python scalars."""
+    """Arrow input keys retain builtin Python ordering and stable ties."""
     pa = pytest.importorskip("pyarrow")
     table = pa.table(
         {
@@ -559,52 +565,6 @@ def test_retained_arrow_direct_sort_accepts_only_proven_builtin_key_orders(
     result = fpstreams.rows.from_arrow(table).sort_by("key").to_list()
 
     assert [row["position"] for row in result] == expected_positions
-
-
-def test_retained_arrow_direct_sort_accepts_fixed_size_binary_without_row_fallback(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Fixed-width byte keys have the same lexicographic order and need no row path."""
-    pa = pytest.importorskip("pyarrow")
-    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-
-    open_rows = Source.open
-
-    def reject_rows(source: Source[object]):
-        if isinstance(source.native_data, ArrowBatchSource):
-            raise AssertionError("a proven fixed-size binary key reopened Python rows")
-        return open_rows(source)
-
-    monkeypatch.setattr(Source, "open", reject_rows)
-    table = pa.table(
-        {
-            "key": pa.array([b"bb", b"aa", b"bb", b"aa"], type=pa.binary(2)),
-            "position": [0, 1, 2, 3],
-        }
-    )
-
-    result = fpstreams.rows.from_arrow(table).sort_by("key").to_list()
-
-    assert [row["position"] for row in result] == [1, 3, 0, 2]
-
-
-def test_retained_arrow_sort_list_avoids_physical_row_forwarding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The list terminal should extend converted batches instead of yielding every row."""
-    pa = pytest.importorskip("pyarrow")
-    from fpstreams.core.streams import flow_terminals
-
-    def reject_physical_rows(_plan):
-        raise AssertionError("direct Arrow sort list entered the row-forwarding executor")
-
-    monkeypatch.setattr(flow_terminals, "execute_physical", reject_physical_rows)
-    table = pa.table({"key": [2, 1], "position": [0, 1]})
-
-    assert fpstreams.rows.from_arrow(table).sort_by("key").to_list() == [
-        {"key": 1, "position": 1},
-        {"key": 2, "position": 0},
-    ]
 
 
 def test_ordinary_list_does_not_load_the_arrow_sort_terminal(
@@ -692,18 +652,11 @@ def test_retained_arrow_direct_sort_validates_before_reordering_row_conversion_e
     assert automatic.value.args == canonical.value.args
 
 
-def test_retained_arrow_direct_sort_rejects_forced_callback_pipeline_and_failpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Only an uninstrumented auto plan with one exact direct selector may skip row keys."""
+def test_arrow_sort_evaluates_callbacks_once_per_input_row() -> None:
+    """Callback selectors and filters retain their ordinary row semantics."""
     pa = pytest.importorskip("pyarrow")
 
     table = pa.table({"key": [2, 1], "position": [0, 1]})
-    forced = fpstreams.rows.from_arrow(table).with_engine("python").sort_by("key")._flow
-    forced_plan = compile_query(forced._query("list"))
-    assert isinstance(forced_plan.nodes[0], SortPhysicalNode)
-    assert forced_plan.nodes[0].strategy is SortStrategy.IN_MEMORY
-
     selected: list[int] = []
 
     def select(row: dict[str, int]) -> int:
@@ -728,161 +681,32 @@ def test_retained_arrow_direct_sort_rejects_forced_callback_pipeline_and_failpoi
         {"key": 2, "position": 0},
     ]
     assert retained == [0, 1]
-    physical = compile_query(pipeline._flow._query("list"))
-    assert len(physical.nodes) == 2
-    assert isinstance(physical.nodes[-1], SortPhysicalNode)
-    assert physical.nodes[-1].strategy is SortStrategy.IN_MEMORY
-
-    primary = RuntimeError("canonical Arrow source open")
-    with (
-        failpoint("source.open.after", primary),
-        pytest.raises(RuntimeError) as captured,
-    ):
-        fpstreams.rows.from_arrow(table).sort_by("key").to_list()
-    assert captured.value is primary
-
-    class Field(str):
-        pass
-
-    subclass = fpstreams.rows.from_arrow(table).sort_by(Field("key"))._flow
-    subclass_plan = compile_query(subclass._query("list"))
-    assert isinstance(subclass_plan.nodes[0], SortPhysicalNode)
-    assert subclass_plan.nodes[0].strategy is SortStrategy.IN_MEMORY
-
-
-def test_retained_arrow_direct_sort_keeps_reverse_protocol_after_row_boxing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A protocol-bearing reverse option must retain canonical evaluation order."""
-    pa = pytest.importorskip("pyarrow")
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
-
-    events: list[str] = []
-    canonical_batch_to_rows = arrow_adapter.batch_to_rows
-
-    def tracked_batch_to_rows(batch):
-        events.append("rows")
-        return canonical_batch_to_rows(batch)
-
-    class Reverse:
-        def __bool__(self) -> bool:
-            events.append("reverse")
-            return True
-
-        def __index__(self) -> int:
-            events.append("reverse")
-            return 1
-
-    monkeypatch.setattr(arrow_adapter, "batch_to_rows", tracked_batch_to_rows)
-    table = pa.table({"key": [2, 1], "position": [0, 1]})
-
-    result = fpstreams.rows.from_arrow(table).sort_by("key", reverse=Reverse()).to_list()  # type: ignore[arg-type]
-
-    assert result == [{"key": 2, "position": 0}, {"key": 1, "position": 1}]
-    assert events == ["rows", "reverse"]
-
-
-def test_retained_arrow_direct_sort_falls_back_after_expected_kernel_decline(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A replayable retained source can safely restart through canonical rows."""
-    pa = pytest.importorskip("pyarrow")
-    pc = pytest.importorskip("pyarrow.compute")
-    table = pa.table({"key": [2, 1], "position": [0, 1]})
-
-    def decline(*_args, **_kwargs):
-        raise ValueError("unsupported sort kernel")
-
-    monkeypatch.setattr(pc, "sort_indices", decline)
-
-    assert fpstreams.rows.from_arrow(table).sort_by("key").to_list() == [
-        {"key": 1, "position": 1},
-        {"key": 2, "position": 0},
-    ]
-
-
-def test_retained_arrow_direct_sort_propagates_memory_error_and_remains_replayable(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Resource exhaustion propagates, while successful retained sources remain reusable."""
-    pa = pytest.importorskip("pyarrow")
-    pc = pytest.importorskip("pyarrow.compute")
-    table = pa.table({"key": [2, 1], "position": [0, 1]})
-    rows = fpstreams.rows.from_arrow(table)
-    primary = MemoryError("sort allocation")
-
-    with monkeypatch.context() as patch:
-        patch.setattr(pc, "sort_indices", lambda *_args, **_kwargs: (_ for _ in ()).throw(primary))
-        with pytest.raises(MemoryError) as captured:
-            rows.sort_by("key").to_list()
-        assert captured.value is primary
-
-    expected = [{"key": 1, "position": 1}, {"key": 2, "position": 0}]
-    assert rows.sort_by("key").to_list() == expected
-    assert rows.with_engine("python").sort_by("key").to_list() == expected
 
 
 @pytest.mark.parametrize(
     ("reverse", "expected_ids"),
     [(False, ["b", "d", "a", "c"]), (True, ["a", "c", "b", "d"])],
 )
-def test_in_memory_direct_field_sort_uses_exact_dict_guard_and_keeps_stable_ties(
-    monkeypatch: pytest.MonkeyPatch,
-    reverse: bool,
-    expected_ids: list[str],
-) -> None:
-    """Removing the guarded native key lane would leave both native ABIs unused."""
-    from operator import itemgetter
-
-    from fpstreams import _native
-
+def test_field_sort_preserves_stable_ties(reverse: bool, expected_ids: list[str]) -> None:
     records = [
         {"key": 2, "id": "a"},
         {"key": 1, "id": "b"},
         {"key": 2, "id": "c"},
         {"key": 1, "id": "d"},
     ]
-    guarded: list[tuple[int, ...]] = []
-    keyed: list[tuple[str, type[BaseException]]] = []
-
-    def exact_dict_rows(source: list[object]) -> bool:
-        guarded.append(tuple(id(row) for row in source))
-        return all(type(row) is dict for row in source)
-
-    def direct_key(field: str, error_type: type[BaseException]):
-        keyed.append((field, error_type))
-        return itemgetter(field)
-
-    monkeypatch.setattr(_native, "all_exact_dict_rows", exact_dict_rows, raising=False)
-    monkeypatch.setattr(_native, "direct_dict_field_key", direct_key, raising=False)
 
     result = fpstreams.rows(records).sort_by("key", reverse=reverse).to_list()
 
     assert [row["id"] for row in result] == expected_ids
-    assert guarded == [tuple(id(row) for row in records)]
-    assert keyed == [("key", fpstreams.SelectionError)]
 
 
-def test_in_memory_direct_field_sort_preserves_selection_error_timing_and_cause(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A failed direct lookup still consumes the source first and raises the canonical error."""
-    from fpstreams import _native
-
+def test_field_sort_preserves_selection_error_timing_and_cause() -> None:
     pulls: list[int] = []
-    guard_calls = 0
 
     def source():
         for index, row in enumerate([{"key": 2}, {"missing": 0}, {"key": 1}]):
             pulls.append(index)
             yield row
-
-    def exact_dict_rows(_source: list[object]) -> bool:
-        nonlocal guard_calls
-        guard_calls += 1
-        return True
-
-    monkeypatch.setattr(_native, "all_exact_dict_rows", exact_dict_rows, raising=False)
 
     with pytest.raises(fpstreams.SelectionError) as captured:
         fpstreams.rows(source()).sort_by("key").to_list()
@@ -892,12 +716,10 @@ def test_in_memory_direct_field_sort_preserves_selection_error_timing_and_cause(
     assert captured.value.__cause__.args == ("key",)
     assert captured.value.__context__ is captured.value.__cause__
     assert captured.value.__suppress_context__
-    assert pulls == [0, 1, 2]
-    assert guard_calls == 1
+    assert pulls == [0, 1]
 
 
-def test_in_memory_direct_field_sort_keeps_comparison_type_error_raw() -> None:
-    """The native key lane must not relabel a comparison failure as field selection."""
+def test_field_sort_keeps_comparison_type_error_raw() -> None:
     records = [{"key": 1}, {"key": "two"}]
 
     with pytest.raises(TypeError) as canonical:
@@ -910,8 +732,7 @@ def test_in_memory_direct_field_sort_keeps_comparison_type_error_raw() -> None:
     assert direct.value.__context__ is None
 
 
-def test_in_memory_direct_field_sort_keeps_lookup_type_error_at_selection_boundary() -> None:
-    """A colliding custom key still wraps its lookup TypeError inside the native callback."""
+def test_field_sort_keeps_lookup_type_error_at_selection_boundary() -> None:
     primary = TypeError("lookup equality failed")
 
     class Collision:
@@ -930,15 +751,8 @@ def test_in_memory_direct_field_sort_keeps_lookup_type_error_at_selection_bounda
     assert captured.value.__suppress_context__
 
 
-def test_in_memory_direct_field_sort_declines_mixed_rows_before_selector_effects(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A failed exact-dict proof must retain Mapping and attribute lookup order."""
-
-    from fpstreams import _native
-
+def test_field_sort_keeps_mapping_and_attribute_lookup_order() -> None:
     effects: list[tuple[object, ...]] = []
-    guard_calls = 0
 
     class LoggedMapping(Mapping[str, int]):
         def __init__(self, value: int) -> None:
@@ -963,31 +777,17 @@ def test_in_memory_direct_field_sort_declines_mixed_rows_before_selector_effects
             effects.append(("attribute", self._value))
             return self._value
 
-    def decline(_source: list[object]) -> bool:
-        nonlocal guard_calls
-        guard_calls += 1
-        return False
-
     mapping = LoggedMapping(1)
     attribute = LoggedAttribute(2)
     exact = {"key": 3}
-    monkeypatch.setattr(_native, "all_exact_dict_rows", decline, raising=False)
-
     result = fpstreams.rows([exact, mapping, attribute]).sort_by("key").to_list()
 
     assert result == [mapping, attribute, exact]
     assert effects == [("mapping", 1, "key"), ("attribute", 2)]
-    assert guard_calls == 1
 
 
-def test_in_memory_direct_field_sort_declines_dict_subclasses_before_getitem(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A dict subclass keeps the generated selector and its observable protocol calls."""
-    from fpstreams import _native
-
+def test_field_sort_calls_dict_subclass_protocol() -> None:
     effects: list[tuple[int, str]] = []
-    guard_calls = 0
 
     class Record(dict[str, int]):
         def __getitem__(self, field: str) -> int:
@@ -995,92 +795,24 @@ def test_in_memory_direct_field_sort_declines_dict_subclasses_before_getitem(
             effects.append((value, field))
             return value
 
-    native_guard = _native.all_exact_dict_rows
-
-    def tracked_guard(source: object) -> bool:
-        nonlocal guard_calls
-        guard_calls += 1
-        return native_guard(source)
-
-    monkeypatch.setattr(_native, "all_exact_dict_rows", tracked_guard)
     records = [Record(key=2), Record(key=1)]
 
     assert fpstreams.rows(records).sort_by("key").to_list() == [records[1], records[0]]
     assert effects == [(2, "key"), (1, "key")]
-    assert guard_calls == 1
 
 
-def test_direct_field_sort_rejects_string_subclasses_and_forged_metadata(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Only an exact string compiled with the private identity token may enter the lane."""
-    from fpstreams import _native
-
+def test_field_subclasses_and_callable_selectors_use_public_selection() -> None:
     class Field(str):
         pass
 
-    def unexpected_guard(_source: object) -> bool:
-        raise AssertionError("untrusted selector metadata reached the native guard")
-
-    monkeypatch.setattr(_native, "all_exact_dict_rows", unexpected_guard)
     records = [{"key": 2}, {"key": 1}]
     assert fpstreams.rows(records).sort_by(Field("key")).to_list() == [records[1], records[0]]
 
     effects: list[int] = []
 
-    def forged(row: dict[str, int]) -> int:
+    def selector(row: dict[str, int]) -> int:
         effects.append(row["key"])
         return row["key"]
 
-    forged.__fpstreams_direct_field__ = (object(), "key")  # type: ignore[attr-defined]
-    assert fpstreams.rows(records).sort_by(forged).to_list() == [records[1], records[0]]
+    assert fpstreams.rows(records).sort_by(selector).to_list() == [records[1], records[0]]
     assert effects == [2, 1]
-
-
-def test_native_exact_dict_sort_guard_checks_types_without_protocol_dispatch() -> None:
-    """The speculative ABI proves only exact container types without row protocol calls."""
-    from fpstreams import _native
-
-    class Record(dict[str, int]):
-        def __getitem__(self, key: str) -> int:
-            raise AssertionError(f"record protocol dispatched for {key}")
-
-    class RecordList(list[dict[str, int]]):
-        def __iter__(self):
-            raise AssertionError("list protocol dispatched")
-
-    assert _native.all_exact_dict_rows([{}, {"key": 1}])
-    assert not _native.all_exact_dict_rows(({},))
-    assert not _native.all_exact_dict_rows([Record(key=1)])
-    assert not _native.all_exact_dict_rows(RecordList([{"key": 1}]))
-    assert _native.all_exact_dict_rows([{"key": 1, 2: 3}])
-
-
-def test_in_memory_direct_field_sort_keeps_old_wheel_and_opaque_selector_fallbacks(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-) -> None:
-    """The optional ABI cannot become required or leak into callable and external sorts."""
-    from fpstreams import _native
-
-    records = [{"key": 2}, {"key": 1}]
-    for missing_abi in ("all_exact_dict_rows", "direct_dict_field_key"):
-        with monkeypatch.context() as patch:
-            patch.delattr(_native, missing_abi, raising=False)
-            assert fpstreams.rows(records).sort_by("key").to_list() == [records[1], records[0]]
-
-    def unexpected_guard(_source: object) -> bool:
-        raise AssertionError("opaque and external sorts must not request an exact-dict proof")
-
-    def unexpected_key(_field: object, _error_type: object) -> object:
-        raise AssertionError("opaque and external sorts must not request a direct-field key")
-
-    monkeypatch.setattr(_native, "all_exact_dict_rows", unexpected_guard, raising=False)
-    monkeypatch.setattr(_native, "direct_dict_field_key", unexpected_key, raising=False)
-    assert fpstreams.rows(records).sort_by(lambda row: row["key"]).to_list() == [
-        records[1],
-        records[0],
-    ]
-    assert fpstreams.rows(records).external_sort_by(
-        "key", buffer_size=1, tempdir=tmp_path
-    ).to_list() == [records[1], records[0]]

@@ -107,9 +107,7 @@ class _SortedCursor(Iterator[Any]):
             key = self._selector(value)
             self._shape.check(key, side=self._side, index=self._index)
             if self._previous is not _UNSET and key < self._previous:
-                raise ValueError(
-                    f"{self._side} input is not sorted at index {self._index}"
-                )
+                raise ValueError(f"{self._side} input is not sorted at index {self._index}")
             if self._unique and self._previous is not _UNSET and key == self._previous:
                 raise ValueError(f"sorted join requires unique {self._side} keys")
             self._previous = key
@@ -167,9 +165,7 @@ def aggregate_sorted_rows(
             try:
                 selected_key = keys[0][1](row)
             except _BUILTIN_STOP_ITERATION as error:
-                raise _BUILTIN_RUNTIME_ERROR(
-                    "generator raised StopIteration"
-                ) from error
+                raise _BUILTIN_RUNTIME_ERROR("generator raised StopIteration") from error
             if len is _BUILTIN_LEN:
                 return selected_key
             selected = (selected_key,)
@@ -195,10 +191,7 @@ def aggregate_sorted_rows(
                 step_aggregations(states, aggregations, head[1])
                 del head
             selected_keys = (group_key,) if len(keys) == 1 else group_key
-            result = {
-                name: key
-                for (name, _selector), key in zip(keys, selected_keys, strict=True)
-            }
+            result = {name: key for (name, _selector), key in zip(keys, selected_keys, strict=True)}
             result.update(finish_aggregations(states, aggregations))
             del states, group_key, selected_keys
             yield result
@@ -274,9 +267,7 @@ def _read_right_group(
         if unique and count:
             raise ValueError("sorted join requires unique right keys")
         if count >= limit:
-            raise BufferLimitError(
-                "sorted join right group exceeds max_right_group_rows"
-            )
+            raise BufferLimitError("sorted join right group exceeds max_right_group_rows")
         cursor.pop()
         count += 1
         if retain:
@@ -368,11 +359,7 @@ def join_sorted_rows(
                 )
                 del right_head
                 right_head = right_cursor.peek()
-            if (
-                group_key is _UNSET
-                and not isinstance(right_head, _End)
-                and right_head[0] == key
-            ):
+            if group_key is _UNSET and not isinstance(right_head, _End) and right_head[0] == key:
                 # Semi/anti output needs only whether this key matched, which
                 # ``group_key`` records; inner/left reuse the retained group
                 # for every left row sharing the key.
@@ -418,9 +405,7 @@ def _sorted_join_outputs(
         if not matched:
             yield row
     else:
-        targets = _join_targets(
-            row, right_names, shared_names=shared_names, suffix=suffix
-        )
+        targets = _join_targets(row, right_names, shared_names=shared_names, suffix=suffix)
         if matched:
             for right_row in right_group:
                 yield _merge_join_records(row, right_row, targets, shared_names)
@@ -453,11 +438,7 @@ class _JoinOutputBudget:
     ) -> Iterator[dict[str, Any]]:
         from fpstreams.errors import BufferLimitError
 
-        matches = (
-            len(right_group)
-            if how in {"inner", "left"}
-            else int(matched and how == "semi")
-        )
+        matches = len(right_group) if how in {"inner", "left"} else int(matched and how == "semi")
         if matches > self._max_matches:
             raise BufferLimitError("sorted join matches exceed max_matches_per_left")
         for result in _sorted_join_outputs(

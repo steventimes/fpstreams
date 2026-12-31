@@ -2,8 +2,10 @@
 
 Collectors reduce a flow into a result. `agg` supplies factories for common
 named and grouped aggregations; each result is also a `Collector`.
+Collector values are immutable through their supported public API. Lifecycle
+callbacks are fixed when a collector is constructed.
 
-Since 2.4.0, named `aggregate()` and `Pairs.aggregate_values()`
+named `aggregate()` and `Pairs.aggregate_values()`
 accept any `Collector`. This includes compositions made with
 `Collectors.filtering`, `mapping`, `teeing`, and `collecting_and_then`. The same
 collector can run over a Flow, an AsyncFlow, or each row group, including sorted
@@ -13,7 +15,7 @@ and spill groups. Every group receives fresh state from its initializer.
 `collect(collector)`. Collector callbacks keep their usual synchronous contract
 when used with AsyncFlow. Composing a collector does not grant native execution
 or reducer laws; those still require their existing proofs and declarations.
-See the [weighted collector recipe](../user-guide/analytics.md#compose-a-weighted-collector-unreleased).
+See the [weighted collector recipe](../user-guide/analytics.md#compose-a-weighted-collector).
 
 `grouping_by` groups all matching keys, even when they are not adjacent;
 `group_runs` instead emits consecutive runs. The grouping classifier receives
@@ -64,7 +66,7 @@ they do not deep-copy mutable items. Arrow batch slices may share the source val
 buffer. Retaining a slice can therefore retain that buffer, and a row-count limit
 alone is not a byte-memory limit.
 
-`Collectors.frequencies()` (2.5.0) returns a dictionary counting each
+`Collectors.frequencies()` returns a dictionary counting each
 hashable input, in first-encounter order. It uses one entry per distinct value
 and can be combined with `mapping` for grouped field counts:
 
@@ -95,7 +97,7 @@ assert list(result[0]["counts"].items()) == [("left", 2), ("right", 1)]
 assert list(result[1]["counts"].items()) == [("right", 1), ("left", 1)]
 ```
 
-`Collectors.mode()` (2.5.0) returns the most frequent hashable value; ties
+`Collectors.mode()` returns the most frequent hashable value; ties
 go to the value first encountered. Empty input returns `None`, which is also a
 valid input value. The collector retains one entry per distinct value and does
 not provide a partial-state combiner. Compose it with `mapping` and `filtering`
@@ -113,7 +115,7 @@ result = rows([
 assert result == [{"team": "a", "position": "right"}]
 ```
 
-Since 2.4.0, editor hints and type checkers retain the finished
+Editor hints and type checkers retain the finished
 result type of a single streaming collector for both Flow and AsyncFlow.
 Named collector calls return `dict[str, Any]`. Calls that forward a possibly
 `None` collector together with named arguments keep the general result union.
@@ -123,7 +125,7 @@ An awaitable returned by its finisher remains a result value for the caller
 to await. For a non-Collector callable, AsyncFlow awaits an awaitable result
 before returning it. These runtime rules are unchanged by the type declarations.
 
-### Collector type inference (2.5.0)
+### Collector type inference
 
 Container factories infer their element type from the consuming pipeline or an
 explicit annotation. `Collectors[int]` remains available when constructing a
@@ -161,7 +163,6 @@ continues to preserve the finisher's awaitable as a value.
 
 Source installations use `typing-extensions>=4.12` on Python 3.11 and 3.12 for
 type parameter defaults; Python 3.13 and newer use the standard library.
-This typing change is not included in the published 2.4.1 release.
 
 ## Collector
 
@@ -173,7 +174,7 @@ This typing change is not included in the published 2.4.1 release.
 
 ## Built-in collectors
 
-### Shared and approximate statistics (2.5.0)
+### Shared and approximate statistics
 
 `Collectors.statistics("value", ddof=1)` returns `count`, `mean`, `variance`,
 and `std` in one dictionary. It selects and converts each nonmissing value once.
@@ -181,8 +182,7 @@ Selected `None` values are skipped; an undefined mean, variance, or standard
 deviation is `None`. This explicit collector shares its statistical state without
 changing the callback behavior of existing collectors. It has no state combiner.
 
-These collectors are not included in PyPI 2.4.1. From a source checkout, install
-the `sketch` extra to use the optional Apache DataSketches C++ kernels:
+Install the optional `sketch` extra to use Apache DataSketches kernels:
 
 ```python
 from fpstreams import Collectors, flow
@@ -220,11 +220,10 @@ estimates, so byte equality and exact reducer laws are not promised. Existing
 grouping creates fresh state per group; many groups can still consume substantial
 memory. These sketches do not certify uniqueness or replace exact collectors.
 
-DataSketches 5.2.0 publishes wheels for CPython 3.11 through 3.13, but no 3.14
-or 3.15 wheel. Installing the sketch extra on these versions requires a source build and its
-toolchain. The base library has no DataSketches dependency.
+The base library does not require DataSketches. The optional extra may need a
+local native toolchain when no wheel is available for the active Python version.
 
-### Collector composition and completion (2.4.0)
+### Collector composition and completion
 
 `head(count)` and `tail(count)` accept integers and
 objects implementing `__index__`. Each factory normalizes the count once, so
@@ -275,16 +274,17 @@ records their normalized Python integer values.
 
 `Flow.mean()` returns `None` on an empty flow and uses compensated floating-point
 summation. `Collectors.averaging()` returns `0.0` on empty input and uses ordinary
-addition followed by division; rounding and result types depend on the operands.
-In 2.5.0, its result annotation is `object`: nonempty Decimal and Fraction inputs preserve
-those division result types, complex inputs return complex, and custom division
-can return any type. This annotation replaces the inaccurate `float` declaration;
-the runtime arithmetic and empty `0.0` are unchanged. Use the explicit interface below when the caller needs a declared result type.
+addition followed by division. Rounding and result types depend on the operands.
+Its annotation is `object`. Nonempty Decimal and Fraction inputs preserve their
+division result types; complex inputs return complex, and custom division can
+return any type. This annotation replaces the inaccurate `float` declaration;
+the runtime arithmetic and empty `0.0` are unchanged. Use the explicit interface
+below when the caller needs a declared result type.
 For example, `[1e16, 1.0, -1e16]` yields `1/3` from `mean()` but `0.0` from
 `averaging()` in the Python paths. These operations do not automatically skip
 `None`. A collector's merge order can also affect floating-point rounding.
 
-### Explicit averaging operations (2.5.0)
+### Explicit averaging operations
 
 `Collectors.averaging_with()` requires a callable selector and explicit `zero`,
 `add`, `divide`, and `empty` callbacks. The selector determines the input and
@@ -410,15 +410,15 @@ not demonstrate a NumPy-native extrema kernel.
 | `agg.std(selector, ddof=1)` | Standard deviation |
 | `agg.count_distinct(selector)` | Number of distinct values |
 | `agg.min(selector)` / `agg.max(selector)` | Smallest or largest value |
-| `agg.min_by(selector)` / `agg.max_by(selector)` | Whole item with the smallest or largest key (2.4.0) |
-| `agg.top(count, key=...)` / `agg.bottom(count, key=...)` | Up to `count` whole items in descending or ascending key order (2.4.0) |
+| `agg.min_by(selector)` / `agg.max_by(selector)` | Whole item with the smallest or largest key |
+| `agg.top(count, key=...)` / `agg.bottom(count, key=...)` | Up to `count` whole items in descending or ascending key order |
 | `agg.first(selector)` / `agg.last(selector)` | Boundary values |
 | `agg.collect(selector, into=list)` | Values collected with a constructor |
 
 Omit `selector` to aggregate the items themselves. A string selector reads a
 record field; expression and callable selectors are also accepted.
 
-In the 2.5.0 Python path, `agg.count_distinct` checks equality across
+In the Python path, `agg.count_distinct` checks equality across
 hashable and unhashable values. It retains distinct values, may call equality
 across categories, and can take O(H × U) cross-category comparisons for H
 hashable and U unhashable values, with O(H + U) retained references. The Python
@@ -435,7 +435,7 @@ normalization yourself when missing or incomparable values need a policy.
 These factories work with `Flow.aggregate`, `AsyncFlow.aggregate`, and global,
 grouped, sorted, or spilled row aggregation. Spill restores serialized records
 under its existing contract. The factories do not declare merge laws for
-arbitrary Python keys. See the [latest-record recipe](../user-guide/analytics.md#select-records-by-version-unreleased).
+arbitrary Python keys. See the [latest-record recipe](../user-guide/analytics.md#select-records-by-version).
 
 `top` and `bottom` return lists, retain at most `count` items per state, and
 keep input order for equal keys. The key runs once per item; payloads are never
@@ -444,7 +444,7 @@ return `[]`; zero count skips key calls and does not pull an independent input.
 Grouped aggregation still reads the source to discover groups. Use consistently
 ordered keys: Python heap and sorting comparisons determine the result and
 propagate comparison errors. These aggregators declare no merge laws. See the
-[per-group ranking recipe](../user-guide/analytics.md#rank-records-within-each-group-unreleased).
+[per-group ranking recipe](../user-guide/analytics.md#rank-records-within-each-group).
 
 ::: fpstreams.Aggregator
     options:

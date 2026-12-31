@@ -8,11 +8,13 @@ fn add_fixed_exact_i64_key<const USE_OBJECT_CACHE: bool>(
     py: Python<'_>,
     key_object: *mut ffi::PyObject,
     state: &mut ObjectKeyGroupState,
-    counts: &mut Vec<usize>
+    counts: &mut Vec<usize>,
 ) -> PyResult<Option<()>> {
     if USE_OBJECT_CACHE {
         if let Some(position) = state.cached_position(key_object) {
-            return Ok(ObjectKeyGroupState::add_fixed_count_at_position(counts, position));
+            return Ok(ObjectKeyGroupState::add_fixed_count_at_position(
+                counts, position,
+            ));
         }
     }
     let Some(key) = exact_i64(py, key_object)? else {
@@ -28,7 +30,7 @@ fn add_fixed_exact_i64_key_value<const USE_OBJECT_CACHE: bool>(
     key_object: *mut ffi::PyObject,
     value_object: *mut ffi::PyObject,
     state: &mut ObjectKeyGroupState,
-    counts: &mut Vec<usize>
+    counts: &mut Vec<usize>,
 ) -> PyResult<Option<()>> {
     if USE_OBJECT_CACHE {
         if let Some(position) = state.cached_position(key_object) {
@@ -56,7 +58,7 @@ fn group_fixed_exact_tuple_row<const WITH_SUM: bool, const USE_OBJECT_CACHE: boo
     value_index: isize,
     cached_layout: &mut Option<(usize, usize, usize)>,
     state: &mut ObjectKeyGroupState,
-    counts: &mut Vec<usize>
+    counts: &mut Vec<usize>,
 ) -> PyResult<Option<()>> {
     // SAFETY: row is live through the GIL, the immutable outer tuple, or the owned exact-list
     // snapshot retained by the caller.
@@ -105,7 +107,7 @@ fn group_fixed_exact_tuple_row<const WITH_SUM: bool, const USE_OBJECT_CACHE: boo
             key_object,
             value_object,
             state,
-            counts
+            counts,
         )
     } else {
         add_fixed_exact_i64_key::<USE_OBJECT_CACHE>(py, key_object, state, counts)
@@ -118,7 +120,7 @@ fn group_fixed_exact_tuple_sequence<const WITH_SUM: bool>(
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_index: isize,
-    value_index: isize
+    value_index: isize,
 ) -> PyResult<Option<(ObjectKeyGroups, Vec<usize>)>> {
     let mut state = ObjectKeyGroupState::new(row_count);
     let mut counts = Vec::new();
@@ -129,16 +131,16 @@ fn group_fixed_exact_tuple_sequence<const WITH_SUM: bool>(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if
-            group_fixed_exact_tuple_row::<WITH_SUM, true>(
-                py,
-                row,
-                key_index,
-                value_index,
-                &mut cached_layout,
-                &mut state,
-                &mut counts
-            )?.is_none()
+        if group_fixed_exact_tuple_row::<WITH_SUM, true>(
+            py,
+            row,
+            key_index,
+            value_index,
+            &mut cached_layout,
+            &mut state,
+            &mut counts,
+        )?
+        .is_none()
         {
             return Ok(None);
         }
@@ -149,16 +151,16 @@ fn group_fixed_exact_tuple_sequence<const WITH_SUM: bool>(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if
-            group_fixed_exact_tuple_row::<WITH_SUM, false>(
-                py,
-                row,
-                key_index,
-                value_index,
-                &mut cached_layout,
-                &mut state,
-                &mut counts
-            )?.is_none()
+        if group_fixed_exact_tuple_row::<WITH_SUM, false>(
+            py,
+            row,
+            key_index,
+            value_index,
+            &mut cached_layout,
+            &mut state,
+            &mut counts,
+        )?
+        .is_none()
         {
             return Ok(None);
         }
@@ -172,7 +174,7 @@ fn group_fixed_exact_tuple_sequence<const WITH_SUM: bool>(
 fn group_fixed_i64_tuple_source<const WITH_SUM: bool>(
     source: &Bound<'_, PyAny>,
     key_index: isize,
-    value_index: isize
+    value_index: isize,
 ) -> PyResult<Option<(ObjectKeyGroups, Vec<usize>)>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -181,12 +183,10 @@ fn group_fixed_i64_tuple_source<const WITH_SUM: bool>(
             rows.len(),
             |index| {
                 // SAFETY: a GIL build prevents exact-list mutation during this attached call.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
             key_index,
-            value_index
+            value_index,
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -196,7 +196,7 @@ fn group_fixed_i64_tuple_source<const WITH_SUM: bool>(
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
                 key_index,
-                value_index
+                value_index,
             );
         }
     }
@@ -206,12 +206,10 @@ fn group_fixed_i64_tuple_source<const WITH_SUM: bool>(
             rows.len(),
             |index| {
                 // SAFETY: exact outer tuples are immutable and index is within fixed length.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
             key_index,
-            value_index
+            value_index,
         );
     }
     Ok(None)
@@ -225,7 +223,7 @@ fn group_fixed_exact_dict_row<const WITH_SUM: bool, const USE_OBJECT_CACHE: bool
     key_field: *mut ffi::PyObject,
     value_field: *mut ffi::PyObject,
     state: &mut ObjectKeyGroupState,
-    counts: &mut Vec<usize>
+    counts: &mut Vec<usize>,
 ) -> PyResult<Option<()>> {
     // SAFETY: row is live through the GIL, immutable outer tuple, or strong list snapshot.
     if (unsafe { ffi::PyDict_CheckExact(row) }) == 0 {
@@ -244,15 +242,15 @@ fn group_fixed_exact_dict_row<const WITH_SUM: bool, const USE_OBJECT_CACHE: bool
         if field_count < 0 {
             return Err(PyErr::fetch(py));
         }
-        let field_count = usize
-            ::try_from(field_count)
+        let field_count = usize::try_from(field_count)
             .map_err(|_| PyMemoryError::new_err("native record field count is too large"))?;
         if field_count > RECORD_GROUP_SUM_MAX_FIELDS {
             return Ok(None);
         }
         for _ in 0..field_count {
             // SAFETY: the locked exact dict has the fixed size read above.
-            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0 {
+            if (unsafe { ffi::PyDict_Next(row, &mut position, &mut field, &mut field_value) }) == 0
+            {
                 return Ok(None);
             }
             // Reject every dispatch-capable field before selector lookup.
@@ -285,7 +283,7 @@ fn group_fixed_exact_dict_row<const WITH_SUM: bool, const USE_OBJECT_CACHE: bool
                 key_object,
                 value_object,
                 state,
-                counts
+                counts,
             )
         } else {
             add_fixed_exact_i64_key::<USE_OBJECT_CACHE>(py, key_object, state, counts)
@@ -299,7 +297,7 @@ fn group_fixed_exact_dict_sequence<const WITH_SUM: bool>(
     row_count: usize,
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_field: *mut ffi::PyObject,
-    value_field: *mut ffi::PyObject
+    value_field: *mut ffi::PyObject,
 ) -> PyResult<Option<(ObjectKeyGroups, Vec<usize>)>> {
     let mut state = ObjectKeyGroupState::new(row_count);
     let mut counts = Vec::new();
@@ -309,15 +307,15 @@ fn group_fixed_exact_dict_sequence<const WITH_SUM: bool>(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if
-            group_fixed_exact_dict_row::<WITH_SUM, true>(
-                py,
-                row,
-                key_field,
-                value_field,
-                &mut state,
-                &mut counts
-            )?.is_none()
+        if group_fixed_exact_dict_row::<WITH_SUM, true>(
+            py,
+            row,
+            key_field,
+            value_field,
+            &mut state,
+            &mut counts,
+        )?
+        .is_none()
         {
             return Ok(None);
         }
@@ -328,15 +326,15 @@ fn group_fixed_exact_dict_sequence<const WITH_SUM: bool>(
         if row.is_null() {
             return Err(PyErr::fetch(py));
         }
-        if
-            group_fixed_exact_dict_row::<WITH_SUM, false>(
-                py,
-                row,
-                key_field,
-                value_field,
-                &mut state,
-                &mut counts
-            )?.is_none()
+        if group_fixed_exact_dict_row::<WITH_SUM, false>(
+            py,
+            row,
+            key_field,
+            value_field,
+            &mut state,
+            &mut counts,
+        )?
+        .is_none()
         {
             return Ok(None);
         }
@@ -350,7 +348,7 @@ fn group_fixed_exact_dict_sequence<const WITH_SUM: bool>(
 fn group_fixed_i64_dict_source<const WITH_SUM: bool>(
     source: &Bound<'_, PyAny>,
     key_field: *mut ffi::PyObject,
-    value_field: *mut ffi::PyObject
+    value_field: *mut ffi::PyObject,
 ) -> PyResult<Option<(ObjectKeyGroups, Vec<usize>)>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         #[cfg(not(Py_GIL_DISABLED))]
@@ -359,12 +357,10 @@ fn group_fixed_i64_dict_source<const WITH_SUM: bool>(
             rows.len(),
             |index| {
                 // SAFETY: a GIL build prevents exact-list mutation during this attached call.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
             key_field,
-            value_field
+            value_field,
         );
         #[cfg(Py_GIL_DISABLED)]
         {
@@ -374,7 +370,7 @@ fn group_fixed_i64_dict_source<const WITH_SUM: bool>(
                 snapshot.len(),
                 |index| snapshot[index].bind(source.py()).as_ptr(),
                 key_field,
-                value_field
+                value_field,
             );
         }
     }
@@ -384,12 +380,10 @@ fn group_fixed_i64_dict_source<const WITH_SUM: bool>(
             rows.len(),
             |index| {
                 // SAFETY: exact outer tuples are immutable and index is within fixed length.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
             key_field,
-            value_field
+            value_field,
         );
     }
     Ok(None)
@@ -401,7 +395,7 @@ fn materialize_fixed_count_payload(
     groups: ObjectKeyGroups,
     counts: Vec<usize>,
     key_name: &Bound<'_, PyString>,
-    count_name: &Bound<'_, PyString>
+    count_name: &Bound<'_, PyString>,
 ) -> PyResult<(bool, Py<PyAny>)> {
     debug_assert_eq!(groups.len(), counts.len());
     if groups.len() < GROUP_SUM_FINAL_ROWS_THRESHOLD {
@@ -414,7 +408,8 @@ fn materialize_fixed_count_payload(
     }
 
     let mut rows = Vec::new();
-    rows.try_reserve(groups.len()).map_err(group_allocation_error)?;
+    rows.try_reserve(groups.len())
+        .map_err(group_allocation_error)?;
     for ((key, _unused_total), count) in groups.into_iter().zip(counts) {
         let row = new_dict_fallible(py)?;
         row.set_item(key_name, key)?;
@@ -432,7 +427,7 @@ fn materialize_fixed_count_sum_payload(
     counts: Vec<usize>,
     key_name: &Bound<'_, PyString>,
     count_name: &Bound<'_, PyString>,
-    sum_name: &Bound<'_, PyString>
+    sum_name: &Bound<'_, PyString>,
 ) -> PyResult<(bool, Py<PyAny>)> {
     debug_assert_eq!(groups.len(), counts.len());
     if groups.len() < GROUP_SUM_FINAL_ROWS_THRESHOLD {
@@ -445,7 +440,8 @@ fn materialize_fixed_count_sum_payload(
     }
 
     let mut rows = Vec::new();
-    rows.try_reserve(groups.len()).map_err(group_allocation_error)?;
+    rows.try_reserve(groups.len())
+        .map_err(group_allocation_error)?;
     for ((key, total), count) in groups.into_iter().zip(counts) {
         let row = new_dict_fallible(py)?;
         row.set_item(key_name, key)?;
@@ -466,7 +462,7 @@ pub(crate) fn group_fixed_i64_rows(
     value_index_or_none: &Bound<'_, PyAny>,
     key_name: &Bound<'_, PyAny>,
     count_name: &Bound<'_, PyAny>,
-    sum_name_or_none: &Bound<'_, PyAny>
+    sum_name_or_none: &Bound<'_, PyAny>,
 ) -> PyResult<Option<(bool, Py<PyAny>)>> {
     let key_name = match key_name.cast_exact::<PyString>() {
         Ok(name) => name,
@@ -485,20 +481,12 @@ pub(crate) fn group_fixed_i64_rows(
         if !sum_name_or_none.is_none() {
             return Ok(None);
         }
-        let Some((groups, counts)) = group_fixed_i64_tuple_source::<false>(
-            source,
-            key_index,
-            0
-        )? else {
+        let Some((groups, counts)) = group_fixed_i64_tuple_source::<false>(source, key_index, 0)?
+        else {
             return Ok(None);
         };
-        return materialize_fixed_count_payload(
-            source.py(),
-            groups,
-            counts,
-            key_name,
-            count_name
-        ).map(Some);
+        return materialize_fixed_count_payload(source.py(), groups, counts, key_name, count_name)
+            .map(Some);
     }
     if sum_name_or_none.is_none() {
         return Ok(None);
@@ -515,21 +503,13 @@ pub(crate) fn group_fixed_i64_rows(
             return Ok(None);
         }
     };
-    let Some((groups, counts)) = group_fixed_i64_tuple_source::<true>(
-        source,
-        key_index,
-        value_index
-    )? else {
+    let Some((groups, counts)) =
+        group_fixed_i64_tuple_source::<true>(source, key_index, value_index)?
+    else {
         return Ok(None);
     };
-    materialize_fixed_count_sum_payload(
-        source.py(),
-        groups,
-        counts,
-        key_name,
-        count_name,
-        sum_name
-    ).map(Some)
+    materialize_fixed_count_sum_payload(source.py(), groups, counts, key_name, count_name, sum_name)
+        .map(Some)
 }
 
 #[pyfunction]
@@ -541,7 +521,7 @@ pub(crate) fn group_fixed_i64_dict_rows(
     value_field_or_none: &Bound<'_, PyAny>,
     key_name: &Bound<'_, PyAny>,
     count_name: &Bound<'_, PyAny>,
-    sum_name_or_none: &Bound<'_, PyAny>
+    sum_name_or_none: &Bound<'_, PyAny>,
 ) -> PyResult<Option<(bool, Py<PyAny>)>> {
     let key_field = match key_field.cast_exact::<PyString>() {
         Ok(field) => field,
@@ -569,17 +549,13 @@ pub(crate) fn group_fixed_i64_dict_rows(
         let Some((groups, counts)) = group_fixed_i64_dict_source::<false>(
             source,
             key_field.as_ptr(),
-            core::ptr::null_mut()
-        )? else {
+            core::ptr::null_mut(),
+        )?
+        else {
             return Ok(None);
         };
-        return materialize_fixed_count_payload(
-            source.py(),
-            groups,
-            counts,
-            key_name,
-            count_name
-        ).map(Some);
+        return materialize_fixed_count_payload(source.py(), groups, counts, key_name, count_name)
+            .map(Some);
     }
     if sum_name_or_none.is_none() {
         return Ok(None);
@@ -596,19 +572,11 @@ pub(crate) fn group_fixed_i64_dict_rows(
             return Ok(None);
         }
     };
-    let Some((groups, counts)) = group_fixed_i64_dict_source::<true>(
-        source,
-        key_field.as_ptr(),
-        value_field.as_ptr()
-    )? else {
+    let Some((groups, counts)) =
+        group_fixed_i64_dict_source::<true>(source, key_field.as_ptr(), value_field.as_ptr())?
+    else {
         return Ok(None);
     };
-    materialize_fixed_count_sum_payload(
-        source.py(),
-        groups,
-        counts,
-        key_name,
-        count_name,
-        sum_name
-    ).map(Some)
+    materialize_fixed_count_sum_payload(source.py(), groups, counts, key_name, count_name, sum_name)
+        .map(Some)
 }

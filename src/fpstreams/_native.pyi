@@ -15,10 +15,8 @@ __all__ = [
     "aggregate_i64_masked",
     "aggregate_i64_range",
     "aggregate_i64_range_masked",
-    "all_exact_dict_rows",
     "count_f64",
     "count_f64_range",
-    "direct_dict_field_key",
     "execute_f64",
     "execute_f64_buffer",
     "execute_f64_range",
@@ -127,10 +125,6 @@ class RollingStatistics:
 
 def version() -> str: ...
 def build_profile() -> str: ...
-def all_exact_dict_rows(source: object) -> bool: ...
-def direct_dict_field_key(
-    field: str, selection_error_type: type[BaseException]
-) -> Callable[[object], object]: ...
 def filter_i64_expr_exact_dict_prefix(
     output: list[object],
     source: Iterator[object],
@@ -261,7 +255,9 @@ def update_mean_f64_buffer(
     compensation: float,
 ) -> tuple[int, float, float]: ...
 def update_sum_f64_buffer(values: object, total: float) -> float: ...
-def sort_i64_exact_sequence(source: object, reverse: bool) -> list[object] | None: ...
+def sort_i64_exact_sequence(
+    source: list[object] | tuple[object, ...], reverse: bool
+) -> list[object] | None: ...
 def global_multi_i64_rows(
     source: object,
     lanes: tuple[tuple[int, int | None, str], ...],
@@ -286,9 +282,7 @@ def group_fixed_i64_rows(
 ) -> (
     tuple[
         bool,
-        list[tuple[object, int]]
-        | list[tuple[object, int, int]]
-        | list[dict[str, object]],
+        list[tuple[object, int]] | list[tuple[object, int, int]] | list[dict[str, object]],
     ]
     | None
 ): ...
@@ -302,9 +296,7 @@ def group_fixed_i64_dict_rows(
 ) -> (
     tuple[
         bool,
-        list[tuple[object, int]]
-        | list[tuple[object, int, int]]
-        | list[dict[str, object]],
+        list[tuple[object, int]] | list[tuple[object, int, int]] | list[dict[str, object]],
     ]
     | None
 ): ...
@@ -626,40 +618,30 @@ def statistics_f64_range(
 def aggregate_f64(
     values: list[float] | tuple[float, ...],
     program: list[_FloatStage],
-) -> tuple[
-    int, float, float | None, float | None, float | None, float | None, float, float
-]: ...
+) -> tuple[int, float, float | None, float | None, float | None, float | None, float, float]: ...
 def aggregate_f64_range(
     start: int,
     stop: int,
     step: int,
     program: list[_FloatStage],
-) -> tuple[
-    int, float, float | None, float | None, float | None, float | None, float, float
-]: ...
+) -> tuple[int, float, float | None, float | None, float | None, float | None, float, float]: ...
 def aggregate_f64_masked(
     values: list[float] | tuple[float, ...],
     program: list[_FloatStage],
     mask: int,
-) -> tuple[
-    int, float, float | None, float | None, float | None, float | None, float, float
-]: ...
+) -> tuple[int, float, float | None, float | None, float | None, float | None, float, float]: ...
 def aggregate_f64_buffer_masked(
     values: object,
     program: list[_FloatStage],
     mask: int,
-) -> tuple[
-    int, float, float | None, float | None, float | None, float | None, float, float
-]: ...
+) -> tuple[int, float, float | None, float | None, float | None, float | None, float, float]: ...
 def aggregate_f64_range_masked(
     start: int,
     stop: int,
     step: int,
     program: list[_FloatStage],
     mask: int,
-) -> tuple[
-    int, float, float | None, float | None, float | None, float | None, float, float
-]: ...
+) -> tuple[int, float, float | None, float | None, float | None, float | None, float, float]: ...
 def count_f64(
     values: list[float] | tuple[float, ...],
     program: list[_FloatStage],

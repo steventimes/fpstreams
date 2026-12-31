@@ -16,6 +16,7 @@ from fpstreams.engine.planning.model.sync import Engine, ParallelSettings
 
 if TYPE_CHECKING:
     from fpstreams.data.tabular.external.spill_limits import SpillLimits
+    from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan
     from fpstreams.engine.planning.backends.numpy import NumpyPrefixPlan
 
 
@@ -41,6 +42,7 @@ class PipelinePhysicalNode(PhysicalRelNode):
 
     input: PhysicalRelNode
     stages: tuple[PhysicalNode, ...]
+    field_sources: tuple[tuple[str, str], ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,10 +131,10 @@ class ArrowGroupSumSpec:
 
 @dataclass(frozen=True, slots=True)
 class ArrowGroupLaneSpec:
-    """One direct int64 lane accepted by retained Arrow grouped aggregation."""
+    """One direct Arrow lane accepted by grouped or global columnar aggregation."""
 
     output_name: str
-    kind: Literal["count", "sum", "min", "max"]
+    kind: Literal["count", "sum", "min", "max", "mean"]
     value_field: str | None
 
 
@@ -149,7 +151,7 @@ class NumpyGroupLaneSpec:
     """One direct integer lane accepted by bounded NumPy grouped aggregation."""
 
     output_name: str
-    kind: Literal["count", "sum", "min", "max"]
+    kind: Literal["count", "sum", "min", "max", "mean"]
     value_field: str | None
 
 
@@ -192,6 +194,7 @@ class ArrowGlobalAggregateSpec:
     """Closed global Arrow lanes executed without constructing Python rows."""
 
     lanes: tuple[ArrowGroupLaneSpec, ...]
+    prefix: ArrowPrefixPlan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,7 +253,7 @@ class SimpleGroupSumSpec:
     output_name: str
 
 
-GroupLaneKind: TypeAlias = Literal["count", "sum", "min", "max", "first", "last"]
+GroupLaneKind: TypeAlias = Literal["count", "sum", "min", "max", "mean", "first", "last"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -298,7 +301,7 @@ class NativeMultiI64GroupLaneSpec:
     """One direct exact-i64 lane accepted by the generic fixed-record ABI."""
 
     output_name: str
-    kind: Literal["count", "sum", "min", "max"]
+    kind: Literal["count", "sum", "min", "max", "mean"]
     value_selector: int | str | None
 
 
@@ -317,6 +320,24 @@ class SpillCountSpec:
 
     key_field: str
     output_name: str
+
+
+@dataclass(frozen=True, slots=True)
+class AdaptiveGroupLaneSpec:
+    """One project-owned aggregate lane eligible for adaptive state transfer."""
+
+    output_name: str
+    kind: Literal["count", "sum", "min", "max", "mean", "variance", "std"]
+    value_field: str | None
+    ddof: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class AdaptiveGroupSpec:
+    """Direct primitive keys and project-owned lanes for adaptive grouped state."""
+
+    key_fields: tuple[str, ...]
+    lanes: tuple[AdaptiveGroupLaneSpec, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -357,6 +378,7 @@ class GroupAggregatePhysicalNode(PhysicalRelNode):
     partitions: int | None
     tempdir: str | None
     limits: SpillLimits | None
+    adaptive_group: AdaptiveGroupSpec | None = None
 
 
 @dataclass(frozen=True, slots=True)

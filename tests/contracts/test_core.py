@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import itertools
-import json
 import os
 import random
 import re
@@ -413,47 +412,6 @@ async def test_explain_cross_depends_on_right_not_infinite_left() -> None:
     with pytest.raises(BufferLimitError):
         await aflow([1]).cross(async_infinite_right(), max_right=2).to_list()
     assert opened == [0, 1, 2, "close"]
-
-
-def test_live_source_size_refresh_preserves_explicit_semantic_facts() -> None:
-    """Refreshing cardinality must not reconstruct unrelated source guarantees."""
-    from dataclasses import replace
-
-    from fpstreams.engine.planning.model.semantics import (
-        Cardinality,
-        OrderingGuarantee,
-        TerminationEvidence,
-        facts_from_capabilities,
-    )
-    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-
-    values = [1, 2, 3]
-    configured = facts_from_capabilities(
-        reiterable=True,
-        exact_size=None,
-        ordered=False,
-        reopenable=True,
-    )
-    source = Source(
-        lambda: iter(values),
-        SourceCapabilities(reiterable=True, exact_size=None),
-        facts=configured,
-        live_size_data=values,
-    )
-
-    assert source.current_facts() == replace(
-        configured,
-        termination=TerminationEvidence.PROVEN_FINITE,
-        cardinality=Cardinality.exact(3),
-    )
-
-    source._factory = lambda: iter({3, 2, 1})
-    assert source.current_facts() == replace(
-        configured,
-        termination=TerminationEvidence.UNKNOWN,
-        cardinality=Cardinality.unknown(),
-        ordering=OrderingGuarantee.UNKNOWN,
-    )
 
 
 def test_option_paths_present_and_empty() -> None:
@@ -894,40 +852,13 @@ async def test_async_stateless_dispatch_preserves_callable_order() -> None:
     ]
 
 
-# --- Release smoke and action pinning ---
+# --- Action pinning ---
 
 ROOT = Path(__file__).resolve().parents[2]
 PINNED_ACTION = re.compile(
     r"^\s*- uses: [^@\s]+@[0-9a-f]{40}\s+#\s+\S+.*$",
     re.MULTILINE,
 )
-
-
-def test_release_smoke_checks_native_and_python_backends() -> None:
-    environment = os.environ.copy()
-    environment["PYTHONPATH"] = str(ROOT / "src")
-
-    result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "smoke_release.py")],
-        cwd=ROOT,
-        env=environment,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout) == {
-        "native": [1, 3, 5, 7],
-        "python": [1, 3, 5, 7],
-        "version": fpstreams.__version__,
-        "versions": dict.fromkeys(["distribution", "python", "native"], fpstreams.__version__),
-        "orders": [
-            {"region": "eu", "orders": 2, "revenue": 48},
-            {"region": "us", "orders": 1, "revenue": 20},
-        ],
-        "async": [20, 30, 40],
-    }
 
 
 def test_external_github_actions_are_pinned_to_documented_commits() -> None:

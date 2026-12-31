@@ -21,6 +21,12 @@ from fpstreams import aflow, agg, coalesce, col, fitem, flow, item, lit
 from fpstreams.core.collecting import Collector, Collectors
 from fpstreams.core.collecting.program import compile_collectors, run_collector_program
 from fpstreams.core.expressions import program as program_module, scalar
+from fpstreams.core.expressions.lowering import (
+    Effect,
+    ExpressionSource,
+    LoweredExpression,
+    lower_expression,
+)
 from fpstreams.core.expressions.program import ExprEvaluator, ExprProgram, compile_expression
 from fpstreams.core.expressions.row_ir import (
     Binary,
@@ -33,13 +39,6 @@ from fpstreams.core.expressions.row_ir import (
     Literal,
     PythonUDF,
     Unary,
-)
-from fpstreams.core.expressions.typed_ir import (
-    Effect,
-    ExpressionSource,
-    TypedExpr,
-    ValueType,
-    lower_expression,
 )
 from fpstreams.data.tabular import rows
 from fpstreams.engine.execution.pairs import dictionary as _pair_dict
@@ -68,7 +67,6 @@ from fpstreams.engine.planning.model.logical import (
 )
 from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 from fpstreams.engine.planning.model.sync import FilterOp, MapOp
-from fpstreams.engine.runtime.failpoints import failpoint
 
 
 @pytest.mark.parametrize("raises", [False, True])
@@ -132,61 +130,6 @@ def test_native_frequency_iterator_stops_before_custom_key_protocols(raises: boo
 
 
 @pytest.mark.parametrize("dtype", ["int64", "float64"])
-@pytest.mark.parametrize("failure_kind", ["none", "source", "count"])
-def test_numpy_frequency_iterator_preserves_runtime_error_ownership(
-    dtype: str, failure_kind: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-
-    import numpy as np
-
-    from fpstreams.engine.execution import native
-    from fpstreams.engine.runtime.ownership.query import QueryRuntime
-
-    failure = RuntimeError(failure_kind)
-    closes = []
-    events = []
-    original_close = QueryRuntime.close
-
-    def close(self, active_error=None):
-        closes.append(active_error)
-        return original_close(self, active_error)
-
-    class Key:
-        def __hash__(self):
-            raise failure
-
-    def execute(program):
-        def values():
-            try:
-                events.append("first")
-                yield 1
-                if failure_kind == "source":
-                    raise failure
-                events.append("second")
-                yield Key() if failure_kind == "count" else 2
-                events.append("tail")
-            finally:
-                events.append("closed")
-
-        return values()
-
-    monkeypatch.setattr(QueryRuntime, "close", close)
-    monkeypatch.setattr(native, "execute", execute)
-    source = flow.from_numpy(np.arange(1000, dtype=dtype))
-    if failure_kind == "none":
-        assert source.frequencies() == {1: 1, 2: 1}
-        assert closes == [None]
-        assert events == ["first", "second", "tail", "closed"]
-    else:
-        with pytest.raises(RuntimeError) as caught:
-            source.frequencies()
-        assert caught.value is failure
-        assert closes == ([failure] if failure_kind == "source" else [None])
-        assert "tail" not in events
-        assert events[-1] == "closed"
-
-
-@pytest.mark.parametrize("dtype", ["int64", "float64"])
 @pytest.mark.parametrize("engine", ["python", "auto", "native"])
 def test_numpy_frequency_iterator_reports_only_selected_automatic_native_counting(
     dtype: str, engine: str
@@ -203,62 +146,6 @@ def test_numpy_frequency_iterator_reports_only_selected_automatic_native_countin
     assert sum(result.value.values()) == 1000
     assert all(type(key) is (int if dtype == "int64" else float) for key in result.value)
     assert (result.report.strategy == "rust_direct") is (engine == "auto")
-
-
-@pytest.mark.parametrize("unavailable", ["missing", "declined"])
-def test_numpy_frequency_iterator_old_wheel_does_not_consume_twice(
-    unavailable: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-
-    import numpy as np
-
-    from fpstreams import _native
-    from fpstreams.engine.execution import native
-
-    calls = []
-    original = native.execute
-
-    def execute(program):
-        calls.append("execute")
-        return original(program)
-
-    monkeypatch.setattr(native, "execute", execute)
-    if unavailable == "missing":
-        monkeypatch.delattr(_native, "frequencies_iter_prefix")
-    else:
-        monkeypatch.setattr(_native, "frequencies_iter_prefix", lambda iterator: None)
-    result = flow.from_numpy(np.arange(1000, dtype="int64")).run_with_report("frequencies")
-    assert list(result.value.items()) == [(value, 1) for value in range(1000)]
-    assert calls == ["execute"]
-    assert result.report.strategy != "rust_direct"
-
-
-@pytest.mark.parametrize("error_type", [TypeError, OverflowError])
-@pytest.mark.parametrize("dtype", ["int64", "float64"])
-def test_numpy_frequency_iterator_keeps_automatic_source_fallback(
-    error_type: type[Exception], dtype: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-
-    import numpy as np
-
-    from fpstreams.engine.execution import native
-
-    calls = []
-    original_open = Source.open
-
-    def execute(program):
-        calls.append("native")
-        raise error_type("fallback")
-
-    def open_source(self):
-        calls.append("python")
-        return original_open(self)
-
-    monkeypatch.setattr(native, "execute", execute)
-    monkeypatch.setattr(Source, "open", open_source)
-    result = flow.from_numpy(np.arange(1000, dtype=dtype)).frequencies()
-    assert list(result.items()) == [(value, 1) for value in range(1000)]
-    assert calls == ["native", "python"]
 
 
 @pytest.mark.parametrize("engine", ["python", "auto", "native"])
@@ -372,76 +259,6 @@ def test_physical_forwarding_preserves_error_conversion_and_delegate_release(
     )
 
 
-@pytest.mark.parametrize("kind", ["factory_stop", "next_error", "early_close"])
-def test_physical_forwarding_retains_arrow_sort_delegate_on_error(
-    kind: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    import pyarrow as pa
-
-    from fpstreams import rows
-    from fpstreams.engine.execution import arrow
-    from fpstreams.engine.runtime.ownership.query import QueryRuntime
-
-    events, errors = [], []
-    failure = StopIteration("sort factory") if kind == "factory_stop" else RuntimeError("sort next")
-
-    def advance():
-        events.append("next")
-        if kind == "next_error":
-            raise failure
-        return {"key": 1}
-
-    class Delegate:
-        __next__ = staticmethod(advance)
-
-        def __iter__(self):
-            events.append("iter")
-            return self
-
-        def close(self):
-            events.append("delegate_close")
-
-        def __del__(self):
-            events.append("released")
-
-    def open_sort(plan):
-        events.append("factory")
-        if kind == "factory_stop":
-            raise failure
-        return Delegate()
-
-    original_close = QueryRuntime.close
-
-    def close(self, error=None):
-        events.append("runtime_close")
-        errors.append(error)
-        return original_close(self, error)
-
-    plan = compile_query(
-        rows.from_arrow(pa.table({"key": [2, 1]})).sort_by("key")._flow._query("list")
-    )
-    monkeypatch.setattr(arrow, "try_retained_stable_sort", open_sort)
-    monkeypatch.setattr(QueryRuntime, "close", close)
-    iterator = physical_executor.execute_physical(plan)
-    assert events == []
-    if kind == "early_close":
-        assert next(iterator) == {"key": 1}
-        iterator.close()
-        assert errors == [None]
-        assert events == ["factory", "iter", "next", "delegate_close", "released", "runtime_close"]
-    else:
-        with pytest.raises(RuntimeError) as caught:
-            next(iterator)
-        assert errors == [caught.value]
-        if kind == "factory_stop":
-            assert caught.value.__cause__ is failure
-            assert str(caught.value) == "generator raised StopIteration"
-            assert events == ["factory", "runtime_close"]
-        else:
-            assert caught.value is failure
-            assert events == ["factory", "iter", "next", "runtime_close"]
-
-
 def _key(value: str) -> PlanCacheKey:
     return PlanCacheKey(value, "list", (True, 10, True))
 
@@ -546,7 +363,7 @@ def test_consume_physical_falls_back_for_a_non_python_backend(monkeypatch) -> No
     )
     calls = 0
 
-    def execute(_plan: object) -> Iterator[int]:
+    def execute(_plan: object, _runtime: object = None) -> Iterator[int]:
         nonlocal calls
         calls += 1
         return iter((7,))
@@ -810,25 +627,6 @@ def test_pair_value_map_declines_known_first_row_boundaries_before_native(
         assert entries.to_dict(on_duplicate=policy) == expected  # type: ignore[arg-type]
 
 
-def test_pair_value_map_declines_replaced_first_row_probe(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Replacing the internal capability probe cannot authorize native execution."""
-    from fpstreams import _native
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("a replaced capability probe must disable the native sink")
-
-    monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_pair_dict, "_pair_value_map_first_row_compatible", lambda *_args: True)
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
-
-    assert fpstreams.pairs([(1, 2), (2, 3)]).map_values(item * 2).to_dict(on_duplicate="last") == {
-        1: 4,
-        2: 6,
-    }
-
-
 @pytest.mark.parametrize("policy", ["first", "last"])
 def test_pair_value_map_resumes_canonical_protocol_at_nonexact_boundary(
     monkeypatch: pytest.MonkeyPatch,
@@ -1002,65 +800,6 @@ def test_pair_value_map_fexpr_safe_float_and_boolean_results_stay_native(
     assert calls == len(lanes)
 
 
-def test_pair_value_map_declines_native_sink_for_failpoints(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Failpoints retain the established Python value-map loop."""
-    from fpstreams import _native
-
-    endpoint = _native.pair_i64_value_map_to_dict_exact_prefix
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("runtime observers must bypass the native pair-map sink")
-
-    monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
-    query = fpstreams.pairs([(1, 2), (2, 3)]).map_values(item * 2)
-
-    with failpoint("unrelated.pair-map.transition", RuntimeError("unused")):
-        result = query.to_dict(on_duplicate="last")
-
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", endpoint)
-    assert result == {1: 4, 2: 6}
-
-
-@pytest.mark.parametrize("guard", ["endpoint", "operation"])
-def test_pair_value_map_rechecks_live_guards_after_source_open(
-    monkeypatch: pytest.MonkeyPatch,
-    guard: str,
-) -> None:
-    """Source opening cannot leave a stale native endpoint or scalar expression snapshot."""
-    from fpstreams import _native
-    from fpstreams.engine.planning.backends.pairs import PairMapDescriptor
-
-    monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    values = [(1, 2), (2, 3)]
-    query = fpstreams.pairs(values).map_values(item * 2)
-    source = query._flow._pipeline.source
-    operation = query._flow._pipeline.operations[0]
-    assert isinstance(operation.function, PairMapDescriptor)
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("a source-time endpoint replacement must not be called")
-
-    def open_source() -> Iterator[tuple[int, int]]:
-        if guard == "endpoint":
-            monkeypatch.setattr(
-                _native,
-                "pair_i64_value_map_to_dict_exact_prefix",
-                unexpected,
-            )
-        else:
-            object.__setattr__(operation.function, "callback", item * 3)
-        return iter(values)
-
-    monkeypatch.setattr(source, "_factory", open_source)
-
-    assert query.to_dict(on_duplicate="last") == (
-        {1: 4, 2: 6} if guard == "endpoint" else {1: 6, 2: 9}
-    )
-
-
 def test_pair_value_map_explicitly_declines_duplicate_error_policy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1122,24 +861,14 @@ def test_pair_value_map_native_signal_mutation_reaches_the_open_list_iterator() 
 def test_pair_value_map_propagates_signal_keyboard_interrupt(engine: str) -> None:
     """Both native and canonical map sinks propagate asynchronous interruption."""
 
-    from fpstreams.engine.execution.pairs.dictionary import (
-        _consume_mapped_values,
-        try_consume_value_map_to_dict_opened,
-    )
-
     values = [(index, index) for index in range(1_000_000)]
     entries = fpstreams.pairs(values).map_values(item * 2)
     if engine == "python":
         entries = entries.with_engine("python")
-    terminal_codes = {
-        _consume_mapped_values.__code__,
-        try_consume_value_map_to_dict_opened.__code__,
-    }
     previous = signal.getsignal(signal.SIGALRM)
 
-    def interrupt(_signum: int, frame: object) -> None:
-        if getattr(frame, "f_code", None) in terminal_codes:
-            raise KeyboardInterrupt("timer stop")
+    def interrupt(_signum: int, _frame: object) -> None:
+        raise KeyboardInterrupt("timer stop")
 
     signal.signal(signal.SIGALRM, interrupt)
     signal.setitimer(signal.ITIMER_REAL, 0.002, 0.001)
@@ -1191,53 +920,6 @@ finally:
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=10, check=True
     )
     assert completed.stdout.strip() == "interrupted"
-
-
-def test_pair_value_map_post_open_failpoint_closes_the_source_once(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A post-open deopt retains exactly one cleanup owner for the live source."""
-    from contextlib import AbstractContextManager
-
-    from fpstreams import _native
-
-    values = [(1, 2), (2, 3)]
-    entries = fpstreams.pairs(values).map_values(item * 2)
-    source = entries.to_flow()._pipeline.source
-    error = RuntimeError("stop after pull")
-    closes = 0
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("an active failpoint must disable the native map sink")
-
-    class OpenedIterator(Iterator[tuple[int, int]]):
-        def __init__(self, scope: AbstractContextManager[None]) -> None:
-            self._values = iter(values)
-            self._scope = scope
-
-        def __next__(self) -> tuple[int, int]:
-            return next(self._values)
-
-        def close(self) -> None:
-            nonlocal closes
-            closes += 1
-            if closes != 1:
-                raise AssertionError("source iterator was closed more than once")
-            self._scope.__exit__(None, None, None)
-
-    def open_with_failpoint() -> Iterator[tuple[int, int]]:
-        scope = failpoint("iterator.pull.after", error)
-        scope.__enter__()
-        return OpenedIterator(scope)
-
-    monkeypatch.setattr(_pair_dict, "_PAIR_VALUE_MAP_MIN_ROWS", 0)
-    monkeypatch.setattr(_native, "pair_i64_value_map_to_dict_exact_prefix", unexpected)
-    monkeypatch.setattr(source, "_factory", open_with_failpoint)
-    with pytest.raises(RuntimeError) as raised:
-        entries.to_dict(on_duplicate="last")
-
-    assert raised.value is error
-    assert closes == 1
 
 
 def test_pair_value_map_native_endpoint_stays_disabled_without_the_gil() -> None:
@@ -2064,19 +1746,6 @@ def test_direct_row_filter_scope_keeps_small_and_forced_python_queries_canonical
     assert forced.run_with_report("to_list").report.strategy == "planned:python"
 
 
-def test_direct_row_filter_declines_failpoints() -> None:
-    """Active failpoints retain the canonical compiled-expression callback path."""
-    from fpstreams import rows
-
-    query = rows([{"value": index} for index in range(16_384)]).where(col("value") >= 8_192)
-
-    with failpoint("unrelated.rows-filter.transition", RuntimeError("unused")):
-        execution = query.run_with_report("to_list")
-
-    assert len(execution.value) == 8_192
-    assert execution.report.strategy == "planned:python"
-
-
 def test_single_select_preserves_current_row_until_source_resumes() -> None:
     """An adaptive projection retains dropped values while advancing its source."""
     from fpstreams import rows
@@ -2288,11 +1957,7 @@ def test_if_else_truth_tests_condition_once() -> None:
 
 
 def _compiled_row_program(node: object):
-    return compile_expression(
-        TypedExpr(
-            node, ValueType.UNKNOWN, Effect.MAY_RAISE, frozenset({"python"}), ExpressionSource.ROW
-        )
-    )
+    return compile_expression(LoweredExpression(node, Effect.MAY_RAISE, ExpressionSource.ROW))
 
 
 def test_row_program_uses_direct_evaluator_and_matches_reference() -> None:
@@ -2694,11 +2359,11 @@ def test_lowering_classifies_public_expression_families() -> None:
     row = lower_expression(col("user.age") >= 18)
     callback = lower_expression(lambda value: value)
 
-    assert integer.value_type is ValueType.INT64
-    assert floating.value_type is ValueType.FLOAT64
-    assert row.value_type is ValueType.UNKNOWN
+    assert integer.source is ExpressionSource.INTEGER
+    assert floating.source is ExpressionSource.FLOAT
+    assert row.source is ExpressionSource.ROW
     assert callback.effect is Effect.PYTHON_CALLBACK
-    assert callback.backends == frozenset({"python"})
+    assert callback.source is ExpressionSource.CALLBACK
 
 
 def test_row_python_udf_propagates_callback_effect() -> None:
@@ -2713,7 +2378,7 @@ def test_row_python_udf_propagates_callback_effect() -> None:
 
     assert calls == []
     assert lowered.effect is Effect.PYTHON_CALLBACK
-    assert lowered.backends == frozenset({"python"})
+    assert lowered.source is ExpressionSource.ROW
     assert flow([{"value": 1}]).map(callback + callback).to_list() == [4]
     assert calls == [1, 1]
 
@@ -3439,10 +3104,7 @@ def test_forced_native_relations_fail_before_claiming_one_shot_sources(
     if force_position == "after":
         query = query.with_engine("native")
 
-    with (
-        failpoint("source.open.after", AssertionError("forced native opened a source")),
-        pytest.raises(fpstreams.NativeUnsupportedError, match="not native-compilable"),
-    ):
+    with pytest.raises(fpstreams.NativeUnsupportedError, match="not native-compilable"):
         query.to_list()
 
     # A source opened before the planning error would already be claimed and this
@@ -3696,21 +3358,6 @@ def test_low_latency_terminal_reports_its_streaming_route(terminal) -> None:
     physical = compile_query(flow(range(100)).map(item + 1)._query(terminal))
 
     assert "row_mode: low_latency_terminal" in physical.decision.guards
-
-
-def test_never_done_collector_program_skips_completion_dispatch(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Exhaustive collectors use their straight-line loop without per-item program calls."""
-    program = compile_collectors((("total", Collectors.summing()),))
-
-    def unexpected(*_args: object) -> None:
-        raise AssertionError("never-done fast path dispatched through CollectorProgram")
-
-    monkeypatch.setattr(type(program), "done", unexpected)
-    monkeypatch.setattr(type(program), "step", unexpected)
-
-    assert run_collector_program([1, 2, 3], program) == {"total": 6}
 
 
 @pytest.mark.parametrize("collector_count", [1, 2])

@@ -151,8 +151,7 @@ def try_consume_row_filter_to_dict(
         or _BUILTIN_TYPE(pipeline.engine) is not _BUILTIN_STR
         or pipeline.engine != "auto"
         or _BUILTIN_TYPE(consumer) is not _pair_dict.PairDictConsumer
-        or _pair_dict.PairDictConsumer.__dict__.get("__call__")
-        is not _CANONICAL_PAIR_DICT_CALL
+        or _pair_dict.PairDictConsumer.__dict__.get("__call__") is not _CANONICAL_PAIR_DICT_CALL
         or _BUILTIN_TYPE(cast(object, consumer.policy)) is not _BUILTIN_STR
         or consumer.policy not in ("first", "last")
         or _BUILTIN_TYPE(pipeline.source) is not Source

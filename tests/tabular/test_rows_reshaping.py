@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import gc
-import json
-import os
 import signal
 import sys
 import weakref
@@ -209,22 +207,8 @@ def test_materialized_unpivot_keeps_exact_string_rows_on_the_direct_path(
     assert materialized[1] == {"id": 6, "variable": "right", "value": 40}
 
 
-def test_materialized_unpivot_sealed_appender_owns_one_shot_sources(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A list terminal can batch-expand one claimed source without reopening it."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    original = rows_module._UnpivotExpansion.__call__
-    canonical_calls = 0
-
-    def tracked(expansion: object, row: object) -> Iterator[dict[str, object]]:
-        nonlocal canonical_calls
-        canonical_calls += 1
-        return original(expansion, row)
-
-    monkeypatch.setattr(rows_module._UnpivotExpansion, "__call__", tracked)
+def test_materialized_unpivot_consumes_a_one_shot_source_once() -> None:
+    """Unpivot preserves its output and one-shot source contract."""
     events: list[str] = []
 
     def source() -> Iterator[dict[str, int]]:
@@ -243,13 +227,15 @@ def test_materialized_unpivot_sealed_appender_owns_one_shot_sources(
         {"id": 2, "variable": "right", "value": 40},
     ]
     assert events == ["open", "close"]
-    assert canonical_calls == 0
     with pytest.raises(fpstreams.FlowConsumedError):
         query.to_list()
 
-    with failpoint("inactive.unpivot.boundary", RuntimeError("unused")):
-        fpstreams.rows([{"id": 3, "left": 50, "right": 60}]).unpivot("left", "right").to_list()
-    assert canonical_calls == 1
+    assert fpstreams.rows([{"id": 3, "left": 50, "right": 60}]).unpivot(
+        "left", "right"
+    ).to_list() == [
+        {"id": 3, "variable": "left", "value": 50},
+        {"id": 3, "variable": "right", "value": 60},
+    ]
 
 
 def test_unpivot_native_prefix_admits_only_safe_materialized_source_shapes(
@@ -524,20 +510,9 @@ def test_rows_pivot_rechecks_a_live_retained_source_on_every_execution() -> None
     ]
 
 
-def test_rows_pivot_native_gate_preserves_dynamic_and_instrumented_execution(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Python-only requests, upstream work, dynamic globals, and failpoints bypass native pivot."""
-    from fpstreams import _native
-    from fpstreams.engine.runtime.failpoints import failpoint
-
+def test_rows_pivot_preserves_python_execution_boundaries() -> None:
+    """Forced Python and customized row iteration keep their own contracts."""
     records = [{"site": 1, "metric": "cpu", "reading": 2}]
-
-    def unexpected(*_arguments: object) -> object:
-        raise AssertionError("guarded pivot must retain Python execution")
-
-    monkeypatch.setattr(_native, "pivot_exact_dict_rows", unexpected, raising=False)
-
     assert fpstreams.rows(records).with_engine("python").pivot(
         index="site", columns="metric", values="reading"
     ).to_list() == [{"site": 1, "cpu": 2}]
@@ -562,17 +537,6 @@ def test_rows_pivot_native_gate_preserves_dynamic_and_instrumented_execution(
     assert Rows(CustomFlow(records)).pivot(
         index="site", columns="metric", values="reading"
     ).to_list() == [{"site": 3, "disk": 4}]
-
-    pivoted = fpstreams.rows(records).pivot(index="site", columns="metric", values="reading")
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    monkeypatch.setattr(rows_module, "str", lambda _value: "renamed", raising=False)
-    assert pivoted.to_list() == [{"site": 1, "renamed": 2}]
-
-    monkeypatch.delattr(rows_module, "str")
-    failure = RuntimeError("observed source pull")
-    with failpoint("iterator.pull.after", failure), pytest.raises(RuntimeError) as raised:
-        fpstreams.rows(records).pivot(index="site", columns="metric", values="reading").to_list()
-    assert raised.value is failure
 
 
 @pytest.mark.parametrize("engine", ["python", "auto"])
@@ -642,109 +606,6 @@ def test_rows_pivot_calls_live_field_selectors(
         expected = [{"id": 1, "x": 30 if changed_first else 2, "y": 40}]
     assert pipeline.to_list() == expected
     assert closed == ([] if when == "before" else [True])
-
-
-@pytest.mark.parametrize("engine", ["python", "auto"])
-@pytest.mark.parametrize("raises", [False, True])
-def test_rows_pivot_keeps_selector_global_callbacks(
-    monkeypatch: pytest.MonkeyPatch, engine: str, raises: bool
-) -> None:
-    """Selector environment changes remain visible, including their original exceptions."""
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    record = {"id": 1, "column": "x", "value": 2}
-    pipeline = (
-        fpstreams.rows([record])
-        .with_engine(engine)
-        .pivot(index="id", columns="column", values="value")
-    )
-    calls = []
-    failure = RuntimeError("selector environment changed")
-
-    def live_type(value):
-        calls.append(value)
-        if raises:
-            raise failure
-        record["value"] = 30
-        return type(value)
-
-    monkeypatch.setitem(rows_module.compile_selector.__globals__, "type", live_type)
-    if raises:
-        with pytest.raises(RuntimeError) as captured:
-            pipeline.to_list()
-        assert captured.value is failure
-        assert len(calls) == 1
-    else:
-        assert pipeline.to_list() == [{"id": 1, "x": 30}]
-        assert len(calls) == 3
-    assert all(value is record for value in calls)
-
-
-@pytest.mark.parametrize("engine", ["python", "auto"])
-@pytest.mark.parametrize("boundary", ["rows", "flow", "source"])
-@pytest.mark.parametrize("raise_on_open", [False, True])
-@pytest.mark.parametrize("replacement_kind", ["method", "code"])
-def test_rows_pivot_keeps_replaced_iteration_boundaries(
-    engine: str,
-    boundary: str,
-    raise_on_open: bool,
-    replacement_kind: str,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Pivot must consume the live opener, including its errors and iterator cleanup."""
-    from fpstreams.core.streams.flow import Flow
-    from fpstreams.data.tabular.rows import Rows
-    from fpstreams.engine.planning.model.source import Source
-
-    rows = fpstreams.rows([{"id": 1, "metric": "reading", "value": 2}]).with_engine(engine)
-    source = rows._flow._logical_plan.root.source
-    owner, target, method = {
-        "rows": (Rows, rows, "__iter__"),
-        "flow": (Flow, rows._flow, "__iter__"),
-        "source": (Source, source, "open"),
-    }[boundary]
-    original = getattr(owner, method)
-    events = []
-    failure = RuntimeError("replacement opener failed")
-
-    def replacement_rows():
-        try:
-            yield {"id": 1, "metric": "reading", "value": 30}
-        finally:
-            events.append("close")
-
-    def replacement(instance):
-        if instance is target:
-            events.append("open")
-            if raise_on_open:
-                raise failure
-            return replacement_rows()
-        return original(instance)
-
-    if replacement_kind == "code":
-        from types import FunctionType
-
-        target_function = original
-        original = FunctionType(
-            original.__code__, original.__globals__, original.__name__, original.__defaults__
-        )
-
-        def replacement_code(instance):
-            return _pivot_replacement(instance)  # noqa: F821 - installed in the target globals
-
-        monkeypatch.setitem(target_function.__globals__, "_pivot_replacement", replacement)
-        monkeypatch.setattr(target_function, "__code__", replacement_code.__code__)
-    else:
-        monkeypatch.setattr(owner, method, replacement)
-    pivoted = rows.pivot(index="id", columns="metric", values="value")
-    assert events == []
-    if raise_on_open:
-        with pytest.raises(RuntimeError) as raised:
-            pivoted.to_list()
-        assert raised.value is failure
-        assert events == ["open"]
-    else:
-        assert pivoted.to_list() == [{"id": 1, "reading": 30}]
-        assert events == ["open", "close"]
 
 
 def test_rows_pivot_handles_general_columns_and_every_duplicate_policy() -> None:
@@ -1116,70 +977,6 @@ def test_rows_pivot_single_index_preserves_tuple_hash_collisions() -> None:
         ).pivot(index="group", columns="metric", values="reading").to_list()
 
     assert error.value is failure
-
-
-@pytest.mark.parametrize(
-    ("index_selector", "key_name"),
-    [("habitat", "habitat"), (lambda row: row["habitat"], "key_0")],
-    ids=["direct-field", "callable"],
-)
-def test_rows_pivot_single_index_preserves_dynamic_constructors_and_mapping_protocols(
-    monkeypatch: pytest.MonkeyPatch,
-    index_selector: object,
-    key_name: str,
-) -> None:
-    """Both pivot evaluators keep dynamic globals and Mapping access order."""
-    events: list[str] = []
-
-    class HabitatRecord(Mapping[str, object]):
-        def __init__(self, values: dict[str, object]) -> None:
-            self.values = values
-
-        def __getitem__(self, key: str) -> object:
-            events.append(key)
-            return self.values[key]
-
-        def __iter__(self) -> Iterator[str]:
-            return iter(self.values)
-
-        def __len__(self) -> int:
-            return len(self.values)
-
-    canonical_dict = dict
-    canonical_zip = zip
-
-    def tracked_dict(*args: object, **options: object) -> dict[object, object]:
-        events.append("dict")
-        return canonical_dict(*args, **options)
-
-    def tracked_zip(*iterables: object, **options: object) -> object:
-        events.append("zip")
-        return canonical_zip(*iterables, **options)
-
-    rows_module = sys.modules["fpstreams.data.tabular.rows"]
-    monkeypatch.setattr(rows_module, "dict", tracked_dict, raising=False)
-    monkeypatch.setattr(rows_module, "zip", tracked_zip, raising=False)
-    records = [
-        HabitatRecord({"habitat": "marsh", "season": "spring", "population": 4}),
-        HabitatRecord({"habitat": "marsh", "season": "autumn", "population": 7}),
-    ]
-
-    assert fpstreams.rows(records).pivot(
-        index=index_selector,  # type: ignore[arg-type]
-        columns="season",
-        values="population",
-        fill=0,
-    ).to_list() == [{key_name: "marsh", "spring": 4, "autumn": 7}]
-    assert events == [
-        "habitat",
-        "season",
-        "population",
-        "habitat",
-        "season",
-        "population",
-        "zip",
-        "dict",
-    ]
 
 
 def test_rows_pivot_preserves_selector_protocols_and_multi_index_order() -> None:
@@ -1974,52 +1771,6 @@ def test_unnest_protocol_boundary_preserves_new_trace_observer(engine: str) -> N
 
     assert len(result) == 1_088
     assert observed == list(range(1_025, 1_088))
-
-
-def test_unnest_direct_sink_emits_no_function_code_audit_events() -> None:
-    """Runtime provenance uses the repository's non-audited function-code reader."""
-    program = r"""
-import json
-import os
-import sys
-from importlib import import_module
-
-import fpstreams
-
-rows_module = import_module("fpstreams.data.tabular.rows")
-
-query = fpstreams.rows([{"profile": {"x": index}} for index in range(1_024)]).unnest("profile")
-events = []
-targets = {
-    id(query._flow._pipeline.operations[0].function),
-    id(rows_module._append_materialized_unnest),
-    id(rows_module._materialized_unnest_spec),
-}
-
-def audit(name, arguments):
-    if (
-        name == "object.__getattr__"
-        and len(arguments) > 1
-        and arguments[1] == "__code__"
-        and id(arguments[0]) in targets
-    ):
-        events.append(name)
-
-sys.addaudithook(audit)
-if os.environ["FPSTREAMS_AUDIT_MODE"] == "direct":
-    query.to_list()
-else:
-    list(query)
-print(json.dumps(events))
-"""
-    observed: dict[str, list[str]] = {}
-    for mode in ("canonical", "direct"):
-        environment = dict(os.environ)
-        environment["FPSTREAMS_AUDIT_MODE"] = mode
-        completed = _run_inline_python(program, check=True, env=environment)
-        observed[mode] = cast(list[str], json.loads(completed.stdout))
-
-    assert observed == {"canonical": [], "direct": []}
 
 
 @pytest.mark.parametrize("source_size", [2, 64])

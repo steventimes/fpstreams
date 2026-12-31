@@ -36,9 +36,7 @@ NativeAggregateSnapshot = tuple[
 ]
 
 
-def _direct_i64_map_list_source(
-    plan: Pipeline, program: NativeProgram
-) -> object | None:
+def _direct_i64_map_list_source(plan: Pipeline, program: NativeProgram) -> object | None:
     """Return the retained exact sequence for one scalar map."""
     if (
         plan.parallel is not None
@@ -48,18 +46,12 @@ def _direct_i64_map_list_source(
     ):
         return None
     retained = plan.source.retained_sequence()
-    return (
-        retained
-        if type(retained) in (list, tuple) and retained is program.source
-        else None
-    )
+    return retained if type(retained) in (list, tuple) and retained is program.source else None
 
 
 def _native_source_type_error(kind: str) -> NativeUnsupportedError:
     """Describe a numeric-source rejection without exposing Rust ABI details."""
-    expected = (
-        "homogeneous real numbers" if kind == "f64" else "homogeneous i64 integers"
-    )
+    expected = "homogeneous real numbers" if kind == "f64" else "homogeneous i64 integers"
     return NativeUnsupportedError(f"native numeric sources must contain {expected}")
 
 
@@ -98,8 +90,17 @@ def try_native_materialize(
     from fpstreams.engine.execution.native import (
         direct_i64_map_list_endpoint,
         direct_i64_map_list_program,
+        direct_i64_take_list_endpoint,
+        direct_i64_take_list_program,
         execute_materialize,
     )
+
+    if target == "list" and direct_i64_take_list_program(program):
+        take_endpoint = direct_i64_take_list_endpoint()
+        if take_endpoint is not None:
+            direct = take_endpoint(program.source, list(program.stages))
+            if direct is not None:
+                return True, direct
 
     if plan.engine == "auto" and target == "list":
         phase_a_owned, expected_instructions = direct_i64_map_list_program(program)
@@ -143,20 +144,14 @@ def execute(
     auto_native to false bypasses both Arrow and Rust for automatic plans.
     """
     if not auto_native and plan.engine == "auto":
-        yield from execute_operations(
-            plan.source.open(), plan.operations, runtime=runtime
-        )
+        yield from execute_operations(plan.source.open(), plan.operations, runtime=runtime)
         return
     if plan.engine == "auto":
         from fpstreams.engine.execution.arrow import execute_with_arrow_prefix
 
         arrow_plan = plan_arrow_prefix(plan) if arrow_prefix is None else arrow_prefix
-        if arrow_plan is not None and (
-            arrow_plan.operation_count or arrow_plan.first_only
-        ):
-            yield from execute_with_arrow_prefix(
-                plan, prefix=arrow_plan, runtime=runtime
-            )
+        if arrow_plan is not None and (arrow_plan.operation_count or arrow_plan.first_only):
+            yield from execute_with_arrow_prefix(plan, prefix=arrow_plan, runtime=runtime)
             return
     selected = select_materializing_engine(plan) if decision is None else decision
     if selected.engine in {"native", "hybrid"}:
@@ -238,9 +233,7 @@ def try_native_statistics(
     The handled flag distinguishes an unavailable or failed automatic native path
     from a valid snapshot; forced-native conversion and overflow errors propagate.
     """
-    selected = (
-        select_terminal_engine(plan, "statistics") if decision is None else decision
-    )
+    selected = select_terminal_engine(plan, "statistics") if decision is None else decision
     if selected.engine != "native":
         return False, None
     if selected.program is None:
@@ -311,9 +304,7 @@ def try_native_aggregate(
     The mask limits the fields computed. Automatic conversion or overflow failures
     let callers perform the aggregation in Python.
     """
-    selected = (
-        select_terminal_engine(plan, "aggregate") if decision is None else decision
-    )
+    selected = select_terminal_engine(plan, "aggregate") if decision is None else decision
     if selected.engine != "native":
         return False, None
     if selected.program is None:

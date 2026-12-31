@@ -2,15 +2,12 @@
 
 #[cfg(not(Py_GIL_DISABLED))]
 use super::group_numeric::{
-    I64GroupPositions,
-    exact_i64,
-    group_allocation_error,
-    new_dict_fallible,
+    I64GroupPositions, exact_i64, group_allocation_error, new_dict_fallible,
 };
 use super::*;
 use crate::integer::Instruction;
 #[cfg(not(Py_GIL_DISABLED))]
-use crate::pair::{ PAIR_KEY_OPCODE, PreparedPairExpression, prepare_pair_arithmetic_expression };
+use crate::pair::{PAIR_KEY_OPCODE, PreparedPairExpression, prepare_pair_arithmetic_expression};
 
 #[cfg(not(Py_GIL_DISABLED))]
 const ITEM_OPCODE: u8 = 0;
@@ -36,20 +33,18 @@ fn modulo_identity_input(instructions: &[Instruction]) -> Option<ModuloIdentityI
             (PAIR_KEY_OPCODE, 0),
             (CONSTANT_OPCODE, divisor),
             (MODULO_OPCODE, 0),
-        ] =>
-            Some(ModuloIdentityInput {
-                index: 0,
-                divisor: *divisor,
-            }),
+        ] => Some(ModuloIdentityInput {
+            index: 0,
+            divisor: *divisor,
+        }),
         [
             (ITEM_OPCODE, 0),
             (CONSTANT_OPCODE, divisor),
             (MODULO_OPCODE, 0),
-        ] =>
-            Some(ModuloIdentityInput {
-                index: 1,
-                divisor: *divisor,
-            }),
+        ] => Some(ModuloIdentityInput {
+            index: 1,
+            divisor: *divisor,
+        }),
         _ => None,
     }
 }
@@ -61,11 +56,17 @@ pub(crate) fn group_sum_i64_pair_expr_rows(
     key_instructions: Vec<Instruction>,
     value_instructions: Vec<Instruction>,
     key_name: &Bound<'_, PyAny>,
-    output_name: &Bound<'_, PyAny>
+    output_name: &Bound<'_, PyAny>,
 ) -> PyResult<Option<(bool, Py<PyAny>)>> {
     #[cfg(Py_GIL_DISABLED)]
     {
-        let _ = (source, key_instructions, value_instructions, key_name, output_name);
+        let _ = (
+            source,
+            key_instructions,
+            value_instructions,
+            key_name,
+            output_name,
+        );
         Ok(None)
     }
 
@@ -86,9 +87,10 @@ pub(crate) fn group_sum_i64_pair_expr_rows(
             }
         };
         let modulo_identity = modulo_identity_input(&key_instructions);
-        if
-            key_instructions.last().is_some_and(|&(opcode, _)| opcode == MODULO_OPCODE) &&
-            modulo_identity.is_none()
+        if key_instructions
+            .last()
+            .is_some_and(|&(opcode, _)| opcode == MODULO_OPCODE)
+            && modulo_identity.is_none()
         {
             return Ok(None);
         }
@@ -102,19 +104,21 @@ pub(crate) fn group_sum_i64_pair_expr_rows(
             source,
             &key_expression,
             &value_expression,
-            modulo_identity
-        )? else {
+            modulo_identity,
+        )?
+        else {
             return Ok(None);
         };
 
         let py = source.py();
         if groups.len() < GROUP_SUM_FINAL_ROWS_THRESHOLD {
             let mut pairs = Vec::new();
-            pairs.try_reserve(groups.len()).map_err(group_allocation_error)?;
+            pairs
+                .try_reserve(groups.len())
+                .map_err(group_allocation_error)?;
             for (key, key_object, total) in groups {
-                let key_object = key_object.unwrap_or_else(||
-                    PyInt::new(py, key).into_any().unbind()
-                );
+                let key_object =
+                    key_object.unwrap_or_else(|| PyInt::new(py, key).into_any().unbind());
                 pairs.push((key_object, total));
             }
             let pairs = PyList::new(py, pairs)?;
@@ -122,7 +126,8 @@ pub(crate) fn group_sum_i64_pair_expr_rows(
         }
 
         let mut rows = Vec::new();
-        rows.try_reserve(groups.len()).map_err(group_allocation_error)?;
+        rows.try_reserve(groups.len())
+            .map_err(group_allocation_error)?;
         for (key, key_object, total) in groups {
             let row = new_dict_fallible(py)?;
             match key_object {
@@ -142,7 +147,7 @@ fn scan_group_sum_i64_pair_expr_rows(
     source: &Bound<'_, PyAny>,
     key_expression: &PreparedPairExpression,
     value_expression: &PreparedPairExpression,
-    modulo_identity: Option<ModuloIdentityInput>
+    modulo_identity: Option<ModuloIdentityInput>,
 ) -> PyResult<Option<ComputedKeyGroups>> {
     if let Ok(rows) = source.cast_exact::<PyList>() {
         return group_exact_pair_expr_sequence(
@@ -151,13 +156,11 @@ fn scan_group_sum_i64_pair_expr_rows(
             |index| {
                 // SAFETY: this kernel is GIL-only, so the exact list cannot mutate while the
                 // attached native call borrows its rows.
-                unsafe {
-                    ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyList_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
             key_expression,
             value_expression,
-            modulo_identity
+            modulo_identity,
         );
     }
     if let Ok(rows) = source.cast_exact::<PyTuple>() {
@@ -166,13 +169,11 @@ fn scan_group_sum_i64_pair_expr_rows(
             rows.len(),
             |index| {
                 // SAFETY: exact tuples are immutable and index is below their fixed length.
-                unsafe {
-                    ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t)
-                }
+                unsafe { ffi::PyTuple_GetItem(source.as_ptr(), index as ffi::Py_ssize_t) }
             },
             key_expression,
             value_expression,
-            modulo_identity
+            modulo_identity,
         );
     }
     Ok(None)
@@ -185,7 +186,7 @@ fn group_exact_pair_expr_sequence(
     mut get_row: impl FnMut(usize) -> *mut ffi::PyObject,
     key_expression: &PreparedPairExpression,
     value_expression: &PreparedPairExpression,
-    modulo_identity: Option<ModuloIdentityInput>
+    modulo_identity: Option<ModuloIdentityInput>,
 ) -> PyResult<Option<ComputedKeyGroups>> {
     let mut state = ComputedKeyGroupState::new(row_count);
     let mut key_stack = key_expression.stack();
@@ -243,9 +244,8 @@ fn group_exact_pair_expr_sequence(
                         .expect("a modulo identity input always prepares its divisor");
                     // SAFETY: both operands are live exact Python integers. PyNumber_Remainder
                     // returns one owned reference or null with an exception set.
-                    let key_object = unsafe {
-                        ffi::PyNumber_Remainder(dividend_object, divisor.as_ptr())
-                    };
+                    let key_object =
+                        unsafe { ffi::PyNumber_Remainder(dividend_object, divisor.as_ptr()) };
                     if key_object.is_null() {
                         return Err(PyErr::fetch(py));
                     }
@@ -258,11 +258,8 @@ fn group_exact_pair_expr_sequence(
                 }
             }
         }
-        let Some(value) = value_expression.evaluate(
-            first_value,
-            second_value,
-            &mut value_stack
-        ) else {
+        let Some(value) = value_expression.evaluate(first_value, second_value, &mut value_stack)
+        else {
             return Ok(None);
         };
         if state.add_at(position, value).is_none() {
@@ -293,13 +290,11 @@ impl ComputedKeyGroupState {
 
     #[inline]
     fn position(&mut self, key: i64) -> PyResult<(usize, bool)> {
-        if
-            let Some(position) = self.positions.position(
-                key,
-                self.dense_limit,
-                self.groups.iter().map(|(existing, _, _)| *existing)
-            )?
-        {
+        if let Some(position) = self.positions.position(
+            key,
+            self.dense_limit,
+            self.groups.iter().map(|(existing, _, _)| *existing),
+        )? {
             return Ok((position, false));
         }
 

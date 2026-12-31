@@ -7,7 +7,7 @@ the runtime downloads. The status line identifies whether the wheel came from a
 clean release-tag checkout or a development checkout. A development build can
 contain changes absent from the PyPI wheel.
 
-The browser wheel uses the pure-Python 2.5.0 build. It does not include the
+The browser wheel uses a pure-Python build. It does not include the
 native extension.
 
 Run code you trust. Browser Python can make network requests through browser APIs;

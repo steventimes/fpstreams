@@ -8,39 +8,8 @@ from typing import Any
 import pandas as pd
 import polars as pl
 import pyarrow as pa
-import pytest
 
 import fpstreams
-
-
-def test_dataframe_global_aggregate_observes_lifecycle_mutated_during_open(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A delayed dataframe conversion may replace collector hooks before its first row."""
-    from fpstreams.data.tabular.adapters import dataframe
-
-    events: list[str] = []
-    total = fpstreams.agg.sum("value")
-    original_table = dataframe._without_pandas_index
-
-    def replacement_step(state: int, row: dict[str, int]) -> int:
-        value = row["value"]
-        events.append(f"step:{value}")
-        return state + value * 10
-
-    def observed_table(*args: object, **kwargs: object) -> pa.Table:
-        events.append("open:mutate-step")
-        object.__setattr__(total, "step", replacement_step)
-        return original_table(*args, **kwargs)
-
-    aggregated = fpstreams.rows.from_dataframe(pd.DataFrame({"value": [2, 3]})).aggregate(
-        total=total,
-        rows=fpstreams.agg.count(),
-    )
-    monkeypatch.setattr(dataframe, "_without_pandas_index", observed_table)
-
-    assert aggregated.to_list() == [{"total": 50, "rows": 2}]
-    assert events == ["open:mutate-step", "step:2", "step:3"]
 
 
 def test_stateful_dataframe_provider_is_not_reopened_after_global_sum_decline() -> None:

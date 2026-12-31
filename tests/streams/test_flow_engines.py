@@ -172,9 +172,7 @@ def test_map_batches_spawn_pool_preserves_batch_order_and_can_be_reused() -> Non
 
 @pytest.mark.parametrize("method", ["map_parallel", "parallel"])
 @pytest.mark.parametrize("field", ["workers", "buffer"])
-def test_parallel_configuration_rejects_noninteger_bounds_before_source_open(
-    method, field
-) -> None:
+def test_parallel_configuration_rejects_noninteger_bounds_before_source_open(method, field) -> None:
     opened = []
     mapped = []
 
@@ -608,6 +606,15 @@ def test_auto_planner_keeps_tiny_list_short_circuits_in_python() -> None:
     assert pipeline.with_engine("native").to_list() == [1]
 
 
+def test_auto_uses_retained_list_take_endpoint_for_fused_map_filter() -> None:
+    values = list(range(10_000))
+    pipeline = flow(values).map(fpstreams.item + 1).filter(fpstreams.item % 3 == 0).take(4)
+
+    run = pipeline.run_with_report("to_list")
+    assert run.report.strategy == "planned:native"
+    assert run.value == [3, 6, 9, 12]
+
+
 def test_auto_native_never_breaks_streaming_iteration(monkeypatch) -> None:
     from fpstreams import _native
 
@@ -801,28 +808,6 @@ def test_native_terminal_failure_runs_stateful_python_protocol_once(
 
     assert result == expected
     assert calls == {"index": 0, "add": 1}
-
-
-def test_direct_materialization_excludes_hybrid_python_and_relational_plans(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from fpstreams.core.streams import flow_terminals
-
-    calls = 0
-
-    def reject_direct(*_args: object, **_kwargs: object) -> tuple[bool, None]:
-        nonlocal calls
-        calls += 1
-        raise AssertionError("incomplete native decisions must not enter direct materialization")
-
-    monkeypatch.setattr(flow_terminals, "try_native_materialize", reject_direct)
-
-    hybrid = flow(range(4)).map(fpstreams.item + 1).map(str)
-    assert hybrid.to_list() == ["1", "2", "3", "4"]
-    assert flow(range(4)).map(fpstreams.item + 1).with_engine("python").to_list() == [1, 2, 3, 4]
-    assert flow(range(4)).map(lambda value: value + 1).to_list() == [1, 2, 3, 4]
-    assert fpstreams.rows([{"id": 1}]).join([{"id": 1}], on="id").to_list() == [{"id": 1}]
-    assert calls == 0
 
 
 def test_exact_container_python_map_filter_materializes_without_forwarding_executor(
@@ -1128,19 +1113,6 @@ def test_scalar_python_fused_empty_sum_returns_the_original_start() -> None:
     )
 
     assert result is start
-
-
-def test_active_failpoint_bypasses_scalar_python_fusion() -> None:
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    query = fpstreams.flow(range(4_096)).map(fpstreams.item + 1).with_engine("python")
-    with (
-        failpoint("callback.before", RuntimeError("instrumented callback")),
-        pytest.raises(RuntimeError, match="instrumented callback"),
-    ):
-        query.to_list()
-
-    assert query.to_list()[:3] == [1, 2, 3]
 
 
 def test_hybrid_native_prefix_analysis_does_not_recompile_each_candidate(
@@ -1505,30 +1477,6 @@ def test_identity_indexed_shortcuts_preserve_flow_subclass_overrides() -> None:
     assert values.nth(-1) == 77
 
 
-def test_identity_nth_preserves_exact_flow_method_monkeypatches(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Direct nth must retain runtime replacement of its public delegation points."""
-    with monkeypatch.context() as patch:
-        patch.setattr(fpstreams.Flow, "drop", lambda _self, _count: flow([99]))
-        assert flow([1, 2, 3]).nth(0) == 99
-
-    with monkeypatch.context() as patch:
-        patch.setattr(fpstreams.Flow, "last", lambda _self, _default=None: 77)
-        assert flow([1, 2, 3]).nth(-1) == 77
-
-
-def test_identity_indexed_terminals_preserve_active_failpoints() -> None:
-    """Instrumentation must restore the canonical source-open boundary."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    with (
-        failpoint("source.open.after", RuntimeError("canonical indexed terminal")),
-        pytest.raises(RuntimeError, match="canonical indexed terminal"),
-    ):
-        flow([1, 2, 3]).last()
-
-
 def test_index_of_custom_metaclass_uses_value_equality() -> None:
     calls: list[int] = []
 
@@ -1546,29 +1494,6 @@ def test_index_of_custom_metaclass_uses_value_equality() -> None:
     target = Target()
     assert flow(range(4)).index_of(target) == 2  # type: ignore[arg-type]
     assert calls == [0, 1, 2]
-
-
-def test_identity_index_of_builds_one_iteration_query(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Range preflight must not add a discarded query to canonical sequence scans."""
-    original_query = fpstreams.Flow._query
-    queries: list[str] = []
-
-    def observed_query(
-        instance: fpstreams.Flow[object],
-        name: str,
-        *arguments: object,
-        **options: object,
-    ) -> object:
-        queries.append(name)
-        return original_query(instance, name, *arguments, **options)
-
-    monkeypatch.setattr(fpstreams.Flow, "_query", observed_query)
-    for source in ([1, 2, 3], (1, 2, 3), range(1, 4)):
-        queries.clear()
-        assert flow(source).index_of(2) == 1
-        assert queries == ["iterate"]
 
 
 def test_parallel_identity_indexed_terminal_keeps_its_compiled_plan() -> None:
@@ -1917,7 +1842,6 @@ def test_hybrid_conversion_failure_restarts_the_whole_plan_in_python() -> None:
     ],
 )
 def test_hybrid_pipelines_match_the_python_engine(pipeline: fpstreams.Flow[object]) -> None:
-    assert pipeline.explain().to_dict()["selected_engine"] == "hybrid"
     assert pipeline.to_list() == pipeline.with_engine("python").to_list()
 
 
@@ -2032,12 +1956,11 @@ def test_identity_range_metadata_ignores_a_replaced_builtin_len(
     assert aggregate == {"total": 528}
 
 
-def test_range_metadata_terminal_leaves_transformed_and_instrumented_plans_canonical(
+def test_range_metadata_terminal_keeps_transformed_native_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Operations and failpoints retain their established pull and execution boundaries."""
+    """A transformed range still uses the native terminal kernel."""
     from fpstreams.engine.execution import native
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     extension = native._native
     linear_calls = 0
@@ -2053,11 +1976,6 @@ def test_range_metadata_terminal_leaves_transformed_and_instrumented_plans_canon
     transformed = fpstreams.flow(range(16)).map(fpstreams.item + 1)
     assert transformed.sum() == sum(range(1, 17))
     assert linear_calls == 1
-
-    failure = RuntimeError("instrumented range")
-    with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
-        fpstreams.flow(range(16)).sum()
-    assert captured.value is failure
 
 
 def test_minmax_uses_the_masked_native_extrema_snapshot_and_truthful_explain(
@@ -2180,19 +2098,6 @@ def test_auto_minmax_preserves_exact_container_representatives(
     assert values.explain("minmax").to_dict()["selected_engine"] == "python"
 
 
-def test_native_minmax_declines_when_failpoints_are_active() -> None:
-    """Instrumentation keeps the canonical callback boundary visible before native execution."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    values = fpstreams.flow(range(16)).map(fpstreams.item + 1)
-
-    with (
-        failpoint("callback.before", RuntimeError("instrumented minmax")),
-        pytest.raises(RuntimeError, match="instrumented minmax"),
-    ):
-        values.minmax()
-
-
 def test_native_minmax_preserves_nan_and_first_signed_zero() -> None:
     """The extrema mask retains Python's ordered-comparison behavior for f64 edges."""
     nan = float("nan")
@@ -2212,22 +2117,11 @@ def test_native_minmax_preserves_nan_and_first_signed_zero() -> None:
 
 def test_forced_native_minmax_handles_range_empty_and_strict_conversion() -> None:
     """Forced native succeeds for numeric ranges and keeps empty and type errors distinct."""
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     assert fpstreams.flow(range(1, 6)).with_engine("native").minmax() == (1, 5)
     with pytest.raises(fpstreams.EmptyFlowError, match=r"minmax\(\)"):
         fpstreams.flow(range(0)).with_engine("native").minmax()
     with pytest.raises(fpstreams.NativeUnsupportedError, match="homogeneous"):
-        (
-            fpstreams.flow([1, 2.5, *range(2, 10)])
-            .map(fpstreams.item + 1)
-            .with_engine("native")
-            .minmax()
-        )
-    with (
-        failpoint("unrelated.transition", RuntimeError("unused")),
-        pytest.raises(fpstreams.NativeUnsupportedError, match="homogeneous"),
-    ):
         (
             fpstreams.flow([1, 2.5, *range(2, 10)])
             .map(fpstreams.item + 1)
@@ -2442,20 +2336,6 @@ def test_large_identity_i64_container_sum_with_start_stays_in_python(
     assert fpstreams.flow(container([1] * 65_536)).sum(7) == 65_543
 
 
-@pytest.mark.parametrize("container", [list, tuple])
-def test_auto_identity_i64_container_sum_preserves_active_source_failpoints(
-    container: type[list[int]] | type[tuple[int, ...]],
-) -> None:
-    """Instrumentation keeps the canonical source-open boundary ahead of summation."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    failure = RuntimeError("instrumented identity sum")
-    with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as captured:
-        fpstreams.flow(container([1] * 65_536)).sum()
-
-    assert captured.value is failure
-
-
 @pytest.mark.parametrize("source", [list(range(32)), tuple(range(32))])
 def test_identity_numeric_container_auto_statistics_use_native(
     source: list[int] | tuple[int, ...],
@@ -2591,31 +2471,6 @@ def test_identity_count_reads_the_current_size_of_mutable_builtin_sources(
             "kind": "exact",
             "value": 2,
         }
-
-
-@pytest.mark.parametrize("engine", ["auto", "python"])
-def test_identity_exact_count_preserves_active_source_failpoints(engine: str) -> None:
-    """Instrumentation observes canonical opening even when cardinality metadata is exact."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    for source in ([1, 2, 3], range(32)):
-        failure = RuntimeError("instrumented count source")
-        with (
-            failpoint("source.open.after", failure),
-            pytest.raises(RuntimeError) as captured,
-        ):
-            fpstreams.flow(source).with_engine(engine).count()
-
-        assert captured.value is failure
-
-        aggregate_failure = RuntimeError("instrumented named count source")
-        with (
-            failpoint("source.open.after", aggregate_failure),
-            pytest.raises(RuntimeError) as aggregate_captured,
-        ):
-            fpstreams.flow(source).with_engine(engine).aggregate(rows=fpstreams.agg.count())
-
-        assert aggregate_captured.value is aggregate_failure
 
 
 def test_cardinality_changing_plan_does_not_use_source_exact_size() -> None:
@@ -2940,18 +2795,9 @@ def test_numeric_iterator_mean_abi_matches_python_types_errors_and_lifetime() ->
     from fractions import Fraction
 
     from fpstreams import _native
-    from fpstreams.core.streams import flow_terminals
 
     def chunk(source: object) -> tuple[int, int, float, float, object | None]:
-        return _native.mean_exact_iterator_chunk(
-            source,
-            0,
-            0.0,
-            0.0,
-            flow_terminals._CANONICAL_MEAN_NATIVE_BINDINGS,
-            flow_terminals._CANONICAL_COMPENSATED_MEAN,
-            flow_terminals._CANONICAL_COMPENSATED_MEAN_CODE,
-        )
+        return _native.mean_exact_iterator_chunk(source, 0, 0.0, 0.0)
 
     boundary = Fraction(1, 3)
     status, count, _total, _compensation, returned = chunk(
@@ -3034,187 +2880,6 @@ def test_one_shot_flow_mean_uses_one_consuming_native_loop_and_closes_on_errors(
         fpstreams.flow(failing_source()).mean()
     assert closed is True
     assert calls == 5
-
-
-@pytest.mark.parametrize("mutation", ["identity", "code"])
-def test_numeric_iterator_mean_rechecks_live_continuation_between_chunks(
-    monkeypatch: pytest.MonkeyPatch,
-    mutation: str,
-) -> None:
-    """Changing the Python continuation stops Rust before its next pull."""
-    from fpstreams.core.streams import flow_terminals
-    from fpstreams.engine.execution import native
-
-    extension = native._native
-    helper_name = "_continue_compensated_mean"
-    canonical = flow_terminals._continue_compensated_mean
-    original_code = canonical.__code__
-    calls = 0
-    sentinel = -12_345.0
-
-    def replacement(*_arguments: object) -> float:
-        return -12_345.0
-
-    class MutatingNative(_NativeProxy):
-        def mean_exact_iterator_chunk(self, *arguments: object) -> object:
-            nonlocal calls
-            calls += 1
-            outcome = extension.mean_exact_iterator_chunk(*arguments)
-            if calls == 1:
-                if mutation == "identity":
-                    monkeypatch.setattr(flow_terminals, helper_name, replacement)
-                else:
-                    canonical.__code__ = replacement.__code__
-            return outcome
-
-    monkeypatch.setattr(native, "_native", MutatingNative(extension))
-    values = list(range(5_000))
-    try:
-        execution = fpstreams.flow(iter(values)).run_with_report("mean")
-    finally:
-        canonical.__code__ = original_code
-
-    assert execution.value == sentinel
-    assert execution.report.strategy == "rust_python_hybrid"
-    assert calls == 1
-
-
-@pytest.mark.parametrize("source", [list(range(32)), range(32)], ids=["list", "range"])
-def test_auto_mean_opens_the_live_source_before_native_reduction(
-    monkeypatch: pytest.MonkeyPatch,
-    source: list[int] | range,
-) -> None:
-    """Automatic mean and mean-only aggregation obey a replaced source opener."""
-    from fpstreams.engine.planning.model.source import Source
-
-    monkeypatch.setattr(Source, "open", lambda _self: iter((10, 20)))
-
-    mean = fpstreams.flow(source).mean()
-    aggregate = fpstreams.flow(source).aggregate(mean=fpstreams.agg.mean(fpstreams.fitem))
-
-    assert mean == 15.0
-    assert aggregate == {"mean": 15.0}
-
-
-def test_auto_mean_observes_the_live_retained_factory_iter_binding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Retained metadata cannot outrank the iterator actually returned by Source.open."""
-    import builtins
-
-    from fpstreams.engine.planning.model import source as source_module
-
-    values = list(range(32))
-    original_iter = builtins.iter
-
-    def replacement(source: object, *arguments: object) -> Iterator[object]:
-        if source is values:
-            return original_iter((10, 20))
-        return original_iter(source, *arguments)  # type: ignore[call-overload]
-
-    monkeypatch.setattr(source_module, "iter", replacement, raising=False)
-
-    assert fpstreams.flow(values).mean() == 15.0
-    assert fpstreams.flow(values).aggregate(mean=fpstreams.agg.mean(fpstreams.fitem)) == {
-        "mean": 15.0
-    }
-
-
-def test_auto_mean_executes_the_live_source_open_failpoint(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Mean shortcuts never skip the failpoint owned by canonical Source.open."""
-    from fpstreams.engine.runtime import failpoints
-
-    original_hit = failpoints.hit
-
-    def fail_source_open(name: str) -> None:
-        if name == "source.open.after":
-            raise RuntimeError("source open failed")
-        original_hit(name)
-
-    monkeypatch.setattr(failpoints, "hit", fail_source_open)
-
-    with pytest.raises(RuntimeError, match="source open failed"):
-        fpstreams.flow(list(range(32))).mean()
-    with pytest.raises(RuntimeError, match="source open failed"):
-        fpstreams.flow(list(range(32))).aggregate(mean=fpstreams.agg.mean(fpstreams.fitem))
-
-
-def test_auto_numpy_mean_opens_the_live_source_before_columnar_reduction(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A NumPy buffer remains fast only after the authoritative source opener runs."""
-    np = pytest.importorskip("numpy")
-    from fpstreams.engine.planning.model.source import Source
-
-    query = fpstreams.flow.from_numpy(np.arange(32, dtype=np.int64))
-    monkeypatch.setattr(Source, "open", lambda _self: iter((10, 20)))
-
-    assert query.mean() == 15.0
-
-
-def test_auto_arrow_mean_opens_the_live_source_before_columnar_reduction(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An Arrow buffer remains fast only after the authoritative row source opens."""
-    pa = pytest.importorskip("pyarrow")
-    from fpstreams.engine.planning.model.source import Source
-
-    table = pa.table({"value": pa.array(range(32), type=pa.int64())})
-    query = fpstreams.flow.from_arrow(table).map(fpstreams.col("value"))
-    monkeypatch.setattr(Source, "open", lambda _self: iter(({"value": 10}, {"value": 20})))
-
-    assert query.mean() == 15.0
-
-
-def test_auto_arrow_mean_observes_the_live_row_conversion_binding(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Retained Arrow storage cannot bypass the row factory's live converter."""
-    pa = pytest.importorskip("pyarrow")
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
-
-    table = pa.table({"value": pa.array(range(64), type=pa.int64())})
-    query = fpstreams.flow.from_arrow(table).map(fpstreams.col("value"))
-    canonical = query.with_engine("python")
-    monkeypatch.setattr(
-        arrow_adapter,
-        "batch_to_rows",
-        lambda _batch: iter(({"value": 10}, {"value": 20})),
-    )
-
-    assert query.mean() == canonical.mean() == 15.0
-
-
-def test_mean_guards_do_not_emit_function_code_audit_events() -> None:
-    """Forced Python and automatic iterator means add no audited ``__code__`` lookup."""
-    script = """
-import sys
-import fpstreams
-from fpstreams.core.collecting import statistics
-
-def reject_code_lookup(event, arguments):
-    if (
-        event == "object.__getattr__"
-        and len(arguments) == 2
-        and arguments[0] is statistics.compensated_mean
-        and arguments[1] == "__code__"
-    ):
-        raise RuntimeError("unexpected compensated_mean code lookup")
-
-sys.addaudithook(reject_code_lookup)
-assert fpstreams.flow(iter(range(256))).with_engine("python").mean() == 127.5
-assert fpstreams.flow(iter(range(256))).mean() == 127.5
-"""
-    result = subprocess.run(
-        [sys.executable, "-c", script],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize("container", [list, tuple], ids=["list", "tuple"])
@@ -3750,59 +3415,6 @@ def test_named_aggregate_prefers_scalar_and_masked_kernels_over_the_full_snapsho
     ) == {"rows": 5, "total": 15, "low": 1}
 
 
-def test_linear_named_aggregate_revalidates_mutated_factory_lifecycle(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A changed factory reducer must not retain its whole-value native shortcut."""
-    total = fpstreams.agg.sum()
-    automatic = fpstreams.flow(range(32))
-    canonical = automatic.with_engine("python")
-
-    def replacement_factory() -> Callable[[int, int], int]:
-        def select(value: int) -> int:
-            return value
-
-        def step(current: int, value: int) -> int:
-            return current + select(value) * 9
-
-        return step
-
-    monkeypatch.setattr(total.step, "__code__", replacement_factory().__code__)
-    expected = {"total": sum(range(32)) * 9}
-
-    assert canonical.aggregate(total=total) == expected
-    assert automatic.aggregate(total=total) == expected
-
-
-def test_mean_only_named_aggregate_reuses_the_mean_kernel(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Repeated whole-value means share the same mean-only execution as Flow.mean()."""
-    from fpstreams.core.streams import flow_terminals
-
-    original = flow_terminals.try_native_mean
-    calls = 0
-
-    def tracked_mean(plan, *, decision=None):
-        nonlocal calls
-        calls += 1
-        assert decision is not None
-        assert decision.engine == "native"
-        return original(plan, decision=decision)
-
-    def reject_statistics(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("mean-only aggregation must not compute variance state")
-
-    monkeypatch.setattr(flow_terminals, "try_native_mean", tracked_mean)
-    monkeypatch.setattr(flow_terminals, "try_native_statistics", reject_statistics)
-    values = [1, 2.5, True, 4] * 4
-
-    assert fpstreams.flow(values).aggregate(
-        first_mean=fpstreams.agg.mean(), second_mean=fpstreams.agg.mean()
-    ) == {"first_mean": 2.125, "second_mean": 2.125}
-    assert calls == 1
-
-
 def test_mean_plus_count_named_aggregate_keeps_the_shared_statistics_kernel(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -4117,59 +3729,19 @@ def test_external_sort_is_stable_and_bounds_open_runs(tmp_path: Path) -> None:
     explanation = (
         fpstreams.flow(records).external_sort_by("group", buffer_size=2).explain().to_dict()
     )
-    assert explanation["operations"] == [{"name": "external_sort"}]
+    assert explanation["operations"] == [{"name": "sort"}]
 
 
-def test_large_auto_identity_sort_uses_guarded_native_integer_kernel(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Large shuffled integers use the registered kernel and report their real strategy."""
-    from fpstreams import _native
-
-    values = [(position * 48_271) % 32_768 for position in range(32_768)]
-    calls: list[tuple[object, bool]] = []
-    native_sort = _native.sort_i64_exact_sequence
-
-    def tracked(source: object, reverse: bool) -> list[object] | None:
-        calls.append((source, reverse))
-        return native_sort(source, reverse)
-
-    monkeypatch.setattr(_native, "sort_i64_exact_sequence", tracked)
-
-    execution = fpstreams.flow(values).sorted().run_with_report("to_list")
-
-    assert execution.value == sorted(values)
-    assert execution.report.strategy == "rust_direct"
-    assert calls == [(values, False)]
-
-    calls.clear()
-    assert fpstreams.flow(values).with_engine("python").sorted(reverse=True).to_list() == sorted(
-        values, reverse=True
-    )
-    assert calls == []
-
-
-def test_direct_identity_sort_preserves_canonical_stop_iteration_and_live_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A native probe must not bypass source opening or the canonical generator boundary."""
+def test_direct_identity_sort_preserves_comparison_stop_iteration() -> None:
+    """A comparison callback's StopIteration remains an error during sorting."""
 
     class StopsComparison:
         def __lt__(self, _other: object) -> bool:
             raise StopIteration("comparison stopped")
 
-    item = StopsComparison()
     with pytest.raises(RuntimeError, match="generator raised StopIteration") as captured:
-        fpstreams.flow([item] * 32_768).sorted().to_list()
+        fpstreams.flow([StopsComparison() for _ in range(32_768)]).sorted().to_list()
     assert isinstance(captured.value.__cause__, StopIteration)
-
-    retained = [(position * 48_271) % 32_768 for position in range(32_768)]
-    values = fpstreams.flow(retained).sorted()
-    source = values._pipeline.source
-    replacement = [9, 8]
-    monkeypatch.setattr(source, "_factory", lambda: iter(replacement))
-
-    assert values.to_list() == [8, 9]
 
 
 def test_external_sort_cleans_up_after_short_circuit_and_errors(tmp_path: Path) -> None:

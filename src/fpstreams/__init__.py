@@ -34,6 +34,7 @@ from fpstreams.core.streams import (
     Flow,
     Gatherer,
     Pairs,
+    Watermark,
     aflow,
     flow,
     pairs,
@@ -41,6 +42,7 @@ from fpstreams.core.streams import (
 from fpstreams.data.storage.checkpoint import FileCheckpoint
 from fpstreams.data.tabular import Rows, SpillLimits
 from fpstreams.data.tabular.factory import rows as rows
+from fpstreams.engine.runtime.limits import QueryLimits
 from fpstreams.engine.runtime.ownership.executor import BoundedExecutor
 from fpstreams.engine.runtime.report import (
     ExecutionEvent,
@@ -57,7 +59,7 @@ from fpstreams.errors import (
     SelectionError,
 )
 
-__version__ = "2.6.0"
+__version__ = "3.0.0"
 
 __all__ = [
     "Aggregator",
@@ -86,6 +88,7 @@ __all__ = [
     "Ok",
     "Option",
     "Pairs",
+    "QueryLimits",
     "Reducer",
     "ReducerAggregator",
     "ReducerLawError",
@@ -97,6 +100,7 @@ __all__ = [
     "SelectionError",
     "SpillLimits",
     "SummaryStatistics",
+    "Watermark",
     "__version__",
     "aflow",
     "agg",

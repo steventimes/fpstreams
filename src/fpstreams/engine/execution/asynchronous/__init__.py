@@ -180,27 +180,19 @@ async def _iterate_async_physical(
         owned_value = (
             original
             if iterator is original
-            or (
-                isinstance(iterator, _SyncAsyncIterator)
-                and iterator._iterator is original
-            )
+            or (isinstance(iterator, _SyncAsyncIterator) and iterator._iterator is original)
             else None
         )
         owned_source = _OwnedAsyncSourceIterator(iterator, query_runtime.resources)
         iterator = owned_source
         if any(
-            isinstance(node, AsyncSerialOperationNode)
-            and isinstance(node.operation, _Concat)
+            isinstance(node, AsyncSerialOperationNode) and isinstance(node.operation, _Concat)
             for node in plan.nodes
         ):
             root = owned_source._source
-            owned_cursors.add(
-                root._iterator if isinstance(root, _SyncAsyncIterator) else root
-            )
+            owned_cursors.add(root._iterator if isinstance(root, _SyncAsyncIterator) else root)
             del root
-        await query_runtime.resources.aown(
-            owned_source, lambda owned: owned._close_owned()
-        )
+        await query_runtime.resources.aown(owned_source, lambda owned: owned._close_owned())
         for node in plan.nodes:
             if isinstance(node, AsyncSerialStage):
                 iterator = _execute_serial_stage(iterator, node.operations)
@@ -224,11 +216,10 @@ async def _iterate_async_physical(
                     node.operation,
                     owned_value=owned_value,
                     owned_cursors=owned_cursors,
+                    runtime=query_runtime,
                 )
             else:
-                raise TypeError(
-                    f"unsupported async physical node: {type(node).__name__}"
-                )
+                raise TypeError(f"unsupported async physical node: {type(node).__name__}")
         async for item in iterator:
             yield item
     except BaseException as error:

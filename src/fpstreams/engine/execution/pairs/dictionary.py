@@ -90,9 +90,7 @@ _PAIR_FLOAT_COMPARISON_OPCODES = frozenset(
     )
 )
 _PAIR_FLOAT_LOGICAL_OPCODES = frozenset((_OPCODES["and"], _OPCODES["or"]))
-_PAIR_FLOAT_INTEGER_RESULT_OPCODES = frozenset(
-    (_OPCODES["add"], _OPCODES["sub"], _OPCODES["mul"])
-)
+_PAIR_FLOAT_INTEGER_RESULT_OPCODES = frozenset((_OPCODES["add"], _OPCODES["sub"], _OPCODES["mul"]))
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,9 +127,7 @@ def is_canonical_pair_dict_consumer(consumer: object) -> bool:
     policy = consumer.policy
     if type(policy) is not str:
         return False
-    if policy not in ("error", "first", "last"):
-        return False
-    return True
+    return policy in ("error", "first", "last")
 
 
 def _sample_high_cardinality_pairs(source: list[Any] | tuple[Any, ...]) -> bool:
@@ -142,9 +138,7 @@ def _sample_high_cardinality_pairs(source: list[Any] | tuple[Any, ...]) -> bool:
 
     keys: set[int | str] = _BUILTIN_SET()
     sampled = 0
-    prefix_count = (
-        _PAIR_UNIQUE_PREFIX_SAMPLE if size >= _PAIR_UNIQUE_PREFIX_SAMPLE else size
-    )
+    prefix_count = _PAIR_UNIQUE_PREFIX_SAMPLE if size >= _PAIR_UNIQUE_PREFIX_SAMPLE else size
     for index in _BUILTIN_RANGE(prefix_count):
         try:
             pair = source[index]
@@ -193,9 +187,7 @@ def _seeded_pair_unique(
     unhashable: list[Any] = []
     for item in iterator:
         key = item[0]
-        wrapped = (
-            key if type(key) is int or type(key) is str else _sync_ops._UniqueKey(key)
-        )
+        wrapped = key if type(key) is int or type(key) is str else _sync_ops._UniqueKey(key)
         try:
             if wrapped in hashable:
                 continue
@@ -298,9 +290,8 @@ def try_consume_unique_to_dict(
     if _BUILTIN_TYPE(retained) not in (_BUILTIN_LIST, _BUILTIN_TUPLE):
         return False, None
     source_values = cast(list[Any] | tuple[Any, ...], retained)
-    if (
-        _BUILTIN_LEN(source_values) < _PAIR_UNIQUE_MIN_ROWS
-        or not _sample_high_cardinality_pairs(source_values)
+    if _BUILTIN_LEN(source_values) < _PAIR_UNIQUE_MIN_ROWS or not _sample_high_cardinality_pairs(
+        source_values
     ):
         return False, None
 
@@ -355,9 +346,7 @@ def try_consume_unique_to_dict(
             remaining = prepend_boundary(first_incompatible, source_iterator)
             source_iterator_owned = False
             try:
-                return True, _consume_unique_suffix_into_dict(
-                    output, remaining, consumer.policy
-                )
+                return True, _consume_unique_suffix_into_dict(output, remaining, consumer.policy)
             finally:
                 cast(Any, remaining).close()
         except BaseException as error:
@@ -531,15 +520,11 @@ def _pair_value_filter_expression_kind(
     )
 
     if _BUILTIN_TYPE(callback) is Expr:
-        if (
-            not _is_canonical_scalar_graph(callback, Expr)
-        ):
+        if not _is_canonical_scalar_graph(callback, Expr):
             return None
         return "i64"
     if _BUILTIN_TYPE(callback) is FExpr:
-        if (
-            not _is_canonical_scalar_graph(callback, FExpr)
-        ):
+        if not _is_canonical_scalar_graph(callback, FExpr):
             return None
         return "f64"
     return None
@@ -556,27 +541,18 @@ def _validated_pair_value_filter_instructions(
     depth = 0
     integer = expression_kind == "i64"
     for instruction in instructions:
-        if (
-            _BUILTIN_TYPE(instruction) is not _BUILTIN_TUPLE
-            or _BUILTIN_LEN(instruction) != 2
-        ):
+        if _BUILTIN_TYPE(instruction) is not _BUILTIN_TUPLE or _BUILTIN_LEN(instruction) != 2:
             return None
         opcode, operand = instruction
         if _BUILTIN_TYPE(opcode) is not _BUILTIN_INT:
             return None
         if integer:
-            if (
-                _BUILTIN_TYPE(operand) is not _BUILTIN_INT
-                or not -(1 << 63) <= operand < 1 << 63
-            ):
+            if _BUILTIN_TYPE(operand) is not _BUILTIN_INT or not -(1 << 63) <= operand < 1 << 63:
                 return None
             if opcode not in _PAIR_I64_FILTER_OPCODES:
                 return None
         else:
-            if (
-                _BUILTIN_TYPE(operand) is not float
-                or opcode not in _PAIR_F64_FILTER_OPCODES
-            ):
+            if _BUILTIN_TYPE(operand) is not float or opcode not in _PAIR_F64_FILTER_OPCODES:
                 return None
         if opcode in _PAIR_FILTER_LEAF_OPCODES:
             depth += 1
@@ -601,22 +577,20 @@ def _validated_pair_value_filter_predicate(
     instructions: tuple[tuple[int, int], ...] | tuple[tuple[int, float], ...],
 ) -> Callable[[Any], Any] | None:
     """Snapshot the exact Python predicate represented by the native instructions."""
-    if expression_kind == "i64":
-        expected = _compile_int_evaluator(
-            cast(tuple[tuple[int, int], ...], instructions)
-        )
-    else:
-        expected = _compile_float_evaluator(
-            cast(tuple[tuple[int, float], ...], instructions),
-            # Keep the same signed-zero cache discriminator as FExpr's evaluator.
-            _BUILTIN_TUPLE(
-                index
-                for index, (_opcode, operand) in enumerate(instructions)
-                if operand == 0.0 and copysign(1.0, operand) < 0.0
-            ),
-        )
     predicate = _compile_scalar_callable(callback)
-    return predicate if predicate is expected else None
+    if expression_kind == "i64":
+        int_predicate = _compile_int_evaluator(cast(tuple[tuple[int, int], ...], instructions))
+        return predicate if predicate is int_predicate else None
+    float_predicate = _compile_float_evaluator(
+        cast(tuple[tuple[int, float], ...], instructions),
+        # Keep the same signed-zero cache discriminator as FExpr's evaluator.
+        _BUILTIN_TUPLE(
+            index
+            for index, (_opcode, operand) in enumerate(instructions)
+            if operand == 0.0 and copysign(1.0, operand) < 0.0
+        ),
+    )
+    return predicate if predicate is float_predicate else None
 
 
 def _validated_pair_float_map_result_is_bool(
@@ -636,10 +610,7 @@ def _validated_pair_float_map_result_is_bool(
             continue
         right_is_bool = result_is_bool.pop()
         left_is_bool = result_is_bool.pop()
-        if (
-            opcode in _PAIR_FLOAT_COMPARISON_OPCODES
-            or opcode in _PAIR_FLOAT_LOGICAL_OPCODES
-        ):
+        if opcode in _PAIR_FLOAT_COMPARISON_OPCODES or opcode in _PAIR_FLOAT_LOGICAL_OPCODES:
             result_is_bool.append(True)
         elif opcode in _PAIR_FLOAT_INTEGER_RESULT_OPCODES:
             if left_is_bool and right_is_bool:
@@ -704,7 +675,7 @@ def _consume_pair_value_filter_suffix(
     return output
 
 
-def try_consume_value_filter_to_dict(  # noqa: C901 - ownership handoff stays explicit
+def try_consume_value_filter_to_dict(
     physical: PhysicalPlan,
     pipeline: Pipeline | None,
     operations: tuple[Operation, ...],
@@ -732,8 +703,7 @@ def try_consume_value_filter_to_dict(  # noqa: C901 - ownership handoff stays ex
         or _BUILTIN_TYPE(descriptor := operation.predicate) is not PairFilterDescriptor
         or _BUILTIN_TYPE(cast(object, descriptor.target)) is not _BUILTIN_STR
         or descriptor.target != "value"
-        or (expression_kind := _pair_value_filter_expression_kind(descriptor.callback))
-        is None
+        or (expression_kind := _pair_value_filter_expression_kind(descriptor.callback)) is None
     ):
         return False, None
     callback = cast(Expr | FExpr, descriptor.callback)
@@ -749,9 +719,7 @@ def try_consume_value_filter_to_dict(  # noqa: C901 - ownership handoff stays ex
     if _BUILTIN_TYPE(retained) not in (_BUILTIN_LIST, _BUILTIN_TUPLE):
         return False, None
     source_values = cast(list[Any] | tuple[Any, ...], retained)
-    if (
-        _BUILTIN_LEN(source_values) < _PAIR_VALUE_FILTER_MIN_ROWS
-    ):
+    if _BUILTIN_LEN(source_values) < _PAIR_VALUE_FILTER_MIN_ROWS:
         return False, None
     instructions = _validated_pair_value_filter_instructions(
         callback,
@@ -983,8 +951,7 @@ def prepare_value_map_to_dict(
         or _BUILTIN_TYPE(descriptor := operation.function) is not PairMapDescriptor
         or _BUILTIN_TYPE(cast(object, descriptor.side)) is not _BUILTIN_STR
         or descriptor.side != "value"
-        or (expression_kind := _pair_value_filter_expression_kind(descriptor.callback))
-        is None
+        or (expression_kind := _pair_value_filter_expression_kind(descriptor.callback)) is None
     ):
         return None
     callback = cast(Expr | FExpr, descriptor.callback)
@@ -1023,17 +990,15 @@ def prepare_value_map_to_dict(
         callback,
         expression_kind,
     )
-    if instructions is None or not any(
-        opcode == _OPCODES["item"] for opcode, _ in instructions
-    ):
+    if instructions is None or not any(opcode == _OPCODES["item"] for opcode, _ in instructions):
         return None
-    result_is_bool = instructions[-1][0] in _PAIR_SCALAR_BOOL_OPCODES
-    if expression_kind == "f64":
-        result_is_bool = _validated_pair_float_map_result_is_bool(
-            cast(tuple[tuple[int, float], ...], instructions)
-        )
-        if result_is_bool is None:
-            return None
+    result_is_bool = (
+        _validated_pair_float_map_result_is_bool(cast(tuple[tuple[int, float], ...], instructions))
+        if expression_kind == "f64"
+        else instructions[-1][0] in _PAIR_SCALAR_BOOL_OPCODES
+    )
+    if result_is_bool is None:
+        return None
     predicate = _validated_pair_value_filter_predicate(
         callback,
         expression_kind,
@@ -1042,7 +1007,7 @@ def prepare_value_map_to_dict(
     if predicate is None:
         return None
     return _PairValueMapSnapshot(
-        policy=cast(Literal["first", "last"], consumer.policy),
+        policy=consumer.policy,
         instructions=instructions,
         predicate=predicate,
         result_is_bool=result_is_bool,

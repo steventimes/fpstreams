@@ -99,9 +99,7 @@ def _selected_engine_stages(
         }
     ]
     if decision.engine == "hybrid":
-        stages.extend(
-            _python_stages(plan.operations[decision.native_operation_count :])
-        )
+        stages.extend(_python_stages(plan.operations[decision.native_operation_count :]))
     return stages
 
 
@@ -124,9 +122,7 @@ def _with_arrow_prefix(
     ]
     boundaries: list[dict[str, Any]] = []
     if arrow_prefix.operation_count < len(plan.operations):
-        arrow_stages.extend(
-            _python_stages(plan.operations[arrow_prefix.operation_count :])
-        )
+        arrow_stages.extend(_python_stages(plan.operations[arrow_prefix.operation_count :]))
         boundaries.append(
             {
                 "from": "arrow",
@@ -167,9 +163,7 @@ def _with_physical_engines(
         from fpstreams.engine.physical.plan import SortPhysicalNode
 
         if isinstance(node, SortPhysicalNode):
-            for index, stage in enumerate(
-                physical_stages[search_from:], start=search_from
-            ):
+            for index, stage in enumerate(physical_stages[search_from:], start=search_from):
                 if node.operation.name in stage["operations"]:
                     stage["engine"] = node.engine
                     search_from = index + 1
@@ -275,7 +269,7 @@ class PlanExplanation:
         semantics = analyze_sync_plan(self.plan, self.terminal)
         compiled_decision = self.decision
         decision = compiled_decision or (
-            select_materializing_engine(self.plan)
+            select_materializing_engine(self.plan, self.terminal)
             if self.terminal in {"iterate", "list"}
             else select_terminal_engine(self.plan, self.terminal)
         )
@@ -289,11 +283,7 @@ class PlanExplanation:
         if arrow_prefix is None and compiled_decision is None:
             arrow_prefix = plan_arrow_prefix(self.plan)
         numpy_prefix = self.numpy_prefix
-        if (
-            numpy_prefix is None
-            and compiled_decision is None
-            and self.terminal == "list"
-        ):
+        if numpy_prefix is None and compiled_decision is None and self.terminal == "list":
             numpy_prefix = plan_numpy_prefix(self.plan)
         stages, boundaries = _explanation_stages(
             self.plan,
@@ -315,16 +305,12 @@ class PlanExplanation:
             },
             "requested_engine": self.plan.engine,
             "selected_engine": decision.engine,
-            "streaming_engine": (
-                "python" if self.plan.engine == "auto" else decision.engine
-            ),
+            "streaming_engine": ("python" if self.plan.engine == "auto" else decision.engine),
             "materializing_engine": decision.engine,
             "selection_reason": decision.reason,
             "data_movement": data_movement,
             "complexity": complexity,
-            "operations": [
-                {"name": operation.name} for operation in self.plan.operations
-            ],
+            "operations": [{"name": operation.name} for operation in self.plan.operations],
             "stages": stages,
             "semantics": semantics.to_dict(include_diagnostics=False),
             "diagnostics": [item.to_dict() for item in semantics.diagnostics],
@@ -361,9 +347,7 @@ def explain_physical(physical: Any) -> PlanExplanation:
     )
     if physical.root is not None:
         if physical.decision.selected_engine != "python":
-            raise ValueError(
-                "relational physical plans require a Python-owned executor"
-            )
+            raise ValueError("relational physical plans require a Python-owned executor")
         return PlanExplanation(
             pipeline,
             validate_terminal(physical.terminal.name),
@@ -375,9 +359,7 @@ def explain_physical(physical: Any) -> PlanExplanation:
         )
     payload = physical.backend_payload
     if payload is None or payload.native_decision is None:
-        raise ValueError(
-            f"terminal {physical.terminal.name!r} cannot be explained physically"
-        )
+        raise ValueError(f"terminal {physical.terminal.name!r} cannot be explained physically")
     return PlanExplanation(
         pipeline,
         validate_terminal(physical.terminal.name),
@@ -446,9 +428,17 @@ def _explain_relation(root: Any) -> dict[str, Any]:
     if isinstance(root, GroupAggregatePhysicalNode):
         result: dict[str, Any] = {
             "node": "group_aggregate",
-            "strategy": "grace_hash" if root.partitions is not None else "hash",
+            "strategy": (
+                "grace_hash"
+                if root.partitions is not None
+                else "adaptive_hash"
+                if root.adaptive_group is not None
+                else "hash"
+            ),
             "children": [_explain_relation(root.input)],
         }
+        if root.adaptive_group is not None and root.partitions is None:
+            result["runtime_strategy"] = "in_memory_or_external_by_query_memory"
         if root.arrow_i64_sum is not None:
             result.update(candidate="arrow_hash", guarded=True)
         elif root.numpy_group is not None:

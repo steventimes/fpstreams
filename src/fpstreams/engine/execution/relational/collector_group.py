@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator
 from typing import Any
 
-from fpstreams.core.collecting._collector_base import Collector, _never_done
+from fpstreams.core.collecting._collector_base import Aggregator, Collector, _never_done
 from fpstreams.engine.execution.pipelines.sync_ops import close_iterators
 from fpstreams.engine.physical.relational import GroupAggregatePhysicalNode
 from fpstreams.engine.runtime._distinct import (
@@ -15,64 +15,17 @@ from fpstreams.engine.runtime._distinct import (
 )
 
 
-_BUILTIN_TYPE = type
-_CANONICAL_COLLECTOR_ACCESS = (
-    ("__getattribute__", object.__getattribute__),
-    *(
-        (name, Collector.__dict__[name])
-        for name in ("initializer", "step", "done", "_lifecycle_revision")
-    ),
-)
-
-
-def _collector_lifecycle_is_static(collector: Collector[Any, Any, Any]) -> bool:
-    """Cache only inherited slot reads; dynamic getters use the collector program."""
-    owner = _BUILTIN_TYPE(collector)
-    if _BUILTIN_TYPE(owner) is not _BUILTIN_TYPE:
-        return False
-    lineage = owner.__mro__
-    if any(_BUILTIN_TYPE(base) is not _BUILTIN_TYPE for base in lineage):
-        return False
-    for name, expected in _CANONICAL_COLLECTOR_ACCESS:
-        for base in lineage:
-            namespace = base.__dict__
-            if name in namespace:
-                if namespace[name] is not expected:
-                    return False
-                break
-        else:
-            return False
-    return True
-
-
-def _single_collector_lifecycle(
-    collector: Collector[Any, Any, Any],
-) -> tuple[
-    int,
-    Callable[[], Any],
-    Callable[[Any, Any], Any],
-    Callable[[Any], bool],
-]:
-    """Capture one coherent lifecycle generation after an observed replacement."""
-    while True:
-        revision = collector._lifecycle_revision
-        initializer = collector.initializer
-        step = collector.step
-        done = collector.done
-        if collector._lifecycle_revision == revision:
-            return revision, initializer, step, done
-
-
-def _execute_single_collector_group(  # noqa: C901 - lifecycle mutation boundaries stay inline
+def _execute_single_collector_group(
     values: Iterator[Any],
     node: GroupAggregatePhysicalNode,
-    execution_unsafe: Callable[[], bool],
 ) -> Iterator[dict[str, Any]]:
-    """Group one arbitrary collector without allocating one-element program states."""
+    """Group one collector without one-element program states."""
     program = node.aggregations.collectors
     collector = program.layout.collectors[0]
     output_name = program.layout.names[0]
-    revision, initializer, step, done = _single_collector_lifecycle(collector)
+    initializer = collector.initializer
+    step = collector.step
+    done = collector.done
     groups: dict[Any, list[Any]] = {}
     multiple = len(node.keys) > 1
     iterator = iter(values)
@@ -85,46 +38,14 @@ def _execute_single_collector_group(  # noqa: C901 - lifecycle mutation boundari
                 entry = dict_get(groups, key, None)
             except TypeError:
                 reraise_key_type_error(key, "group_by keys must be hashable")
-            live_revision = collector._lifecycle_revision
-            if live_revision != revision:
-                revision, initializer, step, done = _single_collector_lifecycle(
-                    collector
-                )
             if entry is None:
                 state = initializer()
-                live_revision = collector._lifecycle_revision
-                if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(
-                        collector
-                    )
                 entry = [key, state, done(state) if done is not _never_done else False]
                 del state
-                live_revision = collector._lifecycle_revision
-                if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(
-                        collector
-                    )
                 dict_set(groups, key, entry)
-                live_revision = collector._lifecycle_revision
-                if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(
-                        collector
-                    )
-            if done is not _never_done:
-                if entry[2]:
-                    continue
-                # Truth testing can replace the step needed for this same row.
-                live_revision = collector._lifecycle_revision
-                if live_revision != revision:
-                    revision, initializer, step, done = _single_collector_lifecycle(
-                        collector
-                    )
+            if done is not _never_done and entry[2]:
+                continue
             entry[1] = step(entry[1], row)
-            live_revision = collector._lifecycle_revision
-            if live_revision != revision:
-                revision, initializer, step, done = _single_collector_lifecycle(
-                    collector
-                )
             if done is not _never_done:
                 entry[2] = done(entry[1])
     except BaseException as error:
@@ -156,14 +77,14 @@ def execute_collector_group(
     node: GroupAggregatePhysicalNode,
     execution_unsafe: Callable[[], bool],
 ) -> Iterator[dict[str, Any]]:
-    """Run live collector lifecycles while retaining compact first-seen group state."""
+    """Run collector lifecycles with compact first-seen group state."""
     program = node.aggregations.collectors
     if (
         program.single
         and not execution_unsafe()
-        and _collector_lifecycle_is_static(program.layout.collectors[0])
+        and type(program.layout.collectors[0]) in {Collector, Aggregator}
     ):
-        yield from _execute_single_collector_group(values, node, execution_unsafe)
+        yield from _execute_single_collector_group(values, node)
         return
     groups: dict[Any, tuple[Any, Any]] = {}
     multiple = len(node.keys) > 1

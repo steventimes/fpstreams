@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import builtins
 from collections.abc import Callable, Iterator
 from typing import Any, cast
 
@@ -28,6 +29,7 @@ _BUILTIN_TUPLE: type[tuple[Any, ...]] = tuple
 _BUILTIN_TYPE: Callable[[Any], type[Any]] = type
 _BUILTIN_VALUE_ERROR: type[ValueError] = ValueError
 _BUILTIN_LEN: Callable[[Any], int] = len
+_BUILTIN_ANY = builtins.any
 _NATIVE_UNIQUE_MIN_ROWS = 4_096
 _RANGE_UNIQUE_MIN_ROWS = 4_096
 _NATIVE_UNIQUE_PREFIX_SAMPLE = 128
@@ -37,9 +39,7 @@ _UNIQUE_SAMPLE_REJECT = 0
 _UNIQUE_SAMPLE_BASELINE = 1
 _UNIQUE_SAMPLE_CACHED = 2
 _UNIQUE_SAMPLE_IDENTITY_CACHED = 3
-_UNIQUE_LOW_CARDINALITY_SAMPLES = frozenset(
-    {_UNIQUE_SAMPLE_CACHED, _UNIQUE_SAMPLE_IDENTITY_CACHED}
-)
+_UNIQUE_LOW_CARDINALITY_SAMPLES = frozenset({_UNIQUE_SAMPLE_CACHED, _UNIQUE_SAMPLE_IDENTITY_CACHED})
 _MISSING = object()
 _LIST_ITERATOR_TYPE = _BUILTIN_TYPE(iter([]))
 _TUPLE_ITERATOR_TYPE = _BUILTIN_TYPE(iter(()))
@@ -125,23 +125,15 @@ def _seeded_unique_suffix(
     """Resume canonical keyless uniqueness inside a PEP 479 generator boundary."""
     unhashable: list[Any] = []
     for item in iterator:
-        wrapped = (
-            item
-            if type(item) is int or type(item) is str
-            else _sync_ops._UniqueKey(item)
-        )
+        wrapped = item if type(item) is int or type(item) is str else _sync_ops._UniqueKey(item)
         try:
             if wrapped in hashable:
                 continue
         except _sync_ops._UniqueHashFailure:
             is_hashable = False
         else:
-            if unhashable:
-                live_any = cast(
-                    Callable[[object], bool], _resolved_unique_binding("any")
-                )
-                if live_any(seen == item for seen in unhashable):
-                    continue
+            if unhashable and _BUILTIN_ANY(seen == item for seen in unhashable):
+                continue
             try:
                 hashable.add(wrapped)
             except _sync_ops._UniqueHashFailure:
@@ -151,9 +143,8 @@ def _seeded_unique_suffix(
         if is_hashable:
             hashable_order.append(item)
         else:
-            live_any = cast(Callable[[object], bool], _resolved_unique_binding("any"))
-            if live_any(item == seen for seen in unhashable) or (
-                hashable_order and live_any(item == seen for seen in hashable_order)
+            if _BUILTIN_ANY(item == seen for seen in unhashable) or (
+                hashable_order and _BUILTIN_ANY(item == seen for seen in hashable_order)
             ):
                 continue
             unhashable.append(item)
@@ -249,8 +240,7 @@ def _native_unique_payload_is_eligible(payload: Any) -> bool:
         return False
     decision = payload.native_decision
     return decision is not None and (
-        decision.engine == "native"
-        or decision.reason == _AUTO_I64_EXTERNAL_IDENTITY_REASON
+        decision.engine == "native" or decision.reason == _AUTO_I64_EXTERNAL_IDENTITY_REASON
     )
 
 
@@ -290,9 +280,7 @@ def _load_native_unique_endpoints() -> (
     raw_identity = getattr(_native, "unique_i64_exact_prefix_identity_cached", None)
     return (
         cast(_NativeUniqueEndpoint, raw_baseline),
-        cast(
-            _NativeUniqueEndpoint | None, raw_cached if callable(raw_cached) else None
-        ),
+        cast(_NativeUniqueEndpoint | None, raw_cached if callable(raw_cached) else None),
         cast(
             _NativeUniqueEndpoint | None,
             raw_identity if callable(raw_identity) else None,
@@ -312,7 +300,7 @@ def try_direct_unique_list(
     unique_plan = _single_keyless_unique(physical, pipeline)
     if unique_plan is None:
         return False, None
-    operations, operation = unique_plan
+    operations, _operation = unique_plan
     payload = physical.backend_payload
     retained = pipeline.source.retained_sequence()
     range_result = _try_range_unique(retained, physical, pipeline)
@@ -339,20 +327,17 @@ def try_direct_unique_list(
         active_error: BaseException | None = None
         try:
             sample = _sample_exact_i64(source_values)
-            endpoint, endpoint_name = _select_unique_endpoint(
+            endpoint, _endpoint_name = _select_unique_endpoint(
                 sample,
                 baseline_endpoint,
                 cached_endpoint,
                 identity_endpoint,
             )
-            if (
-                sample == _UNIQUE_SAMPLE_REJECT
-                or _BUILTIN_TYPE(source_iterator)
-                not in (_LIST_ITERATOR_TYPE, _TUPLE_ITERATOR_TYPE)
+            if sample == _UNIQUE_SAMPLE_REJECT or _BUILTIN_TYPE(source_iterator) not in (
+                _LIST_ITERATOR_TYPE,
+                _TUPLE_ITERATOR_TYPE,
             ):
-                with open_operations(
-                    source_iterator, operations, runtime=runtime
-                ) as iterator:
+                with open_operations(source_iterator, operations, runtime=runtime) as iterator:
                     output.extend(iterator)
                 return True, output
 
@@ -361,9 +346,7 @@ def try_direct_unique_list(
                 # A native decline is guaranteed to happen before consuming the exact
                 # iterator.  Reuse the source we already opened so free-threaded builds and
                 # optional older endpoints do not invoke a reiterable source factory twice.
-                with open_operations(
-                    source_iterator, operations, runtime=runtime
-                ) as iterator:
+                with open_operations(source_iterator, operations, runtime=runtime) as iterator:
                     output.extend(iterator)
                 _record_direct_strategy(
                     physical,

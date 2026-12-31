@@ -41,8 +41,10 @@ class ExecutionReport:
     """Sanitized plan and query-owned resource metrics for one terminal call.
 
     Task counts cover only asyncio tasks owned by ``QueryRuntime``. File counts
-    cover only SpillStore handles, and spill bytes are cumulative framed payload
-    bytes written rather than current disk usage.
+    cover SpillStore handles. ``spill_bytes_written`` counts cumulative bytes
+    recorded by framed spill writers; it excludes SQLite writes and is not
+    physical disk I/O. Retained-byte metrics track current and peak query-owned
+    temporary-file accounting, including ExactDiskSet database files.
 
     ``run_with_report()`` retains the first 64 plan and route observations in
     ``events`` and sets ``events_truncated`` if further observations occur.
@@ -57,6 +59,16 @@ class ExecutionReport:
     peak_owned_async_tasks: int
     peak_spill_files: int
     spill_bytes_written: int
+    retained_spill_bytes: int
+    peak_retained_spill_bytes: int
+    working_memory_environment_source: str
+    observed_physical_available_bytes: int
+    observed_address_space_available_bytes: int
+    observed_process_rss_bytes: int
+    working_memory_ceiling_bytes: int
+    working_memory_headroom_bytes: int
+    peak_working_memory_reserved_bytes: int
+    peak_reclaimable_working_memory_bytes: int
     events: tuple[ExecutionEvent, ...] = ()
     events_truncated: bool = False
 
@@ -67,7 +79,7 @@ class ExecutionReport:
         Export does not rerun a query, read source data, or send telemetry.
         """
         return {
-            "schema_version": 1,
+            "schema_version": 3,
             "kind": "fpstreams.execution_report",
             "terminal": self.terminal,
             "requested_engine": self.requested_engine,
@@ -78,11 +90,32 @@ class ExecutionReport:
             "peak_owned_async_tasks": self.peak_owned_async_tasks,
             "peak_spill_files": self.peak_spill_files,
             "spill_bytes_written": self.spill_bytes_written,
+            "retained_spill_bytes": self.retained_spill_bytes,
+            "peak_retained_spill_bytes": self.peak_retained_spill_bytes,
+            "working_memory_environment_source": self.working_memory_environment_source,
+            "observed_physical_available_bytes": self.observed_physical_available_bytes,
+            "observed_address_space_available_bytes": self.observed_address_space_available_bytes,
+            "observed_process_rss_bytes": self.observed_process_rss_bytes,
+            "working_memory_ceiling_bytes": self.working_memory_ceiling_bytes,
+            "working_memory_headroom_bytes": self.working_memory_headroom_bytes,
+            "peak_working_memory_reserved_bytes": self.peak_working_memory_reserved_bytes,
+            "peak_reclaimable_working_memory_bytes": self.peak_reclaimable_working_memory_bytes,
             "metric_units": {
                 "elapsed_ns": "nanoseconds",
                 "peak_owned_async_tasks": "count",
                 "peak_spill_files": "count",
-                "spill_bytes_written": "bytes",
+                "spill_bytes_written": "bytes; cumulative bytes recorded by framed spill writers",
+                "retained_spill_bytes": "bytes; current query-owned temporary-file accounting",
+                "peak_retained_spill_bytes": (
+                    "bytes; high-water query-owned temporary-file accounting"
+                ),
+                "observed_physical_available_bytes": "bytes; zero means unavailable",
+                "observed_address_space_available_bytes": "bytes; zero means unavailable",
+                "observed_process_rss_bytes": "bytes; zero means unavailable",
+                "working_memory_ceiling_bytes": "estimated bytes",
+                "working_memory_headroom_bytes": "estimated bytes",
+                "peak_working_memory_reserved_bytes": "estimated bytes",
+                "peak_reclaimable_working_memory_bytes": "estimated bytes",
             },
             "resource_scope": "query_owned",
             "events": [event.to_dict() for event in self.events],
@@ -109,13 +142,23 @@ class _ExecutionRecorder:
         "_events",
         "_events_truncated",
         "_has_plan",
+        "_observed_address_space_available_bytes",
+        "_observed_physical_available_bytes",
+        "_observed_process_rss_bytes",
         "_peak_owned_async_tasks",
+        "_peak_reclaimable_working_memory_bytes",
+        "_peak_retained_spill_bytes",
         "_peak_spill_files",
+        "_peak_working_memory_reserved_bytes",
         "_primary_plan_identity",
         "_reason",
         "_requested_engine",
+        "_retained_spill_bytes",
         "_spill_bytes_written",
         "_strategy",
+        "_working_memory_ceiling_bytes",
+        "_working_memory_environment_source",
+        "_working_memory_headroom_bytes",
         "terminal",
     )
 
@@ -133,7 +176,17 @@ class _ExecutionRecorder:
         self._primary_plan_identity: int | None = None
         self._peak_owned_async_tasks = 0
         self._peak_spill_files = 0
+        self._working_memory_ceiling_bytes = 0
+        self._working_memory_environment_source = "unknown"
+        self._observed_physical_available_bytes = 0
+        self._observed_address_space_available_bytes = 0
+        self._observed_process_rss_bytes = 0
+        self._working_memory_headroom_bytes = 0
+        self._peak_working_memory_reserved_bytes = 0
+        self._peak_reclaimable_working_memory_bytes = 0
         self._spill_bytes_written = 0
+        self._retained_spill_bytes = 0
+        self._peak_retained_spill_bytes = 0
 
     def record_sync_plan(self, physical: Any) -> None:
         """Observe a selected synchronous plan while preserving the outer decision."""
@@ -188,9 +241,7 @@ class _ExecutionRecorder:
                 kind="strategy",
             )
             return
-        self._record_event(
-            "strategy", str(physical.decision.selected_engine), strategy, reason
-        )
+        self._record_event("strategy", str(physical.decision.selected_engine), strategy, reason)
         if self._primary_plan_identity == id(physical):
             self._strategy = strategy
             self._reason = reason
@@ -245,6 +296,29 @@ class _ExecutionRecorder:
             int(metrics.high_water_open_files),
         )
         self._spill_bytes_written += int(metrics.spill_bytes)
+        self._retained_spill_bytes = int(metrics.retained_spill_bytes)
+        self._peak_retained_spill_bytes = max(
+            self._peak_retained_spill_bytes,
+            int(metrics.peak_retained_spill_bytes),
+        )
+        self._working_memory_environment_source = str(metrics.memory_environment_source)
+        self._observed_physical_available_bytes = int(metrics.memory_physical_available_bytes)
+        self._observed_address_space_available_bytes = int(
+            metrics.memory_address_space_available_bytes
+        )
+        self._observed_process_rss_bytes = int(metrics.memory_process_rss_bytes)
+        self._working_memory_ceiling_bytes = max(
+            self._working_memory_ceiling_bytes, int(metrics.memory_ceiling_bytes)
+        )
+        self._working_memory_headroom_bytes = int(metrics.memory_headroom_bytes)
+        self._peak_working_memory_reserved_bytes = max(
+            self._peak_working_memory_reserved_bytes,
+            int(metrics.memory_peak_reserved_bytes),
+        )
+        self._peak_reclaimable_working_memory_bytes = max(
+            self._peak_reclaimable_working_memory_bytes,
+            int(metrics.memory_peak_reclaimable_bytes),
+        )
 
     def finish(self, value: T, elapsed_ns: int) -> ExecutionResult[T]:
         """Freeze the successful execution after all runtime cleanup has completed."""
@@ -286,6 +360,16 @@ class _ExecutionRecorder:
                 peak_owned_async_tasks=self._peak_owned_async_tasks,
                 peak_spill_files=self._peak_spill_files,
                 spill_bytes_written=self._spill_bytes_written,
+                retained_spill_bytes=self._retained_spill_bytes,
+                peak_retained_spill_bytes=self._peak_retained_spill_bytes,
+                working_memory_environment_source=self._working_memory_environment_source,
+                observed_physical_available_bytes=self._observed_physical_available_bytes,
+                observed_address_space_available_bytes=self._observed_address_space_available_bytes,
+                observed_process_rss_bytes=self._observed_process_rss_bytes,
+                working_memory_ceiling_bytes=self._working_memory_ceiling_bytes,
+                working_memory_headroom_bytes=self._working_memory_headroom_bytes,
+                peak_working_memory_reserved_bytes=self._peak_working_memory_reserved_bytes,
+                peak_reclaimable_working_memory_bytes=self._peak_reclaimable_working_memory_bytes,
                 events=tuple(self._events),
                 events_truncated=self._events_truncated,
             ),

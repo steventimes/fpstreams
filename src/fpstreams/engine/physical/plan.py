@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from fpstreams.core.expressions.program import ExprProgram
 from fpstreams.core.expressions.lowering import LoweredExpression
+from fpstreams.core.expressions.program import ExprProgram
 from fpstreams.engine.physical.compiled import ProgramFingerprint
 from fpstreams.engine.planning.backends.arrow import ArrowPrefixPlan
 from fpstreams.engine.planning.backends.native import EngineDecision
@@ -20,6 +20,7 @@ from fpstreams.engine.planning.model.sync import (
     ParallelSettings,
     SortOp,
 )
+from fpstreams.engine.runtime.limits import QueryLimits
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,12 +49,9 @@ class CompiledExpressionPhysicalNode(PhysicalNode):
 
 
 class SortStrategy(StrEnum):
-    """The source-safe execution strategy chosen for one sort node."""
+    """The execution strategy whose memory capacity is resolved at runtime."""
 
-    IN_MEMORY = "in_memory"
-    ARROW_STABLE = "arrow_stable"
-    CACHED_EXTERNAL_MERGE = "cached_external_merge"
-    OPAQUE_CALLBACK = "opaque_callback"
+    ADAPTIVE = "adaptive"
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,3 +97,4 @@ class PhysicalPlan:
     cache_hit: bool = False
     cacheable: bool = False
     cache_reason: str = "not evaluated"
+    limits: QueryLimits = field(default_factory=QueryLimits)

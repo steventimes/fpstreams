@@ -89,6 +89,7 @@ from fpstreams.engine.planning.model.sync import (
     ZipLongestOp,
     ZipOp,
 )
+from fpstreams.engine.runtime.limits import QueryLimits
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 
 T = TypeVar("T")
@@ -117,11 +118,7 @@ def _parallel_settings(
             raise TypeError("executor must be a concurrent.futures.Executor")
         if workers is not None:
             raise ValueError("workers cannot be supplied with executor")
-    buffer = (
-        2 * (workers or (os.cpu_count() or 1))
-        if buffer is None
-        else operator.index(buffer)
-    )
+    buffer = 2 * (workers or (os.cpu_count() or 1)) if buffer is None else operator.index(buffer)
     if buffer < 1:
         raise ValueError("buffer must be at least 1")
     return ParallelSettings(workers, backend, ordered, buffer, executor)
@@ -234,9 +231,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
     def _uncompiled_python_identity_pipeline(self, query: Query) -> Pipeline | None:
         """Expose an operation-free auto/Python source without selecting a backend."""
         logical = query.logical
-        if logical.engine not in {"auto", "python"} or not isinstance(
-            logical.root, SourceNode
-        ):
+        if logical.engine not in {"auto", "python"} or not isinstance(logical.root, SourceNode):
             return None
         return linear_pipeline(logical)
 
@@ -653,13 +648,14 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         buffer_size: int | None = None,
         tempdir: str | os.PathLike[str] | None = None,
     ) -> Flow[T]:
-        """Sort items by a selector, optionally using bounded external storage.
+        """Sort items by a selector with automatic memory-bounded spilling.
 
         Args:
             selector: Callable, field name, index, path, or expression producing comparison keys.
             reverse: Emit items in descending selected-key order when true.
-            buffer_size: Items per sorted in-memory run; `None` performs one in-memory sort.
-            tempdir: Directory for temporary run files when `buffer_size` is set.
+            buffer_size: Optional maximum items in each run. The runtime may spill sooner
+                when the estimated working-memory budget is reached.
+            tempdir: Directory for temporary run files when spilling is required.
 
         Returns:
             A flow that emits every source item ordered by its selected value.
@@ -679,13 +675,14 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         buffer_size: int | None = None,
         tempdir: str | os.PathLike[str] | None = None,
     ) -> Flow[T]:
-        """Sort the flow, optionally using bounded external runs.
+        """Sort the flow in memory when it fits, otherwise using stable external runs.
 
         Args:
             key: Optional callable used to derive each item's comparison key.
             reverse: Emit items in descending comparison order when true.
-            buffer_size: Items per sorted in-memory run; `None` performs one in-memory sort.
-            tempdir: Directory for temporary run files when `buffer_size` is set.
+            buffer_size: Optional maximum items per run. The automatic working-memory budget
+                can make runs smaller.
+            tempdir: Directory for temporary run files when spilling is required.
 
         Returns:
             A flow that globally orders the source by `key` or by the items themselves.
@@ -700,7 +697,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
                 reverse,
                 buffer_size,
                 tempdir,
-                "external_sort" if buffer_size is not None else "sort",
+                "sort",
             )
         )
 
@@ -712,7 +709,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         buffer_size: int = 100_000,
         tempdir: str | os.PathLike[str] | None = None,
     ) -> Flow[T]:
-        """Sort with a bounded in-memory buffer and temporary files.
+        """Sort with an explicit per-run item ceiling and automatic spilling.
 
         Sorted runs are written to temporary files and merged lazily, keeping peak in-memory
         items bounded.
@@ -720,7 +717,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         Args:
             key: Optional callable used to derive each item's comparison key.
             reverse: Emit items in descending comparison order when true.
-            buffer_size: Maximum items sorted in memory for each temporary run.
+            buffer_size: Maximum items sorted in each run; memory pressure may reduce it.
             tempdir: Directory in which temporary sorted runs are created.
 
         Returns:
@@ -741,7 +738,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         buffer_size: int = 100_000,
         tempdir: str | os.PathLike[str] | None = None,
     ) -> Flow[T]:
-        """Sort by a selector using bounded memory and temporary files.
+        """Sort by a selector with an explicit per-run item ceiling.
 
         Sorted runs are written to temporary files and merged lazily, keeping peak in-memory
         items bounded.
@@ -749,7 +746,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         Args:
             selector: Callable, field name, index, path, or expression producing comparison keys.
             reverse: Emit items in descending selected-key order when true.
-            buffer_size: Maximum items sorted in memory for each temporary run.
+            buffer_size: Maximum items sorted in each run; memory pressure may reduce it.
             tempdir: Directory in which temporary sorted runs are created.
 
         Returns:
@@ -783,9 +780,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
 
     batch = chunk
 
-    def map_batches(
-        self, function: Callable[[tuple[T, ...]], R], *, size: int
-    ) -> Flow[R]:
+    def map_batches(self, function: Callable[[tuple[T, ...]], R], *, size: int) -> Flow[R]:
         """Apply function to consecutive tuples and emit one result per batch.
 
         Batches are created lazily and include a shorter final batch. Empty input does not
@@ -870,16 +865,12 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
             state.size += item_size
             return output is None or downstream.push(output)
 
-        def finish(
-            state: _BatchState[T], downstream: Downstream[tuple[T, ...]]
-        ) -> None:
+        def finish(state: _BatchState[T], downstream: Downstream[tuple[T, ...]]) -> None:
             """Emit the final non-empty size-constrained batch."""
             if state.items:
                 downstream.push(tuple(state.items))
 
-        return self.gather(
-            Gatherer(lambda: _BatchState([]), integrate, finish, greedy=True)
-        )
+        return self.gather(Gatherer(lambda: _BatchState([]), integrate, finish, greedy=True))
 
     constrained_batches = batch_by_size
 
@@ -1031,9 +1022,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         """
         return self._append(IntersperseOp(separator))
 
-    def merge_sorted(
-        self, other: Iterable[T] | Flow[T], *, key: Selector | None = None
-    ) -> Flow[T]:
+    def merge_sorted(self, other: Iterable[T] | Flow[T], *, key: Selector | None = None) -> Flow[T]:
         """Stably merge two ascending inputs, returning the original objects.
 
         Keys must have one fixed exact builtin int, str, bytes, or flat tuple shape.
@@ -1071,13 +1060,9 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         Returns:
             A flow that drains this source and then each additional iterable in order.
         """
-        return self._append(
-            ConcatOp(tuple(Source.from_iterable(other) for other in others))
-        )
+        return self._append(ConcatOp(tuple(Source.from_iterable(other) for other in others)))
 
-    def cross(
-        self, other: Iterable[U], *, max_right: int | None = None
-    ) -> Flow[tuple[T, U]]:
+    def cross(self, other: Iterable[U], *, max_right: int | None = None) -> Flow[tuple[T, U]]:
         """Buffer another iterable once and emit a left-major Cartesian product.
 
         If the right source is empty, stop after the first left item and close
@@ -1130,9 +1115,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         advance = rolling_statistics_step(size, selector, ddof)
 
         def gatherer(use_native: bool) -> Gatherer[Any, Any, Any]:
-            def integrate(
-                state: _FoldState[Any], item: T, downstream: Downstream[Any]
-            ) -> bool:
+            def integrate(state: _FoldState[Any], item: T, downstream: Downstream[Any]) -> bool:
                 state.value, output = advance(state.value, item, use_native=use_native)
                 return downstream.push(output)
 
@@ -1179,9 +1162,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
             state.value, output = function(state.value, item)
             return downstream.push(output)
 
-        return self.gather(
-            Gatherer(lambda: _FoldState(initial), integrate, greedy=True)
-        )
+        return self.gather(Gatherer(lambda: _FoldState(initial), integrate, greedy=True))
 
     def scan_right(
         self,
@@ -1249,9 +1230,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         if not callable(function):
             raise TypeError("function must be callable")
 
-        def integrate(
-            state: _FoldState[R], item: T, _downstream: Downstream[R]
-        ) -> bool:
+        def integrate(state: _FoldState[R], item: T, _downstream: Downstream[R]) -> bool:
             """Replace the accumulator with `function(state.value, item)` without emitting."""
             state.value = function(state.value, item)
             return True
@@ -1384,6 +1363,14 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
             raise ValueError("engine must be 'auto', 'python', or 'native'")
         return self._from_logical(self._logical_plan.with_engine(engine))
 
+    def with_limits(self, limits: QueryLimits) -> Flow[T]:
+        """Set task, file, and optional working-memory ceilings for this query.
+
+        The working-memory value caps engine-managed estimated state. When omitted,
+        execution selects a finite budget from current process and OS headroom.
+        """
+        return self._from_logical(self._logical_plan.with_limits(limits))
+
     def explain(self, terminal: TerminalName = "iterate") -> PlanExplanation:
         """Describe engine selection, stages, and fused operations without executing.
 
@@ -1413,9 +1400,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         # adapter only at this API boundary so neither module can observe the other
         # while it is still being initialized.
         pairs_type = cast(Any, import_module(".pairs", __package__)).Pairs
-        return cast(
-            fpstreams.Pairs[Any, Any], pairs_type(cast(Flow[tuple[Any, Any]], self))
-        )
+        return cast(fpstreams.Pairs[Any, Any], pairs_type(cast(Flow[tuple[Any, Any]], self)))
 
     def rows(self) -> fpstreams.Rows[T]:
         """View this flow as a lazy record pipeline without inspecting its items.
@@ -1427,9 +1412,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
 
         return Rows(self)
 
-    def select(
-        self, *selectors: str | int, **named: Selector
-    ) -> fpstreams.Rows[dict[str, Any]]:
+    def select(self, *selectors: str | int, **named: Selector) -> fpstreams.Rows[dict[str, Any]]:
         """Project record fields through a lazy Rows view of this flow."""
         return self.rows().select(*selectors, **named)
 
@@ -1467,9 +1450,7 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         """Expand one selected iterable through a lazy Rows view."""
         return self.rows().explode(selector, into=into, outer=outer)
 
-    def unnest(
-        self, column: str, *, prefix: str = ""
-    ) -> fpstreams.Rows[dict[str, Any]]:
+    def unnest(self, column: str, *, prefix: str = "") -> fpstreams.Rows[dict[str, Any]]:
         """Promote fields from one nested record through a lazy Rows view."""
         return self.rows().unnest(column, prefix=prefix)
 
@@ -1603,12 +1584,15 @@ class Flow(FlowTerminalsMixin[T], Generic[T]):
         """Yield one pipeline iterator and close it when the context exits."""
         from fpstreams.engine.execution.pipelines.physical import execute_physical
         from fpstreams.engine.planning.compilation.compiler import compile_iteration
+        from fpstreams.engine.runtime.memory import query_memory_scope
+        from fpstreams.engine.runtime.ownership.query import QueryRuntime
         from fpstreams.engine.runtime.report import _record_sync_plan
 
         physical = compile_iteration(self._query("iterate"))
         _record_sync_plan(physical)
-        iterator = execute_physical(physical)
-        with closing_iterators((iterator,)):
+        runtime = QueryRuntime(physical.limits)
+        iterator = execute_physical(physical, runtime)
+        with query_memory_scope(runtime.memory), closing_iterators((iterator,)):
             yield iterator
 
     def _consume(self, consumer: Callable[[Iterator[T]], R]) -> R:
@@ -1631,15 +1615,11 @@ class _FlowFactory:
 
     __slots__ = ()
 
-    def _from_loaded_tabular_type(
-        self, source: Any, module_root: str
-    ) -> Flow[Any] | None:
+    def _from_loaded_tabular_type(self, source: Any, module_root: str) -> Flow[Any] | None:
         """Use a vendor adapter only after confirming the genuine loaded runtime type."""
         if module_root == "polars":
             polars = cast(Any, sys.modules.get("polars"))
-            if polars is not None and isinstance(
-                source, (polars.DataFrame, polars.LazyFrame)
-            ):
+            if polars is not None and isinstance(source, (polars.DataFrame, polars.LazyFrame)):
                 return self.from_polars(source)
         elif module_root == "pyarrow":
             pyarrow = cast(Any, sys.modules.get("pyarrow"))
@@ -1718,9 +1698,7 @@ class _FlowFactory:
             return self.from_dataframe(source)
         return Flow(source)
 
-    def from_arrow(
-        self, source: Any, *, batch_size: int = 65_536
-    ) -> Flow[dict[str, Any]]:
+    def from_arrow(self, source: Any, *, batch_size: int = 65_536) -> Flow[dict[str, Any]]:
         """Adapt Arrow data through the established Rows source implementation."""
         from fpstreams.data.tabular.rows import Rows
 

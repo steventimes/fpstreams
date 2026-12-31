@@ -69,7 +69,7 @@ approved keys. The left join preserves every source row. The original `name`
 remains available, and a key without an approved mapping keeps that value in
 `clean_name`. Choose a normalization rule that fits the identifiers in your data.
 
-## Select records by version (2.4.0) {#select-records-by-version-unreleased}
+## Select records by version {#select-records-by-version}
 
 `agg.max_by` retains the whole record with the largest selected key. This lets
 you resolve a finite batch of out-of-order updates without collecting and
@@ -104,7 +104,7 @@ along with its group index; sorted grouping retains the current group plus
 lookahead. This computes a batch result. Persisting a change log and reconciling
 partial updates require application-specific storage and merge rules.
 
-## Rank records within each group (2.4.0) {#rank-records-within-each-group-unreleased}
+## Rank records within each group {#rank-records-within-each-group}
 
 Use `agg.top` or `agg.bottom` when each group needs several ranked records.
 The aggregator retains up to the requested number instead of collecting the
@@ -136,9 +136,7 @@ the existing serialized-record contract. The heap takes O(log K) comparisons
 per item and final ordering takes O(K log K). A single winner can use
 `agg.min_by` or `agg.max_by`.
 
-Bounded state does not guarantee lower latency or allocation for small groups.
-Collecting a small group and ranking it with Python's standard library can be
-faster. Measure the full query when choosing between those approaches.
+For a small group, collecting and ranking with Python's standard library may be simpler. Compare the complete query when that trade-off matters.
 
 ## Feed normalized records without another list
 
@@ -189,7 +187,7 @@ deduplication dictionary, or sorting step still has its own cost. Hash grouping
 keeps state for every distinct team. A retained dict list may qualify for a
 native route that a generator does not; measure both shapes before choosing.
 
-## Compose a weighted collector (2.4.0) {#compose-a-weighted-collector-unreleased}
+## Compose a weighted collector {#compose-a-weighted-collector}
 
 Use the existing collector combinators when a metric needs its own filter and
 finisher. Named aggregation now accepts these collectors directly, so the same
@@ -274,7 +272,7 @@ speed observations use observed time, and rates per 90 minutes use the minutes
 for which the event count is known. Repeated matches contribute at their stated
 grain. A weighted mean of match-level percentiles is not a pooled percentile.
 
-## Exact grouped percentiles (2.4.0) {#exact-grouped-percentiles-unreleased}
+## Exact grouped percentiles {#exact-grouped-percentiles}
 
 Compose a collector when a finite set of speed observations needs several
 percentiles. This example computes unweighted p50 and p90 values using the
@@ -373,7 +371,7 @@ recovery checkpoints, manage those task boundaries in the application. Retrying
 a failed atomic write and retrying an already committed append have different
 duplicate-record consequences.
 
-## Resume file partitions (2.4.0) {#resume-file-partitions-unreleased}
+## Resume file partitions {#resume-file-partitions}
 
 For a collection of stable JSONL files, checkpoint each partition separately.
 The callback writes one result file; later stages receive its path instead of
@@ -454,7 +452,7 @@ callback side effects need their own idempotency. Arbitrary iterators are not
 replayed. Use a separate application transaction when multiple partition
 outputs must become visible together.
 
-## Rolling numerical statistics (2.5.0)
+## Rolling numerical statistics
 
 Use `rolling_statistics` for a mean and variance over the most recent input
 items without rebuilding an entire window for every result:

@@ -3,7 +3,7 @@
 use pyo3::prelude::*;
 
 #[cfg(not(Py_GIL_DISABLED))]
-use pyo3::{ ffi, types::PyTuple };
+use pyo3::{ffi, types::PyTuple};
 
 /// Assemble private, equal-length exact-list columns into exact dictionaries.
 ///
@@ -13,7 +13,7 @@ use pyo3::{ ffi, types::PyTuple };
 #[pyfunction]
 pub(crate) fn records_from_exact_columns(
     names: &Bound<'_, PyAny>,
-    columns: &Bound<'_, PyAny>
+    columns: &Bound<'_, PyAny>,
 ) -> PyResult<Option<Py<PyAny>>> {
     #[cfg(Py_GIL_DISABLED)]
     {
@@ -35,11 +35,9 @@ pub(crate) fn records_from_exact_columns(
         }
 
         let mut fields = Vec::new();
-        fields
-            .try_reserve_exact(field_count)
-            .map_err(|_| {
-                pyo3::exceptions::PyMemoryError::new_err("native record assembly allocation failed")
-            })?;
+        fields.try_reserve_exact(field_count).map_err(|_| {
+            pyo3::exceptions::PyMemoryError::new_err("native record assembly allocation failed")
+        })?;
         let mut row_count: Option<ffi::Py_ssize_t> = None;
         for index in 0..field_count {
             let index = index as ffi::Py_ssize_t;
@@ -49,9 +47,8 @@ pub(crate) fn records_from_exact_columns(
             if name.is_null() || column.is_null() {
                 return Err(PyErr::fetch(names.py()));
             }
-            if
-                (unsafe { ffi::PyUnicode_CheckExact(name) }) == 0 ||
-                (unsafe { ffi::PyList_CheckExact(column) }) == 0
+            if (unsafe { ffi::PyUnicode_CheckExact(name) }) == 0
+                || (unsafe { ffi::PyList_CheckExact(column) }) == 0
             {
                 return Ok(None);
             }
@@ -93,7 +90,8 @@ pub(crate) fn records_from_exact_columns(
             }
             // SAFETY: row_index names a null slot in this new list. Stable-ABI PyList_SetItem
             // steals record on both success and failure.
-            if (unsafe { ffi::PyList_SetItem(output.as_ptr(), row_index, record.into_ptr()) }) != 0 {
+            if (unsafe { ffi::PyList_SetItem(output.as_ptr(), row_index, record.into_ptr()) }) != 0
+            {
                 return Err(PyErr::fetch(py));
             }
         }
@@ -105,7 +103,7 @@ pub(crate) fn records_from_exact_columns(
 #[cfg(all(test, not(Py_GIL_DISABLED)))]
 mod tests {
     use super::*;
-    use pyo3::types::{ PyDict, PyDictMethods, PyList, PyListMethods, PyTuple };
+    use pyo3::types::{PyDict, PyDictMethods, PyList, PyListMethods, PyTuple};
 
     #[test]
     fn exact_columns_build_fresh_ordered_records() {
@@ -123,11 +121,40 @@ mod tests {
             assert_eq!(output.len(), 2);
             let first = output.get_item(0).unwrap().cast_into::<PyDict>().unwrap();
             let second = output.get_item(1).unwrap().cast_into::<PyDict>().unwrap();
-            assert_eq!(first.get_item("key").unwrap().unwrap().extract::<i64>().unwrap(), 1);
-            assert_eq!(first.get_item("value").unwrap().unwrap().extract::<String>().unwrap(), "a");
-            assert_eq!(second.get_item("key").unwrap().unwrap().extract::<i64>().unwrap(), 2);
             assert_eq!(
-                second.get_item("value").unwrap().unwrap().extract::<String>().unwrap(),
+                first
+                    .get_item("key")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                1
+            );
+            assert_eq!(
+                first
+                    .get_item("value")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
+                "a"
+            );
+            assert_eq!(
+                second
+                    .get_item("key")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<i64>()
+                    .unwrap(),
+                2
+            );
+            assert_eq!(
+                second
+                    .get_item("value")
+                    .unwrap()
+                    .unwrap()
+                    .extract::<String>()
+                    .unwrap(),
                 "b"
             );
             assert!(!first.is(&second));
@@ -143,7 +170,9 @@ mod tests {
             let long = PyList::new(py, [2, 3]).unwrap();
             let mismatched = PyTuple::new(py, [short.as_any(), long.as_any()]).unwrap();
             assert!(
-                records_from_exact_columns(names.as_any(), mismatched.as_any()).unwrap().is_none()
+                records_from_exact_columns(names.as_any(), mismatched.as_any())
+                    .unwrap()
+                    .is_none()
             );
 
             let non_string_names = PyTuple::new(py, [1]).unwrap();

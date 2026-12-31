@@ -7,13 +7,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
-from fpstreams.core.collecting._collector_base import Collector
 from fpstreams.core.collecting.aggregation import (
     Aggregator,
     native_group_aggregation,
     project_count_aggregation,
 )
-from fpstreams.core.collecting.program import collector_fast_path_is_live
 from fpstreams.core.expressions.selectors import _normalize_direct_row_selector
 from fpstreams.engine.physical.relational import (
     CompositeCountSumSpec,
@@ -34,16 +32,11 @@ from fpstreams.engine.planning.backends.pairs.i64_expression import (
 
 @dataclass(frozen=True)
 class NativeGroupHooks:
-    """Live owner proofs sampled at the existing native dispatch boundary."""
+    """Source and selector facts used at the native dispatch boundary."""
 
     execution_unsafe: Callable[[], bool]
-    retained_source: Callable[
-        [GroupAggregatePhysicalNode], list[Any] | tuple[Any, ...] | None
-    ]
-    collector_lifecycle_is_static: Callable[[Collector[Any, Any, Any]], bool]
-    composite_keys_are_live: Callable[
-        [GroupAggregatePhysicalNode, CompositeCountSumSpec], bool
-    ]
+    retained_source: Callable[[GroupAggregatePhysicalNode], list[Any] | tuple[Any, ...] | None]
+    composite_keys_are_live: Callable[[GroupAggregatePhysicalNode, CompositeCountSumSpec], bool]
 
 
 _SYS_MAXSIZE = _sys.maxsize
@@ -181,7 +174,7 @@ def _try_native_composite_group(
     spec: CompositeCountSumSpec,
     hooks: NativeGroupHooks,
 ) -> list[dict[str, Any]] | None:
-    """Run the two-key ABI only for live count/sum factories and index selectors."""
+    """Run the two-key ABI only for project count/sum factories and index selectors."""
     if (
         _BUILTIN_TYPE(spec) is not CompositeCountSumSpec
         or _BUILTIN_TYPE(spec.key_selectors) is not _BUILTIN_TUPLE
@@ -190,8 +183,7 @@ def _try_native_composite_group(
         return None
     indices = (*spec.key_selectors, spec.value_selector)
     if len(indices) != 3 or any(
-        _BUILTIN_TYPE(index) is not _BUILTIN_INT
-        or not -_SYS_MAXSIZE - 1 <= index <= _SYS_MAXSIZE
+        _BUILTIN_TYPE(index) is not _BUILTIN_INT or not -_SYS_MAXSIZE - 1 <= index <= _SYS_MAXSIZE
         for index in indices
     ):
         return None
@@ -200,10 +192,6 @@ def _try_native_composite_group(
     if (
         len(node.key_names) != 2
         or len(collectors) != 2
-        or not collector_fast_path_is_live(program)
-        or not all(
-            hooks.collector_lifecycle_is_static(collector) for collector in collectors
-        )
         or program.layout.names != (spec.count_name, spec.sum_name)
         or not project_count_aggregation(cast(Aggregator, collectors[0]))
         or not hooks.composite_keys_are_live(node, spec)
@@ -213,10 +201,7 @@ def _try_native_composite_group(
     if native_sum is None or native_sum.kind != "sum" or native_sum.selector is None:
         return None
     value_selector = _normalize_direct_row_selector(native_sum.selector)
-    if (
-        _BUILTIN_TYPE(value_selector) is not _BUILTIN_INT
-        or value_selector != spec.value_selector
-    ):
+    if _BUILTIN_TYPE(value_selector) is not _BUILTIN_INT or value_selector != spec.value_selector:
         return None
     kernel = _BUILTIN_GETATTR(native_module, "group_count_sum_i64_two_key_rows", None)
     if not _BUILTIN_CALLABLE(kernel):
@@ -255,9 +240,7 @@ def _try_native_fixed_group(
             ):
                 return None
         kernel_name = (
-            "group_multi_i64_rows"
-            if spec.row_kind == "tuple"
-            else "group_multi_i64_dict_rows"
+            "group_multi_i64_rows" if spec.row_kind == "tuple" else "group_multi_i64_dict_rows"
         )
         kernel = _BUILTIN_GETATTR(native_module, kernel_name)
         lanes: list[tuple[int, int | str | None, str]] = []
@@ -276,9 +259,7 @@ def _try_native_fixed_group(
         )
 
     kernel_name = (
-        "group_fixed_i64_rows"
-        if spec.row_kind == "tuple"
-        else "group_fixed_i64_dict_rows"
+        "group_fixed_i64_rows" if spec.row_kind == "tuple" else "group_fixed_i64_dict_rows"
     )
     kernel = getattr(native_module, kernel_name)
     try:

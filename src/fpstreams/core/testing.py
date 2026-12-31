@@ -81,9 +81,7 @@ def check_reducer_laws(
         normalized = tuple(operator.index(size) for size in layout)
         checked.append(normalized)
         if any(size < 0 for size in normalized) or sum(normalized) != len(data):
-            raise ValueError(
-                "partition sizes must be non-negative and sum to input length"
-            )
+            raise ValueError("partition sizes must be non-negative and sum to input length")
         states: list[Any] = []
         offset = 0
         for size in normalized:
@@ -96,9 +94,7 @@ def check_reducer_laws(
     associative = None
     if len(data) >= 3:
         left, middle, right = (accumulate((value,)) for value in data[:3])
-        other_left, other_middle, other_right = (
-            accumulate((value,)) for value in data[:3]
-        )
+        other_left, other_middle, other_right = (accumulate((value,)) for value in data[:3])
         associative = equivalent(
             merge(merge(left, middle), right),
             merge(other_left, merge(other_middle, other_right)),
@@ -126,9 +122,7 @@ def assert_reducer_laws(
     if report.associative is False:
         raise AssertionError("reducer merge is not associative")
     if not report.identity:
-        raise AssertionError(
-            "reducer identity does not satisfy the declared empty-input policy"
-        )
+        raise AssertionError("reducer identity does not satisfy the declared empty-input policy")
     if report.partition_equivalent is False:
         raise AssertionError(
             f"reducer is not partition-equivalent; checked {report.checked_partitions!r}"

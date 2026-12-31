@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Generator, Iterator
+from importlib import import_module
 from types import FunctionType
 from typing import Any, Literal, TypeVar, cast
 
@@ -16,23 +18,27 @@ from fpstreams.engine.execution.pairs.dictionary import (
     is_canonical_pair_dict_consumer,
 )
 from fpstreams.engine.execution.pipelines.sync import (
+    _NonClosingIterator,
     execute_operations,
     open_operations,
 )
+from fpstreams.engine.execution.pipelines.sync_ops import adaptive_unique_values
 from fpstreams.engine.physical.plan import (
     CompiledExpressionPhysicalNode,
     PhysicalNode,
     PhysicalPlan,
     RowPhysicalNode,
     SortPhysicalNode,
-    SortStrategy,
 )
 from fpstreams.engine.planning.backends.arrow import (
     RowStageDescriptor,
     _register_row_stage,
 )
 from fpstreams.engine.planning.model.logical import Pipeline
-from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation
+from fpstreams.engine.planning.model.sync import FilterOp, MapOp, Operation, UniqueOp
+from fpstreams.engine.planning.row_fields import source_row_fields, track_row_fields
+from fpstreams.engine.runtime.memory import query_memory_scope
+from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
 R = TypeVar("R")
@@ -55,7 +61,13 @@ def _iterate_runtime_values(
         # The factory consumes this private handshake immediately.  It activates the
         # generator's cleanup scope without calling ``values`` or pulling the source.
         yield _RUNTIME_READY
-        yield from values()
+        with query_memory_scope(runtime.memory):
+            iterator = values()
+            with closing_iterators((iterator,)):
+                for index, value in enumerate(iterator):
+                    if index and index % 4_096 == 0:
+                        runtime.memory.refresh()
+                    yield value
     except BaseException as error:
         active_error = error
         runtime.close(None if isinstance(error, GeneratorExit) else error)
@@ -99,9 +111,7 @@ def operations_from_physical_nodes(
                     and type(evaluator) is FunctionType
                     else evaluator
                 )
-                operations.append(
-                    FilterOp(predicate, node.operation.negate, node.operation.name)
-                )
+                operations.append(FilterOp(predicate, node.operation.negate, node.operation.name))
             else:
                 raise PhysicalExecutionError(
                     f"unsupported compiled operation {type(node.operation).__name__}"
@@ -126,10 +136,83 @@ def _is_direct_streaming_python_plan(plan: PhysicalPlan) -> bool:
         and payload.native_decision is not None
         and payload.native_decision.engine == "python"
         and all(
-            type(node) is RowPhysicalNode and node.engine == "python-row"
-            for node in plan.nodes
+            type(node) is RowPhysicalNode and node.engine == "python-row" for node in plan.nodes
         )
     )
+
+
+def _adaptive_unique_required(
+    plan: PhysicalPlan, runtime: QueryRuntime
+) -> tuple[int, Callable[[Any], Any] | None] | None:
+    """Find one typed unique stage whose membership may exceed the runtime budget."""
+    operations = operations_from_physical_nodes(plan.nodes)
+    from fpstreams.core.expressions.selectors import _direct_field
+    from fpstreams.data.tabular.adapters.numpy import NumpyRowSource
+    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
+
+    source_info = plan.source.native_data
+    for index, operation in enumerate(operations):
+        if type(operation) is not UniqueOp:
+            continue
+        source = plan.source.retained_sequence()
+        if index == 0 and operation.key is None and source is not None:
+            if type(source) is not range and not all(
+                type(item) in (bool, int, str, bytes, type(None)) for item in source
+            ):
+                continue
+            runtime.memory.refresh()
+            if type(source) is range:
+                size = plan.source.current_exact_size()
+                if size is None:
+                    continue
+                estimate = size * 192
+            else:
+                estimate = sum(128 + sys.getsizeof(item) for item in source)
+            if estimate > runtime.memory.available_bytes:
+                return index, None
+            continue
+
+        fields = source_row_fields(source_info)
+        if fields is None or operation.key is None:
+            continue
+        fields = track_row_fields(fields, operations[:index])
+        key_field = _direct_field(operation.key)
+        if fields is None or key_field is None or key_field not in fields:
+            continue
+        schema = source_info.resolve_schema() if isinstance(source_info, ArrowBatchSource) else None
+        if schema is not None:
+            types = import_module("pyarrow").types
+            key_type = schema.field(fields[key_field]).type
+            if types.is_dictionary(key_type):
+                key_type = key_type.value_type
+            supported = (
+                types.is_null(key_type)
+                or types.is_boolean(key_type)
+                or types.is_integer(key_type)
+                or types.is_string(key_type)
+                or types.is_large_string(key_type)
+                or types.is_binary(key_type)
+                or types.is_large_binary(key_type)
+            )
+            row_count = plan.source.current_exact_size()
+            source_bytes = (
+                source_info.materialized_data.nbytes
+                if source_info.materialized_data is not None
+                else 0
+            )
+        elif type(source_info) is NumpyRowSource:
+            supported = source_info.array.dtype.kind in "biu"
+            row_count = len(source_info)
+            source_bytes = source_info.array.nbytes
+        else:
+            continue
+        if not supported:
+            continue
+        runtime.memory.refresh()
+        working_set = None if row_count is None else row_count * 192 + source_bytes
+        if working_set is None or working_set > runtime.memory.available_bytes:
+            return index, operation.key
+    return None
 
 
 def consume_physical(  # noqa: C901 - terminal fast paths share one ownership stack
@@ -174,7 +257,7 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
         if handled:
             return cast(R, result)
     if _is_direct_streaming_python_plan(plan):
-        runtime = QueryRuntime()
+        runtime = QueryRuntime(plan.limits)
         active_error: BaseException | None = None
         try:
             operations = operations_from_physical_nodes(plan.nodes)
@@ -203,6 +286,7 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                     PairFilterDescriptor,
                     PairMapDescriptor,
                 )
+
                 tail = operations[-1]
                 if (
                     type(tail) is MapOp
@@ -230,11 +314,12 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                 ):
                     pair_filter = tail.predicate
             prefix = (
-                operations[:-1]
-                if pair_map is not None or pair_filter is not None
-                else operations
+                operations[:-1] if pair_map is not None or pair_filter is not None else operations
             )
-            with open_operations(source_iterator, prefix, runtime=runtime) as iterator:
+            with (
+                query_memory_scope(runtime.memory),
+                open_operations(source_iterator, prefix, runtime=runtime) as iterator,
+            ):
                 if pair_map is not None and pair_consumer is not None:
                     from fpstreams.engine.execution.pairs.dictionary import (
                         try_consume_value_map_to_dict_opened,
@@ -248,9 +333,7 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                         return cast(R, mapped)
                     return cast(
                         R,
-                        consume_map_to_dict(
-                            iterator, pair_map, pair_consumer.policy
-                        ),
+                        consume_map_to_dict(iterator, pair_map, pair_consumer.policy),
                     )
                 if pair_filter is not None and pair_consumer is not None:
                     if pair_filter.target == "row":
@@ -282,7 +365,7 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
                             )
                         ),
                     )
-                return consumer(iterator)
+                return consumer(_NonClosingIterator(iterator))
         except BaseException as error:
             active_error = error
             runtime.close(None if isinstance(error, GeneratorExit) else error)
@@ -291,18 +374,15 @@ def consume_physical(  # noqa: C901 - terminal fast paths share one ownership st
             if active_error is None:
                 runtime.close()
 
-    iterator = execute_physical(plan)
-    from fpstreams.engine.runtime.ownership.iterators import closing_iterators
+    runtime = QueryRuntime(plan.limits)
+    iterator = execute_physical(plan, runtime)
+    with closing_iterators((iterator,)), query_memory_scope(runtime.memory):
+        return consumer(_NonClosingIterator(iterator))
 
-    with closing_iterators((iterator,)):
-        return consumer(iterator)
 
-
-def execute_physical(
-    plan: PhysicalPlan, runtime: QueryRuntime | None = None
-) -> Iterator[Any]:
+def execute_physical(plan: PhysicalPlan, runtime: QueryRuntime | None = None) -> Iterator[Any]:
     """Execute one already-selected physical plan and close its query runtime."""
-    active_runtime = runtime or QueryRuntime()
+    active_runtime = runtime or QueryRuntime(plan.limits)
     relation_values: Callable[[], Iterator[Any]] | None = None
     operations: tuple[Operation, ...] = ()
     try:
@@ -325,18 +405,25 @@ def execute_physical(
 
     def values() -> Iterator[Any]:
         """Execute the selected linear backend."""
-        if (
-            len(plan.nodes) == 1
-            and isinstance(node := plan.nodes[0], SortPhysicalNode)
-            and node.strategy is SortStrategy.ARROW_STABLE
-        ):
-            from fpstreams.engine.execution.arrow import try_retained_stable_sort
-
-            sorted_rows = try_retained_stable_sort(plan)
-            if sorted_rows is not None:
-                yield from sorted_rows
-                return
-        if payload is None or (
+        adaptive_unique = _adaptive_unique_required(plan, active_runtime)
+        if adaptive_unique is not None:
+            unique_index, unique_key = adaptive_unique
+            source = execute_operations(
+                plan.source.open(),
+                operations[:unique_index],
+                runtime=active_runtime,
+            )
+            unique = adaptive_unique_values(
+                source,
+                active_runtime,
+                key=unique_key,
+            )
+            yield from execute_operations(
+                unique,
+                operations[unique_index + 1 :],
+                runtime=active_runtime,
+            )
+        elif payload is None or (
             payload.native_decision is not None
             and payload.native_decision.engine == "python"
             and payload.arrow_prefix is None

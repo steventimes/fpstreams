@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Generic, TypeVar
 
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
@@ -39,7 +39,6 @@ class Collector(Generic[T, S, R]):
     combine: Callable[[S, S], S] | None = None
     done: Callable[[S], bool] = _never_done
     native: Any | None = None
-    _lifecycle_revision: int = field(init=False, default=0, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         """Require callable lifecycle hooks and an optional callable state combiner."""
@@ -69,48 +68,6 @@ class Collector(Generic[T, S, R]):
                 if self.done is not _never_done:
                     completed = self.done(state)
         return self.finish(state)
-
-
-class _LifecycleSlot(property):
-    """Increment a private revision when an explicit lifecycle slot is replaced.
-
-    Normal assignment remains rejected by the frozen dataclass. ``object.__setattr__`` is
-    intentionally observable in Python, though, and is used by compatibility tests and advanced
-    callers. Wrapping the generated member descriptor lets optimized consumers notice that rare
-    escape hatch with one integer comparison per row instead of re-validating every function.
-    """
-
-    __slots__ = ("_revision", "_slot")
-
-    def __init__(self, slot: Any, revision: Any) -> None:
-        self._slot = slot
-        self._revision = revision
-        # property calls the original C slot getter without a Python read wrapper.
-        super().__init__(slot.__get__, doc=type(self).__doc__)
-
-    def __set__(self, instance: object, value: Any) -> None:
-        self._slot.__set__(instance, value)
-        try:
-            revision = self._revision.__get__(instance, type(instance))
-        except AttributeError:
-            revision = 0
-        self._revision.__set__(instance, revision + 1)
-
-    def __delete__(self, instance: object) -> None:
-        raise AttributeError("__delete__")
-
-
-# Dataclass initialization and explicit ``object.__setattr__`` both use these descriptors. The
-# generated initializer writes the revision's default last, so newly constructed collectors start
-# at zero while subsequent lifecycle replacement increments monotonically.
-_COLLECTOR_REVISION_SLOT = Collector.__dict__["_lifecycle_revision"]
-for _lifecycle_name in ("initializer", "step", "finish", "combine", "done"):
-    _lifecycle_slot = Collector.__dict__[_lifecycle_name]
-    setattr(
-        Collector,
-        _lifecycle_name,
-        _LifecycleSlot(_lifecycle_slot, _COLLECTOR_REVISION_SLOT),
-    )
 
 
 CollectorItems = tuple[tuple[str, Collector[Any, Any, Any]], ...]

@@ -846,41 +846,6 @@ async def test_async_map_cancellation_drains_waiting_source_pull_and_mapper(
 
 
 @pytest.mark.asyncio
-async def test_async_map_publish_failure_propagates_and_closes_source() -> None:
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    class Source:
-        def __init__(self) -> None:
-            self.position = 0
-            self.close_calls = 0
-
-        def __aiter__(self) -> Source:
-            return self
-
-        async def __anext__(self) -> int:
-            if self.position == 2:
-                raise StopAsyncIteration
-            self.position += 1
-            return self.position
-
-        async def aclose(self) -> None:
-            self.close_calls += 1
-
-    async def double(value: int) -> int:
-        await asyncio.sleep(0)
-        return value * 2
-
-    source = Source()
-    with (
-        failpoint("task.complete.before_publish", RuntimeError("publish failed")),
-        pytest.raises(RuntimeError, match="publish failed"),
-    ):
-        await fpstreams.aflow(source).map_async(double, concurrency=2).to_list()
-
-    assert source.close_calls == 1
-
-
-@pytest.mark.asyncio
 async def test_async_ordered_map_buffer_refills_without_exceeding_its_window() -> None:
     release_head = asyncio.Event()
     four_started = asyncio.Event()
@@ -1140,33 +1105,6 @@ async def test_async_prefetch_propagates_an_upstream_cancelled_error() -> None:
     release_downstream.set()
     with pytest.raises(asyncio.CancelledError, match="upstream cancelled itself"):
         await asyncio.wait_for(task, timeout=1)
-
-
-@pytest.mark.asyncio
-async def test_async_prefetch_closes_upstream_when_producer_task_creation_fails() -> None:
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    class Source:
-        def __init__(self) -> None:
-            self.close_calls = 0
-
-        def __aiter__(self) -> Source:
-            return self
-
-        async def __anext__(self) -> int:
-            return 1
-
-        async def aclose(self) -> None:
-            self.close_calls += 1
-
-    source = Source()
-    with (
-        failpoint("task.create.after", RuntimeError("producer admission failed")),
-        pytest.raises(RuntimeError, match="producer admission failed"),
-    ):
-        await fpstreams.aflow(source).prefetch(1).to_list()
-
-    assert source.close_calls == 1
 
 
 @pytest.mark.asyncio
@@ -3542,23 +3480,6 @@ async def test_timeout_caller_cancellation_waits_for_pull_cleanup_before_source_
 
 
 @pytest.mark.asyncio
-async def test_timeout_cancel_failure_still_closes_source() -> None:
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    source = _PrefetchBlockingSource(block_first=True)
-    with failpoint("task.cancel.before", RuntimeError("timer cancellation failed")):
-        task = asyncio.create_task(fpstreams.aflow(source).timeout(30).to_list())
-    await asyncio.wait_for(source.pull_started.wait(), timeout=1)
-
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError) as captured:
-        await asyncio.wait_for(task, timeout=1)
-
-    assert captured.value.__notes__ == ["cleanup failed: RuntimeError: timer cancellation failed"]
-    assert source.close_calls == 1
-
-
-@pytest.mark.asyncio
 async def test_debounce_is_trailing_edge_and_flushes_on_completion() -> None:
     closed = False
 
@@ -4024,92 +3945,6 @@ async def test_switch_map_short_circuit_closes_outer_and_current_inner() -> None
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("failure_stage", ["factory", "registered"])
-@pytest.mark.parametrize("close_fails", [False, True])
-@pytest.mark.parametrize("upstream_stage", [False, True])
-async def test_switch_map_initial_task_failure_cancels_and_closes_owned_source(
-    tmp_path, failure_stage, close_fails, upstream_stage
-) -> None:
-    """An unstarted outer source still owns a real file that must close on admission failure."""
-    from contextlib import nullcontext
-
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    path = tmp_path / "outer.txt"
-    path.write_text("1\n", encoding="utf-8")
-    admission = OSError("initial pull rejected")
-    cleanup = OSError("outer close failed")
-
-    class Source:
-        def __init__(self):
-            self.handle = path.open(encoding="utf-8")
-            self.pulls = self.close_calls = 0
-
-        def __aiter__(self):
-            return self
-
-        async def __anext__(self):
-            self.pulls += 1
-            line = self.handle.readline()
-            if not line:
-                raise StopAsyncIteration
-            return int(line)
-
-        async def aclose(self):
-            self.close_calls += 1
-            self.handle.close()
-            if close_fails:
-                raise cleanup
-
-    source = Source()
-    mapped = []
-
-    def mapper(value):
-        mapped.append(value)
-        return [value]
-
-    loop = asyncio.get_running_loop()
-    previous = loop.get_task_factory()
-    rejected = []
-
-    def reject_once(loop, coroutine, **kwargs):
-        if not rejected:
-            rejected.append(coroutine.__qualname__)
-            raise admission
-        if previous is not None:
-            return previous(loop, coroutine, **kwargs)
-        return asyncio.Task(coroutine, loop=loop, **kwargs)
-
-    boundary = (
-        failpoint("task.create.after", admission)
-        if failure_stage == "registered"
-        else nullcontext()
-    )
-    try:
-        values = fpstreams.aflow(source)
-        if upstream_stage:
-            values = values.map(lambda value: value)
-        values = values.switch_map(mapper)
-        if failure_stage == "factory":
-            loop.set_task_factory(reject_once)
-        async with asyncio.timeout(10):
-            with boundary, pytest.raises(OSError) as caught:
-                await values.to_list()
-        assert caught.value is admission
-        assert source.close_calls == 1
-        assert source.handle.closed
-        assert source.pulls == 0
-        assert mapped == []
-        assert rejected == (["_pull"] if failure_stage == "factory" else [])
-        assert getattr(admission, "__notes__", []) == (
-            ["cleanup failed: OSError: outer close failed"] if close_fails else []
-        )
-    finally:
-        loop.set_task_factory(previous)
-        source.handle.close()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("terminal", ["zero", "first", "full"])
 @pytest.mark.parametrize("close_fails", [False, True])
 @pytest.mark.parametrize("protocol", ["sync", "async"])
@@ -4533,13 +4368,10 @@ async def test_async_retained_list_terminals_read_live_length_and_values() -> No
 
 
 @pytest.mark.asyncio
-async def test_async_retained_identity_deopts_for_failpoints() -> None:
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        instrumented = await fpstreams.aflow([1, 2]).run_with_report("count")
+async def test_async_retained_identity_count_reports_direct_strategy() -> None:
+    instrumented = await fpstreams.aflow([1, 2]).run_with_report("count")
     assert instrumented.value == 2
-    assert instrumented.report.strategy == "async_scheduler"
+    assert instrumented.report.strategy == "python_direct"
 
 
 @pytest.mark.asyncio
@@ -5646,101 +5478,29 @@ async def test_fold_async_step_failure_closes_source_and_preserves_error(failure
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("named", [False, True])
-async def test_async_collect_observes_hooks_across_pull_and_close(named: bool) -> None:
-    events: list[str] = []
-    value = asyncio.get_running_loop().create_future()
-    value.set_result(7)
-
-    def initialize():
-        events.append("initialize")
-        return []
-
-    def before_pull(state):
-        events.append("done-before")
-        return False
-
-    def after_pull(state):
-        events.append(f"done-after:{len(state)}")
-        return bool(state)
-
-    def step(state, item):
-        events.append("step")
-        state.append(item)
-        return state
-
-    def finish(state):
-        events.append("finish")
-        return state
-
-    collector = fpstreams.Collector(initialize, lambda state, item: state, done=before_pull)
-
-    async def source():
-        try:
-            events.append("pull")
-            await asyncio.sleep(0)
-            object.__setattr__(collector, "done", after_pull)
-            object.__setattr__(collector, "step", step)
-            yield value
-            raise AssertionError("completed collector must not pull again")
-        finally:
-            events.append("close")
-            object.__setattr__(collector, "finish", finish)
-
-    stream = fpstreams.aflow(source())
-    result = await stream.collect(result=collector) if named else await stream.collect(collector)
-    items = result["result"] if named else result
-    assert items == [value]
-    assert items[0] is value
-    assert events == [
-        "initialize",
-        "done-before",
-        "pull",
-        "done-after:0",
-        "step",
-        "done-after:1",
-        "close",
-        "finish",
+async def test_async_group_runs_waits_for_boundary_and_closes_on_cancel() -> None:
+    assert await fpstreams.aflow([1] * 8192 + [2]).group_runs().to_list() == [
+        (1,) * 8192,
+        (2,),
     ]
+    waiting = asyncio.Event()
+    closed = asyncio.Event()
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("hook", ["done", "step", "close", "finish", "stop"])
-async def test_async_single_collect_preserves_lifecycle_error_identity(hook: str) -> None:
-    failure = StopIteration(hook) if hook == "stop" else ValueError(hook)
-    events: list[str] = []
-
-    def done(state):
-        if hook in {"done", "stop"} and state:
-            raise failure
-        return False
-
-    def step(state, value):
-        if hook == "step":
-            raise failure
-        return state + value
-
-    def finish(state):
-        events.append("finish")
-        if hook == "finish":
-            raise failure
-        return state
-
-    async def source():
+    async def equal_keys():
         try:
-            yield 1
+            for _ in range(16):
+                yield 1
+            waiting.set()
+            await asyncio.Future()
         finally:
-            events.append("close")
-            if hook == "close":
-                raise failure
+            closed.set()
 
-    with pytest.raises(RuntimeError if hook == "stop" else ValueError) as captured:
-        await fpstreams.aflow(source()).collect(
-            fpstreams.Collector(lambda: 0, step, finish, done=done)
-        )
-    if hook == "stop":
-        assert str(captured.value) == "generator raised StopIteration"
-        assert captured.value.__cause__ is failure
-    else:
-        assert captured.value is failure
-    assert events == (["close", "finish"] if hook == "finish" else ["close"])
+    cursor = fpstreams.aflow(equal_keys()).group_runs().__aiter__()
+    pull = asyncio.ensure_future(anext(cursor))
+    await asyncio.wait_for(waiting.wait(), timeout=5)
+    assert not pull.done()
+    pull.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await pull
+    await cursor.aclose()
+    assert closed.is_set()

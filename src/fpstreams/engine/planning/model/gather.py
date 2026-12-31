@@ -152,9 +152,7 @@ class Gatherer(Generic[T, S, R]):
         """
         if integrator is None:
             initializer: Callable[[], Any] = _initialize_stateless
-            push_integrator = cast(
-                "PushIntegrator[Any, Any, Any]", initializer_or_integrator
-            )
+            push_integrator = cast("PushIntegrator[Any, Any, Any]", initializer_or_integrator)
         else:
             initializer = cast(Callable[[], Any], initializer_or_integrator)
             push_integrator = cast("PushIntegrator[Any, Any, Any]", integrator)
@@ -266,22 +264,14 @@ class Gatherer(Generic[T, S, R]):
         ) -> bool:
             """Integrate one left input while bridging its emissions into the right
             gatherer."""
-            if (
-                not state.left_proceed
-                or not state.right_proceed
-                or downstream.is_rejecting()
-            ):
+            if not state.left_proceed or not state.right_proceed or downstream.is_rejecting():
                 return False
 
             bridge = Downstream(
                 push_right_for(state, downstream), rejecting=not state.right_proceed
             )
             state.left_proceed = self._integrate(state.left, item, bridge)
-            return (
-                state.left_proceed
-                and state.right_proceed
-                and not downstream.is_rejecting()
-            )
+            return state.left_proceed and state.right_proceed and not downstream.is_rejecting()
 
         def finish(state: _CompositeState, downstream: Downstream[RR]) -> None:
             """Finish left through the bridge, then finish right into the final downstream."""
@@ -306,11 +296,7 @@ class Gatherer(Generic[T, S, R]):
                 left.right_proceed and right.right_proceed,
             )
 
-        combiner = (
-            combine
-            if self.combiner is not None and other.combiner is not None
-            else None
-        )
+        combiner = combine if self.combiner is not None and other.combiner is not None else None
         return Gatherer.of(
             initialize,
             integrate,

@@ -7,8 +7,8 @@ use super::super::join_exact::{join_allocation_error, set_dict_item};
 use super::super::*;
 #[cfg(not(Py_GIL_DISABLED))]
 use super::{
-    ExpectedReferentSequence, FixedReferents, SingleReferent, call_one_arg, collect_fixed_referents,
-    collect_single_referent, match_expected_referent_sequence,
+    ExpectedReferentSequence, FixedReferents, SingleReferent, call_one_arg,
+    collect_fixed_referents, collect_single_referent, match_expected_referent_sequence,
 };
 
 #[cfg(not(Py_GIL_DISABLED))]

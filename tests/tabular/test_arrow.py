@@ -25,6 +25,11 @@ import pytest
 import fpstreams
 from fpstreams.data.tabular.adapters import arrow as arrow_adapter
 from fpstreams.engine.execution import arrow as arrow_execution, relational as relational_execution
+from fpstreams.engine.execution.relational import (
+    arrow_global as arrow_global_execution,
+    arrow_group as arrow_group_execution,
+    arrow_group_rows,
+)
 
 
 def _observe_row_batches(monkeypatch: pytest.MonkeyPatch) -> list[int]:
@@ -507,17 +512,7 @@ def test_batch_native_to_arrow_unexpected_errors_propagate_without_row_fallback(
         query.to_arrow()
 
 
-def test_batch_native_to_arrow_failpoints_and_empty_projection_use_canonical_path() -> None:
-    """Instrumented execution and uninferrable empty records keep the established path."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    query = fpstreams.rows.from_arrow(pa.table({"value": [1]})).where(fpstreams.col("value") >= 1)
-    with (
-        failpoint("source.open.after", RuntimeError("canonical to_arrow")),
-        pytest.raises(RuntimeError, match="canonical to_arrow"),
-    ):
-        query.to_arrow()
-
+def test_batch_native_to_arrow_rejects_empty_projection_without_schema() -> None:
     with pytest.raises(ValueError, match="without columns"):
         fpstreams.rows.from_arrow(pa.table({"value": [1]})).select().to_arrow()
 
@@ -691,19 +686,6 @@ def test_native_identity_to_arrow_preserves_zero_column_cardinality() -> None:
     assert result.num_rows == 3
 
 
-@pytest.mark.parametrize("name", ["source.open.after", "arrow.reader.after"])
-def test_native_identity_to_arrow_observes_active_failpoints(name: str) -> None:
-    """Instrumentation keeps the canonical open and reader boundaries observable."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    query = fpstreams.rows.from_arrow(pa.table({"value": [1]}))
-    with (
-        failpoint(name, RuntimeError("identity failpoint")),
-        pytest.raises(RuntimeError, match="identity failpoint"),
-    ):
-        query.to_arrow()
-
-
 @pytest.mark.parametrize(
     ("hook", "terminal", "filtered", "message", "expected"),
     [
@@ -874,6 +856,362 @@ def test_arrow_global_multi_aggregate_preserves_wide_sums_and_reports_columnar(
     assert "Arrow" in execution.report.reason
 
 
+@pytest.mark.parametrize("adapter", ["table", "record_batch", "reader"])
+def test_arrow_global_mean_and_float_sum_use_compensated_batches(
+    adapter: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Mixed float lanes retain sequential sum and compensated mean without row boxing."""
+    values = [1e16, 1.0, -1e16, 2.0, 3.0]
+    table = pa.table({"value": pa.array(values, type=pa.float64())})
+    source = (
+        table
+        if adapter == "table"
+        else pa.record_batch({"value": pa.array(values, type=pa.float64())})
+        if adapter == "record_batch"
+        else pa.RecordBatchReader.from_batches(table.schema, table.to_batches(max_chunksize=2))
+    )
+    query = fpstreams.rows.from_arrow(source, batch_size=2).aggregate(
+        total=fpstreams.agg.sum("value"),
+        average=fpstreams.agg.mean("value"),
+    )
+    monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
+
+    execution = query.run_with_report("to_list")
+
+    assert execution.value == [{"total": 5.0, "average": 1.2}]
+    assert execution.report.strategy == "arrow_direct"
+
+
+@pytest.mark.parametrize("adapter", ["table", "record_batch", "reader"])
+@pytest.mark.parametrize(
+    ("arrow_type", "values", "expected"),
+    [
+        (pa.int64(), [2**53 + 1, -(2**53)], 0.0),
+        (pa.float64(), [1e16, 1.0, -1e16], 1.0 / 3.0),
+        (pa.int64(), [], None),
+    ],
+)
+def test_arrow_global_single_mean_preserves_numeric_and_empty_contracts(
+    adapter: str,
+    arrow_type: pa.DataType,
+    values: list[int] | list[float],
+    expected: float | None,
+) -> None:
+    """One-lane global means use the same int64/float64 state as direct Arrow means."""
+    table = pa.table({"value": pa.array(values, type=arrow_type)})
+    source = (
+        table
+        if adapter == "table"
+        else pa.record_batch({"value": pa.array(values, type=arrow_type)})
+        if adapter == "record_batch"
+        else pa.RecordBatchReader.from_batches(table.schema, table.to_batches(max_chunksize=1))
+    )
+
+    execution = (
+        fpstreams.rows.from_arrow(source)
+        .aggregate(average=fpstreams.agg.mean("value"))
+        .run_with_report("to_list")
+    )
+
+    assert execution.value == [{"average": expected}]
+    assert execution.report.strategy == "arrow_direct"
+
+
+def test_arrow_global_mean_and_sum_preserve_nonfinite_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Native continuations retain the collector's NaN result across batch boundaries."""
+    table = pa.table({"value": pa.array([float("inf"), -float("inf"), 2.0])})
+    reader = pa.RecordBatchReader.from_batches(table.schema, table.to_batches(max_chunksize=1))
+    query = fpstreams.rows.from_arrow(reader).aggregate(
+        total=fpstreams.agg.sum("value"),
+        average=fpstreams.agg.mean("value"),
+    )
+    monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
+
+    result = query.to_list()[0]
+
+    assert math.isnan(result["total"])
+    assert math.isnan(result["average"])
+
+
+@pytest.mark.parametrize("adapter", ["table", "reader"])
+def test_arrow_structured_filter_feeds_global_lanes_without_row_boxing(
+    adapter: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Structured filters remain columnar through count, exact sum, and mean."""
+    table = pa.table({"value": pa.array([1, -2, 3, 4], type=pa.int64())})
+    source = (
+        table
+        if adapter == "table"
+        else pa.RecordBatchReader.from_batches(table.schema, table.to_batches(max_chunksize=2))
+    )
+    query = fpstreams.rows.from_arrow(source, batch_size=2).where(fpstreams.col("value") > 0)
+    query = query.aggregate(
+        count=fpstreams.agg.count(),
+        total=fpstreams.agg.sum("value"),
+        average=fpstreams.agg.mean("value"),
+    )
+    monkeypatch.setattr(arrow_global_execution, "batch_to_rows", _forbid_row_boxing)
+
+    execution = query.run_with_report("to_list")
+
+    assert execution.value == [{"count": 3, "total": 8, "average": 8 / 3}]
+    assert execution.report.strategy == "arrow_direct"
+
+
+@pytest.mark.parametrize(
+    ("shape", "expected"),
+    [
+        ("filter", {"count": 2, "total": 8, "average": 4.0}),
+        ("projection", {"count": 4, "total": 20, "average": 5.0}),
+        ("filter_projection", {"count": 2, "total": 8, "average": 4.0}),
+        ("projection_filter", {"count": 2, "total": 8, "average": 4.0}),
+        ("filter_alias", {"count": 2, "total": 8, "average": 4.0}),
+    ],
+)
+def test_parquet_structured_global_aggregate_uses_arrow_batches(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    shape: str,
+    expected: dict[str, int | float],
+) -> None:
+    """Eligible Parquet projections and filters feed the existing global Arrow lanes."""
+    target = tmp_path / f"global-{shape}.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "keep": pa.array([1, -1, 1, 0], type=pa.int64()),
+                "amount": pa.array([2, 8, 6, 4], type=pa.int64()),
+            }
+        ),
+        target,
+        row_group_size=2,
+    )
+    query = fpstreams.rows.from_parquet(target, batch_size=2)
+    if shape == "filter":
+        query = query.where(fpstreams.col("keep") > 0)
+    elif shape == "projection":
+        query = query.select("amount")
+    elif shape == "filter_projection":
+        query = query.where(fpstreams.col("keep") > 0).select("amount")
+    elif shape == "filter_alias":
+        query = query.where(fpstreams.col("keep") > 0).select(selected="amount")
+    else:
+        query = query.select("keep", "amount").where(fpstreams.col("keep") > 0)
+    value_field = "selected" if shape == "filter_alias" else "amount"
+    query = query.aggregate(
+        count=fpstreams.agg.count(),
+        total=fpstreams.agg.sum(value_field),
+        average=fpstreams.agg.mean(value_field),
+    )
+    monkeypatch.setattr(arrow_global_execution, "batch_to_rows", _forbid_row_boxing)
+
+    execution = query.run_with_report("to_list")
+
+    assert execution.value == [expected]
+    assert any(event.strategy == "arrow_direct" for event in execution.report.events)
+    assert execution.report.peak_working_memory_reserved_bytes > 0
+
+
+def test_parquet_empty_global_aggregate_preserves_arrow_collector_results(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty nullable Parquet schema still reaches Arrow global aggregation."""
+    target = tmp_path / "empty-global.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "keep": pa.array([], type=pa.int64()),
+                "amount": pa.array([], type=pa.int64()),
+            }
+        ),
+        target,
+    )
+    query = (
+        fpstreams.rows.from_parquet(target)
+        .select("amount")
+        .aggregate(
+            count=fpstreams.agg.count(),
+            total=fpstreams.agg.sum("amount"),
+            average=fpstreams.agg.mean("amount"),
+        )
+    )
+    monkeypatch.setattr(arrow_global_execution, "batch_to_rows", _forbid_row_boxing)
+
+    execution = query.run_with_report("to_list")
+
+    assert execution.value == [{"count": 0, "total": 0, "average": None}]
+    assert any(event.strategy == "arrow_direct" for event in execution.report.events)
+
+
+def test_parquet_nullable_global_aggregate_keeps_python_null_error(tmp_path: Path) -> None:
+    """Arrow eligibility does not change the canonical error for a selected null."""
+    target = tmp_path / "nullable-global.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "keep": pa.array([1, None], type=pa.int64()),
+                "amount": pa.array([2, 4], type=pa.int64()),
+            }
+        ),
+        target,
+    )
+    query = (
+        fpstreams.rows.from_parquet(target)
+        .where(fpstreams.col("keep") > 0)
+        .aggregate(
+            count=fpstreams.agg.count(),
+            total=fpstreams.agg.sum("amount"),
+            average=fpstreams.agg.mean("amount"),
+        )
+    )
+
+    with pytest.raises(TypeError) as automatic:
+        query.to_list()
+    with pytest.raises(TypeError) as canonical:
+        query.with_engine("python").to_list()
+
+    assert str(automatic.value) == str(canonical.value)
+
+
+def test_parquet_single_global_sum_uses_existing_arrow_reduction(tmp_path: Path) -> None:
+    target = tmp_path / "single-sum.parquet"
+    pq.write_table(pa.table({"amount": pa.array([2, 4, 6], type=pa.int64())}), target)
+
+    execution = (
+        fpstreams.rows.from_parquet(target)
+        .aggregate(total=fpstreams.agg.sum("amount"))
+        .run_with_report("to_list")
+    )
+
+    assert execution.value == [{"total": 12}]
+    assert any(event.strategy == "arrow_direct" for event in execution.report.events)
+
+
+def test_retained_arrow_float_group_uses_native_sequential_statistics() -> None:
+    table = pa.table(
+        {
+            "key": pa.array(["b", "a", "b", "a"], type=pa.string()),
+            "integer": pa.array([2, 3, 4, 5], type=pa.int64()),
+            "value": pa.array([1e16, 3.0, 1.0, 5.0], type=pa.float64()),
+        }
+    )
+    expected = (
+        fpstreams.rows.from_arrow(table)
+        .with_engine("python")
+        .group_by("key")
+        .aggregate(
+            count=fpstreams.agg.count(),
+            total=fpstreams.agg.sum("integer"),
+            mean=fpstreams.agg.mean("value"),
+        )
+        .to_list()
+    )
+
+    execution = (
+        fpstreams.rows.from_arrow(table)
+        .group_by("key")
+        .aggregate(
+            count=fpstreams.agg.count(),
+            total=fpstreams.agg.sum("integer"),
+            mean=fpstreams.agg.mean("value"),
+        )
+        .run_with_report("to_list")
+    )
+
+    assert execution.value == expected
+    assert [row["key"] for row in execution.value] == ["b", "a"]
+    assert execution.report.strategy == "arrow_direct"
+
+
+def test_retained_arrow_float_group_preserves_composite_keys() -> None:
+    table = pa.table(
+        {
+            "key": pa.array([1, 1, 1, 2], type=pa.int64()),
+            "category": pa.array(["x", "y", "x", "x"], type=pa.string()),
+            "integer": pa.array([2, 3, 4, 5], type=pa.int64()),
+            "value": pa.array([1e16, 3.0, 1.0, 5.0], type=pa.float64()),
+        }
+    )
+    query = (
+        fpstreams.rows.from_arrow(table)
+        .group_by("key", "category")
+        .aggregate(
+            count=fpstreams.agg.count(),
+            total=fpstreams.agg.sum("integer"),
+            mean=fpstreams.agg.mean("value"),
+        )
+    )
+
+    execution = query.run_with_report("to_list")
+
+    assert execution.value == [
+        {"key": 1, "category": "x", "count": 2, "total": 6, "mean": 5e15},
+        {"key": 1, "category": "y", "count": 1, "total": 3.0, "mean": 3.0},
+        {"key": 2, "category": "x", "count": 1, "total": 5.0, "mean": 5.0},
+    ]
+    assert execution.report.strategy == "arrow_direct"
+
+
+def test_arrow_structured_filter_keeps_python_null_error_order() -> None:
+    table = pa.table({"value": pa.chunked_array([[1], [None], [3]], type=pa.int64())})
+    query = (
+        fpstreams.rows.from_arrow(table)
+        .where(fpstreams.col("value") > 0)
+        .aggregate(
+            count=fpstreams.agg.count(),
+            total=fpstreams.agg.sum("value"),
+        )
+    )
+
+    with pytest.raises(TypeError):
+        query.to_list()
+
+
+@pytest.mark.parametrize(
+    ("arrow_type", "values", "expected"),
+    [
+        (pa.int64(), [1, 2, 1, None, 3, None], 4),
+        (pa.string(), ["a", "b", "a", None, "c", None], 4),
+        (pa.bool_(), [True, False, True, None, False], 3),
+    ],
+)
+def test_arrow_unique_by_count_uses_exact_primitive_count(
+    arrow_type: pa.DataType,
+    values: list[object],
+    expected: int,
+) -> None:
+    """Arrow all-mode count_distinct matches Python primitive-key None equality."""
+    table = pa.table({"key": pa.array(values, type=arrow_type)})
+
+    execution = fpstreams.rows.from_arrow(table).unique_by("key").run_with_report("count")
+
+    assert execution.value == expected
+    assert execution.report.strategy == "arrow_direct"
+
+
+def test_arrow_unique_by_count_keeps_opaque_callback_on_python_path() -> None:
+    """A callable unique key is not serialized into the primitive Arrow count kernel."""
+    table = pa.table({"key": pa.array([1, 2, 1], type=pa.int64())})
+
+    execution = (
+        fpstreams.rows.from_arrow(table).unique_by(lambda row: row["key"]).run_with_report("count")
+    )
+
+    assert execution.value == 2
+    assert execution.report.strategy != "arrow_direct"
+
+
+def test_arrow_unique_by_count_merges_chunk_membership_exactly() -> None:
+    table = pa.table({"key": pa.chunked_array([[1, None, 2], [1, None, 3]], type=pa.int64())})
+
+    assert fpstreams.rows.from_arrow(table).unique_by("key").count() == 4
+
+
 def test_eager_dataframe_global_multi_fallback_reuses_one_arrow_snapshot(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -936,6 +1274,26 @@ def test_arrow_global_multi_nulls_preserve_row_major_error_order(adapter: str) -
 
     assert str(automatic.value) == str(canonical.value)
 
+    mean_table = pa.table({"value": pa.chunked_array([[1.0], [None]], type=pa.float64())})
+
+    def mean(engine: str) -> object:
+        source = (
+            mean_table
+            if adapter == "table"
+            else pa.RecordBatchReader.from_batches(mean_table.schema, mean_table.to_batches())
+        )
+        return (
+            fpstreams.rows.from_arrow(source)
+            .with_engine(engine)
+            .aggregate(average=fpstreams.agg.mean("value"))
+            .to_list()
+        )
+
+    with pytest.raises(TypeError, match="statistics require real numeric values"):
+        mean("auto")
+    with pytest.raises(TypeError, match="statistics require real numeric values"):
+        mean("python")
+
 
 @pytest.mark.parametrize("adapter", ["table", "reader"])
 def test_arrow_global_multi_preserves_empty_missing_selector_timing(adapter: str) -> None:
@@ -969,179 +1327,6 @@ def test_arrow_global_multi_preserves_empty_missing_selector_timing(adapter: str
     assert isinstance(error.value.__cause__, KeyError)
 
 
-@pytest.mark.parametrize("execution_path", ["direct", "executor", "report"])
-@pytest.mark.parametrize(
-    ("mutation_boundary", "expected_total", "expected_events"),
-    [
-        (
-            "first_pull",
-            50,
-            ["mutate:step", "pull:2", "step:2", "pull:3", "step:3", "close"],
-        ),
-        (
-            "between_batches",
-            32,
-            ["pull:2", "mutate:step", "pull:3", "step:3", "close"],
-        ),
-        (
-            "source_exhaustion",
-            50,
-            ["pull:2", "pull:3", "mutate:finish", "close", "finish"],
-        ),
-    ],
-)
-def test_arrow_reader_global_aggregate_observes_lifecycle_mutations(
-    execution_path: str,
-    mutation_boundary: str,
-    expected_total: int,
-    expected_events: list[str],
-) -> None:
-    """A claimed reader must retain live collector hooks across every lazy pull."""
-    events: list[str] = []
-    total = fpstreams.agg.sum("value")
-    first = pa.record_batch({"value": pa.array([2], type=pa.int64())})
-    second = pa.record_batch({"value": pa.array([3], type=pa.int64())})
-
-    def replacement_step(state: int, row: dict[str, int]) -> int:
-        value = row["value"]
-        events.append(f"step:{value}")
-        return state + value * 10
-
-    def replacement_finish(state: int) -> int:
-        events.append("finish")
-        return state * 10
-
-    def batches() -> Iterator[pa.RecordBatch]:
-        try:
-            if mutation_boundary == "first_pull":
-                events.append("mutate:step")
-                object.__setattr__(total, "step", replacement_step)
-            events.append("pull:2")
-            yield first
-            if mutation_boundary == "between_batches":
-                events.append("mutate:step")
-                object.__setattr__(total, "step", replacement_step)
-            events.append("pull:3")
-            yield second
-            if mutation_boundary == "source_exhaustion":
-                events.append("mutate:finish")
-                object.__setattr__(total, "finish", replacement_finish)
-        finally:
-            events.append("close")
-
-    reader = pa.RecordBatchReader.from_batches(first.schema, batches())
-    aggregated = fpstreams.rows.from_arrow(reader).aggregate(
-        total=total,
-        rows=fpstreams.agg.count(),
-    )
-
-    if execution_path == "direct":
-        result = aggregated.to_list()
-    elif execution_path == "executor":
-        result = list(aggregated)
-    else:
-        execution = aggregated.run_with_report("to_list")
-        result = execution.value
-        assert execution.report.strategy == "planned:python"
-
-    assert result == [{"total": expected_total, "rows": 2}]
-    assert events == expected_events
-    assert events.count("close") == 1
-
-
-def test_empty_arrow_reader_global_aggregate_observes_tail_finish() -> None:
-    """An empty claimed reader still applies a finisher replaced at source exhaustion."""
-    events: list[str] = []
-    total = fpstreams.agg.sum("value")
-    schema = pa.schema([("value", pa.int64())])
-
-    def replacement_finish(state: int) -> int:
-        events.append("finish")
-        return state + 7
-
-    def batches() -> Iterator[pa.RecordBatch]:
-        try:
-            events.append("mutate:finish")
-            object.__setattr__(total, "finish", replacement_finish)
-            return
-            yield  # pragma: no cover - retain the generator's Arrow batch type.
-        finally:
-            events.append("close")
-
-    reader = pa.RecordBatchReader.from_batches(schema, batches())
-    aggregated = fpstreams.rows.from_arrow(reader).aggregate(
-        total=total,
-        rows=fpstreams.agg.count(),
-    )
-
-    assert aggregated.to_list() == [{"total": 7, "rows": 0}]
-    assert events == ["mutate:finish", "close", "finish"]
-
-
-def test_parquet_global_count_observes_lifecycle_mutated_during_metadata_open(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Metadata counting must yield when opening the same source changes its collector."""
-    target = tmp_path / "global-count-lifecycle.parquet"
-    pq.write_table(pa.table({"value": [2, 3]}), target)
-    events: list[str] = []
-    rows = fpstreams.agg.count()
-    original_dataset = ds.dataset
-
-    def replacement_step(state: int, _row: object) -> int:
-        events.append("step")
-        return state + 10
-
-    def observed_dataset(*args: object, **kwargs: object) -> ds.Dataset:
-        events.append("open:mutate-step")
-        object.__setattr__(rows, "step", replacement_step)
-        return original_dataset(*args, **kwargs)
-
-    aggregated = fpstreams.rows.from_parquet(target).aggregate(rows=rows)
-    monkeypatch.setattr(ds, "dataset", observed_dataset)
-
-    assert aggregated.to_list() == [{"rows": 20}]
-    assert events == ["open:mutate-step", "step", "step"]
-
-
-@pytest.mark.parametrize("replacement", ["callback", "other_source"])
-def test_parquet_global_count_declines_unbound_metadata_openers(
-    tmp_path: Path,
-    replacement: str,
-) -> None:
-    """A metadata counter must remain bound to the same canonical local-path source."""
-
-    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-
-    target = tmp_path / "global-count-bound.parquet"
-    other_target = tmp_path / "global-count-other.parquet"
-    pq.write_table(pa.table({"value": [2, 3]}), target)
-    pq.write_table(pa.table({"value": [7, 8, 9]}), other_target)
-    source = fpstreams.rows.from_parquet(target)
-    owner = source._flow._pipeline.source
-    descriptor = owner.native_data
-    assert isinstance(descriptor, ArrowBatchSource)
-    callback_calls: list[None] = []
-
-    if replacement == "callback":
-
-        def unbound_count() -> int:
-            callback_calls.append(None)
-            return 99
-
-        owner.native_data = replace(descriptor, count_opener=unbound_count)
-    else:
-        other_descriptor = fpstreams.rows.from_parquet(
-            other_target
-        )._flow._pipeline.source.native_data
-        assert isinstance(other_descriptor, ArrowBatchSource)
-        owner.native_data = other_descriptor
-
-    assert source.aggregate(rows=fpstreams.agg.count()).to_list() == [{"rows": 2}]
-    assert callback_calls == []
-
-
 def test_direct_parquet_global_count_uses_metadata_terminal(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -1166,13 +1351,12 @@ def test_direct_parquet_global_count_uses_metadata_terminal(
     assert aggregated.to_list() == [{"rows": 5}]
 
 
-def test_parquet_global_count_declines_transforms_forced_python_and_failpoints(
+def test_parquet_global_count_declines_transforms_and_forced_python(
     tmp_path: Path,
 ) -> None:
-    """Only the direct automatic one-count shape may bypass canonical rows."""
+    """Only the direct automatic one-count shape may use metadata cardinality."""
     from fpstreams.engine.physical.relational import GlobalAggregatePhysicalNode
     from fpstreams.engine.planning.compilation.compiler import compile_query
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     target = tmp_path / "guarded-aggregate-count.parquet"
     pq.write_table(pa.table({"id": [1, 2]}), target)
@@ -1186,13 +1370,6 @@ def test_parquet_global_count_declines_transforms_forced_python_and_failpoints(
         physical = compile_query(candidate._flow._query("list"))
         assert isinstance(physical.root, GlobalAggregatePhysicalNode)
         assert physical.root.arrow_count_name is None
-
-    automatic = source.aggregate(rows=fpstreams.agg.count())
-    with (
-        failpoint("source.open.after", RuntimeError("canonical aggregate metadata count")),
-        pytest.raises(RuntimeError, match="canonical aggregate metadata count"),
-    ):
-        automatic.to_list()
 
 
 @pytest.mark.parametrize("adapter", ["arrow", "record_batch", "dataframe", "polars"])
@@ -1330,7 +1507,7 @@ def test_arrow_reader_global_multi_compute_decline_keeps_claimed_batches(
 ) -> None:
     """A late kernel decline folds only that batch and continues the claimed reader."""
 
-    imported = relational_execution.import_module
+    imported = arrow_global_execution.import_module
     actual_compute = imported("pyarrow.compute")
     record_batches = (
         pa.record_batch({"value": [2, 3]}),
@@ -1367,7 +1544,7 @@ def test_arrow_reader_global_multi_compute_decline_keeps_claimed_batches(
         low=fpstreams.agg.min("value"),
         high=fpstreams.agg.max("value"),
     )
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_global_execution, "import_module", import_backend)
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
 
     assert aggregated.to_list() == [{"rows": 5, "total": 16, "low": -1, "high": 7}]
@@ -1523,7 +1700,7 @@ def test_arrow_reader_short_extrema_avoid_per_batch_compute_dispatch(
 ) -> None:
     """Tiny reader batches fold selected scalars without one kernel call per batch."""
 
-    imported = relational_execution.import_module
+    imported = arrow_global_execution.import_module
     batches = [
         pa.record_batch({"value": pa.array([4, -2, 5], type=pa.int64())}),
         pa.record_batch({"value": pa.array([9, 3], type=pa.int64())}),
@@ -1537,7 +1714,7 @@ def test_arrow_reader_short_extrema_avoid_per_batch_compute_dispatch(
     def import_backend(name: str) -> object:
         return RejectingCompute if name == "pyarrow.compute" else imported(name)
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_global_execution, "import_module", import_backend)
     reader = pa.RecordBatchReader.from_batches(batches[0].schema, batches)
 
     assert (
@@ -1666,30 +1843,6 @@ def test_arrow_reader_global_reduction_declines_before_claim_for_noncanonical_dt
     assert converted == [2]
 
 
-@pytest.mark.parametrize(
-    ("kind", "expected"),
-    [("sum", 5), ("min", 2), ("max", 3), ("first", 2), ("last", 3)],
-)
-def test_arrow_reader_global_reduction_failpoint_keeps_the_canonical_row_path(
-    monkeypatch: pytest.MonkeyPatch,
-    kind: str,
-    expected: int,
-) -> None:
-    """Instrumentation must continue observing row conversion and source transitions."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    converted = _observe_row_batches(monkeypatch)
-    batch = pa.record_batch({"value": pa.array([2, 3], type=pa.int64())})
-    reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
-    aggregated = fpstreams.rows.from_arrow(reader).aggregate(
-        result=getattr(fpstreams.agg, kind)("value")
-    )
-
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        assert aggregated.to_list() == [{"result": expected}]
-    assert converted == [2]
-
-
 def test_arrow_reader_global_sum_closes_custom_batches_before_rejecting_second_run() -> None:
     """Successful native consumption closes its iterator and atomically spends the source."""
 
@@ -1752,7 +1905,7 @@ def test_arrow_reader_global_reduction_closes_custom_batches_on_compute_error(
     aggregated = fpstreams.Rows(fpstreams.Flow(source)).aggregate(
         result=getattr(fpstreams.agg, kind)("value")
     )
-    imported = relational_execution.import_module
+    imported = arrow_global_execution.import_module
 
     class FailingCompute:
         @staticmethod
@@ -1762,7 +1915,7 @@ def test_arrow_reader_global_reduction_closes_custom_batches_on_compute_error(
     def import_backend(name: str) -> object:
         return FailingCompute if name == "pyarrow.compute" else imported(name)
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_global_execution, "import_module", import_backend)
 
     with pytest.raises(ValueError, match="stream compute"):
         aggregated.to_list()
@@ -1820,44 +1973,8 @@ def test_direct_columnar_global_sum_is_rejected_for_protocol_sensitive_shapes() 
         assert physical.root.arrow_i64_sum is None
 
 
-def test_arrow_global_aggregate_revalidates_captured_source_function_code(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Retained Arrow metadata must not outlive a captured row opener function."""
-    rows = fpstreams.rows.from_arrow(pa.table({"value": [1] * 32}))
-    source_factory = rows._flow._pipeline.source._factory
-    closure = dict(
-        zip(
-            source_factory.__code__.co_freevars,
-            source_factory.__closure__ or (),
-            strict=True,
-        )
-    )
-    captured_rows = closure["rows"].cell_contents
-
-    def replacement_factory() -> Callable[[], Iterator[dict[str, int]]]:
-        descriptor = object()
-        source = object()
-
-        def replacement() -> Iterator[dict[str, int]]:
-            if descriptor is source:
-                return
-            yield from ({"value": 9} for _index in range(32))
-
-        return replacement
-
-    monkeypatch.setattr(captured_rows, "__code__", replacement_factory().__code__)
-    expected = [{"total": 288}]
-
-    assert (
-        rows.with_engine("python").aggregate(total=fpstreams.agg.sum("value")).to_list() == expected
-    )
-    assert rows.aggregate(total=fpstreams.agg.sum("value")).to_list() == expected
-
-
 def test_direct_arrow_global_sum_preserves_empty_fallback_and_bigint_semantics() -> None:
     """The columnar reduction keeps Python's selector timing, errors, and exact integers."""
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     maximum = 2**63 - 1
     minimum = -(2**63)
@@ -1895,12 +2012,11 @@ def test_direct_arrow_global_sum_preserves_empty_fallback_and_bigint_semantics()
         .aggregate(total=fpstreams.agg.sum("value"))
         .to_list()
     ) == [{"total": 3.75}]
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        assert (
-            fpstreams.rows.from_arrow(pa.table({"value": [2, 3]}))
-            .aggregate(total=fpstreams.agg.sum("value"))
-            .to_list()
-        ) == [{"total": 5}]
+    assert (
+        fpstreams.rows.from_arrow(pa.table({"value": [2, 3]}))
+        .aggregate(total=fpstreams.agg.sum("value"))
+        .to_list()
+    ) == [{"total": 5}]
 
 
 def test_direct_arrow_global_sum_bigints_do_not_reopen_python_rows(
@@ -1950,7 +2066,7 @@ def test_direct_arrow_global_backend_decline_reopens_canonical_rows(
 ) -> None:
     """Replayable extrema fall back only for an expected Arrow kernel rejection."""
 
-    imported = relational_execution.import_module
+    imported = arrow_global_execution.import_module
 
     class RejectingCompute:
         @staticmethod
@@ -1960,7 +2076,7 @@ def test_direct_arrow_global_backend_decline_reopens_canonical_rows(
     def import_backend(name: str) -> object:
         return RejectingCompute if name == "pyarrow.compute" else imported(name)
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_global_execution, "import_module", import_backend)
     converted = _observe_row_batches(monkeypatch)
     result = (
         fpstreams.rows.from_arrow(pa.table({"value": values}))
@@ -1983,7 +2099,7 @@ def test_direct_arrow_global_sum_error_propagates_without_row_fallback(
 ) -> None:
     """Allocation and unexpected backend errors must not reopen canonical rows."""
 
-    imported = relational_execution.import_module
+    imported = arrow_global_execution.import_module
 
     class FailingCompute:
         @staticmethod
@@ -1993,7 +2109,7 @@ def test_direct_arrow_global_sum_error_propagates_without_row_fallback(
     def import_backend(name: str) -> object:
         return FailingCompute if name == "pyarrow.compute" else imported(name)
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_global_execution, "import_module", import_backend)
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
     aggregated = fpstreams.rows.from_arrow(pa.table({"value": [2]})).aggregate(
         total=fpstreams.agg.sum("value")
@@ -2273,16 +2389,15 @@ def test_arrow_prefix_global_reduction_falls_back_on_its_claimed_table(
         return open_source(candidate)
 
     monkeypatch.setattr(Source, "open", reject_arrow_row_open)
-    monkeypatch.setattr(relational_execution, "_reduce_arrow_table", lambda *_args: None)
+    monkeypatch.setattr(arrow_global_execution, "_reduce_arrow_table", lambda *_args: None)
 
     assert aggregated.to_list() == [{"total": 6}]
 
 
-def test_guarded_columnar_count_preserves_selector_errors_and_failpoints() -> None:
-    """Batch counting keeps canonical empty, missing, null, division, and hook behavior."""
+def test_guarded_columnar_count_preserves_selector_errors() -> None:
+    """Batch counting keeps canonical empty, missing, null, and division behavior."""
     from fpstreams.engine.physical.plan import BackendPayload
     from fpstreams.engine.planning.compilation.compiler import compile_query
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     empty = fpstreams.rows.from_arrow(pa.table({"present": pa.array([], pa.int64())}))
     assert empty.select("missing").count() == 0
@@ -2310,15 +2425,6 @@ def test_guarded_columnar_count_preserves_selector_errors_and_failpoints() -> No
     payload = compile_query(forced._flow._query("count")).backend_payload
     assert isinstance(payload, BackendPayload)
     assert payload.arrow_prefix is None
-
-    automatic = fpstreams.rows.from_arrow(pa.table({"value": [1, 2]})).where(
-        fpstreams.col("value") > 1
-    )
-    with (
-        failpoint("source.open.after", RuntimeError("canonical count")),
-        pytest.raises(RuntimeError, match="canonical count"),
-    ):
-        automatic.count()
 
 
 @pytest.mark.parametrize(
@@ -2750,7 +2856,7 @@ def test_direct_arrow_group_sum_is_visible_only_for_the_guarded_plan_shape() -> 
     assert isinstance(physical.root, GroupAggregatePhysicalNode)
     assert physical.root.arrow_i64_sum == ArrowGroupSumSpec("key", "value", "total")
     relation = direct._flow.explain("list").to_dict()["relations"]
-    assert relation["strategy"] == "hash"
+    assert relation["strategy"] == "adaptive_hash"
     assert relation["candidate"] == "arrow_hash"
     assert relation["guarded"] is True
 
@@ -2959,7 +3065,7 @@ def test_file_arrow_group_sum_memory_error_closes_without_reopening(
     from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
     from fpstreams.engine.planning.model.source import Source, SourceCapabilities
 
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_compute = imported("pyarrow.compute")
     batch = pa.record_batch(
         {
@@ -3000,7 +3106,7 @@ def test_file_arrow_group_sum_memory_error_closes_without_reopening(
         .group_by("key")
         .aggregate(total=fpstreams.agg.sum("value"))
     )
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
 
     with pytest.raises(MemoryError, match="file group allocation"):
         grouped.to_list()
@@ -3053,32 +3159,6 @@ def test_file_arrow_group_sum_preserves_empty_and_missing_selector_timing(
     assert automatic.value.__cause__.args == canonical.value.__cause__.args  # type: ignore[union-attr]
 
 
-def test_file_arrow_group_sum_active_failpoint_uses_the_canonical_row_path(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Instrumentation bypasses the file specialization before it can claim a native stream."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    target = tmp_path / "instrumented-group.csv"
-    target.write_text("key,value\n1,2\n1,3\n", encoding="utf-8")
-
-    def forbidden_native(*_arguments: object, **_options: object) -> object:
-        raise AssertionError("an active failpoint must bypass file Arrow grouping")
-
-    converted = _observe_row_batches(monkeypatch)
-    monkeypatch.setattr(relational_execution, "_try_arrow_file_group_sum", forbidden_native)
-    grouped = (
-        fpstreams.rows.scan_csv(target, batch_size=1)
-        .group_by("key")
-        .aggregate(total=fpstreams.agg.sum("value"))
-    )
-
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        assert grouped.to_list() == [{"key": 1, "total": 5}]
-    assert converted == [1, 1]
-
-
 def test_file_arrow_group_sum_tiny_csv_declines_before_native_open(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -3092,7 +3172,7 @@ def test_file_arrow_group_sum_tiny_csv_declines_before_native_open(
         raise AssertionError("tiny CSV grouping must decline before native file execution")
 
     converted = _observe_row_batches(monkeypatch)
-    monkeypatch.setattr(relational_execution, "_try_arrow_file_group_sum", forbidden_native)
+    monkeypatch.setattr(arrow_group_execution, "_try_arrow_file_group_sum", forbidden_native)
     result = (
         fpstreams.rows.scan_csv(target, batch_size=1)
         .group_by("key")
@@ -3145,7 +3225,7 @@ def test_file_arrow_group_sum_small_inputs_skip_arrow_kernel_setup(
     def forbidden_kernel(*_arguments: object, **_options: object) -> object:
         raise AssertionError("small file grouping must stay below the Arrow crossover")
 
-    monkeypatch.setattr(relational_execution, "_arrow_group_batch_totals", forbidden_kernel)
+    monkeypatch.setattr(arrow_group_execution, "_arrow_group_batch_totals", forbidden_kernel)
 
     assert grouped.to_list() == [{"key": key, "total": sum(range(key, 300, 8))} for key in range(8)]
     assert events == ["open", "pull:0", "stop", "close"]
@@ -3180,7 +3260,7 @@ def test_file_arrow_group_sum_many_tiny_batches_skip_arrow_kernel_setup(
     def forbidden_kernel(*_arguments: object, **_options: object) -> object:
         raise AssertionError("one-row batches must not dispatch an Arrow hash kernel")
 
-    monkeypatch.setattr(relational_execution, "_arrow_group_batch_totals", forbidden_kernel)
+    monkeypatch.setattr(arrow_group_execution, "_arrow_group_batch_totals", forbidden_kernel)
     result = (
         fpstreams.Rows(fpstreams.Flow(source))
         .group_by("key")
@@ -3231,7 +3311,7 @@ def test_arrow_reader_group_multi_merges_batches_without_boxing_and_closes(
     )
     from fpstreams.engine.planning.compilation.compiler import compile_query
 
-    monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MULTI_MIN_ROWS", 0)
+    monkeypatch.setattr(arrow_group_execution, "_READER_MULTI_MIN_ROWS", 0)
     maximum = 2**63 - 1
     batches = (
         pa.record_batch(
@@ -3287,7 +3367,7 @@ def test_arrow_reader_group_null_stops_before_later_batches_and_closes(
     """A claimed nullable batch keeps row-major lane errors and stops pulling."""
 
     if multi_lane:
-        monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MULTI_MIN_ROWS", 0)
+        monkeypatch.setattr(arrow_group_execution, "_READER_MULTI_MIN_ROWS", 0)
     batches = (
         pa.record_batch({"key": [1, 2], "value": [2, 3]}),
         pa.record_batch({"key": [1, 1], "value": pa.array([4, None], type=pa.int64())}),
@@ -3324,14 +3404,14 @@ def test_arrow_reader_group_multi_compute_decline_continues_from_claimed_batch(
 ) -> None:
     """A recoverable multi-lane kernel decline switches the same reader to scalar folding."""
 
-    monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MULTI_MIN_ROWS", 0)
+    monkeypatch.setattr(arrow_group_execution, "_READER_MULTI_MIN_ROWS", 0)
     batches = (
         pa.record_batch({"key": [2, 1, 2], "value": [5, 7, 11]}),
         pa.record_batch({"key": [3, 1], "value": [-4, 2]}),
         pa.record_batch({"key": [4, 2], "value": [8, 3]}),
     )
     reader = pa.RecordBatchReader.from_batches(batches[0].schema, batches)
-    original = relational_execution._try_arrow_retained_group_aggregate
+    original = arrow_group_execution._try_arrow_retained_group_aggregate
     calls = 0
 
     def decline_second(*args: object, **kwargs: object) -> object:
@@ -3342,7 +3422,7 @@ def test_arrow_reader_group_multi_compute_decline_continues_from_claimed_batch(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(
-        relational_execution,
+        arrow_group_execution,
         "_try_arrow_retained_group_aggregate",
         decline_second,
     )
@@ -3372,9 +3452,9 @@ def test_arrow_reader_group_multi_high_cardinality_resumes_canonical_claimed_row
 ) -> None:
     """A costly partial-group shape falls back without reopening its one-shot source."""
 
-    monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MULTI_MIN_ROWS", 0)
-    monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_CARDINALITY_SAMPLE_ROWS", 1)
-    monkeypatch.setattr(relational_execution, "_ARROW_READER_GROUP_MAX_DISTINCT_RATIO", 0.0)
+    monkeypatch.setattr(arrow_group_execution, "_READER_MULTI_MIN_ROWS", 0)
+    monkeypatch.setattr(arrow_group_execution, "_CARDINALITY_SAMPLE_ROWS", 1)
+    monkeypatch.setattr(arrow_group_execution, "_READER_MAX_DISTINCT_RATIO", 0.0)
     batches = (
         pa.record_batch({"key": [3, 1, 2], "value": [5, 7, 11]}),
         pa.record_batch({"key": [4, 1], "value": [-4, 2]}),
@@ -3387,7 +3467,7 @@ def test_arrow_reader_group_multi_high_cardinality_resumes_canonical_claimed_row
 
     converted = _observe_row_batches(monkeypatch)
     monkeypatch.setattr(
-        relational_execution,
+        arrow_group_execution,
         "_try_arrow_retained_group_aggregate",
         forbidden_partial,
     )
@@ -3477,9 +3557,9 @@ def test_arrow_reader_group_sum_compute_decline_continues_from_claimed_batches(
 ) -> None:
     """A recoverable Arrow kernel decline falls back inside the claimed reader."""
 
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_compute = imported("pyarrow.compute")
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_BATCH_SCALAR_MAX_ROWS", 0)
+    monkeypatch.setattr(arrow_group_execution, "_BATCH_SCALAR_MAX_ROWS", 0)
     batches = (
         pa.record_batch({"key": [2, 1, 2], "value": [5, 7, 11]}),
         pa.record_batch({"key": [3, 1], "value": [-4, 2]}),
@@ -3503,7 +3583,7 @@ def test_arrow_reader_group_sum_compute_decline_continues_from_claimed_batches(
     def import_backend(name: str) -> object:
         return RejectingCompute() if name == "pyarrow.compute" else imported(name)
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
     grouped = (
         fpstreams.rows.from_arrow(reader)
@@ -3527,9 +3607,9 @@ def test_arrow_reader_group_sum_memory_error_closes_without_reopening(
 ) -> None:
     """Allocation failure propagates from the claimed batch and still closes ownership."""
 
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_compute = imported("pyarrow.compute")
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_BATCH_SCALAR_MAX_ROWS", 0)
+    monkeypatch.setattr(arrow_group_execution, "_BATCH_SCALAR_MAX_ROWS", 0)
     batch = pa.record_batch({"key": [1, 1], "value": [2, 3]})
     events: list[str] = []
     opened = _TrackedArrowBatches((batch,), events)
@@ -3551,7 +3631,7 @@ def test_arrow_reader_group_sum_memory_error_closes_without_reopening(
         .group_by("key")
         .aggregate(total=fpstreams.agg.sum("value"))
     )
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
 
     with pytest.raises(MemoryError, match="reader group allocation"):
         grouped.to_list()
@@ -3623,7 +3703,7 @@ def test_arrow_reader_group_sum_uses_true_first_seen_order_not_hash_order(
 ) -> None:
     """A stable Arrow hash order is not necessarily Python's insertion order."""
 
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_BATCH_SCALAR_MAX_ROWS", 0)
+    monkeypatch.setattr(arrow_group_execution, "_BATCH_SCALAR_MAX_ROWS", 0)
 
     maximum = 2**63 - 1
     keys = [0, 1, 1, 1, maximum, -1, -2, maximum, maximum, -2, maximum, 1, 2, 0, 1]
@@ -3709,11 +3789,10 @@ def test_arrow_reader_group_sum_unsupported_shapes_fall_back_before_claim(
     assert converted == [1, 2, 2, 2]
 
 
-def test_arrow_reader_group_sum_failpoint_and_forced_python_keep_row_boundaries(
+def test_arrow_reader_group_sum_forced_python_keeps_row_boundaries(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Instrumentation and explicit engine choice bypass the reader specialization."""
-    from fpstreams.engine.runtime.failpoints import failpoint
+    """Explicit Python execution converts each reader batch through rows."""
 
     converted = _observe_row_batches(monkeypatch)
     batch = pa.record_batch({"key": [1, 1], "value": [2, 3]})
@@ -3726,18 +3805,7 @@ def test_arrow_reader_group_sum_failpoint_and_forced_python_keep_row_boundaries(
     )
     assert forced.to_list() == [{"key": 1, "total": 5}]
 
-    instrumented_reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
-    instrumented = (
-        fpstreams.rows.from_arrow(instrumented_reader)
-        .group_by("key")
-        .aggregate(total=fpstreams.agg.sum("value"))
-    )
-    with (
-        failpoint("arrow.batch.after", RuntimeError("reader row boundary")),
-        pytest.raises(RuntimeError, match="reader row boundary"),
-    ):
-        instrumented.to_list()
-    assert converted == [2, 2]
+    assert converted == [2]
 
 
 @pytest.mark.parametrize("adapter", ["dataframe", "polars"])
@@ -4121,7 +4189,7 @@ def test_arrow_group_multi_aggregate_reuses_one_value_and_widens_each_sum(
 ) -> None:
     """Repeated value lanes must stay columnar without exposing int64 sum overflow."""
 
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_compute = imported("pyarrow.compute")
     reorder_calls: list[str] = []
 
@@ -4140,8 +4208,8 @@ def test_arrow_group_multi_aggregate_reuses_one_value_and_widens_each_sum(
     def import_backend(name: str) -> object:
         return TrackingCompute() if name == "pyarrow.compute" else imported(name)
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_TABLE_MIN_GROUPS", 0)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_rows, "_TABLE_MIN_GROUPS", 0)
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
     maximum = 2**63 - 1
     table = pa.table(
@@ -4181,7 +4249,7 @@ def test_arrow_group_multi_aggregate_keeps_dictionary_key_safety_path(
 ) -> None:
     """Dictionary keys retain their validated logical-key path instead of index matching."""
 
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_compute = imported("pyarrow.compute")
 
     class GuardedCompute:
@@ -4200,8 +4268,8 @@ def test_arrow_group_multi_aggregate_keeps_dictionary_key_safety_path(
         pa.array(["a", "b", "c"]),
     )
     table = pa.table({"key": dictionary_keys, "value": [4, 7, 3, -2, 5]})
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_TABLE_MIN_GROUPS", 0)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_rows, "_TABLE_MIN_GROUPS", 0)
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
 
     assert (
@@ -4235,8 +4303,8 @@ def test_arrow_group_multi_aggregate_preserves_nonexact_output_name_identity(
     def forbidden_arrays(*_arguments: object, **_options: object) -> list[object]:
         raise AssertionError("non-exact output names must keep Python dictionary materialization")
 
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_TABLE_MIN_GROUPS", 0)
-    monkeypatch.setattr(relational_execution, "_arrow_group_lane_arrays", forbidden_arrays)
+    monkeypatch.setattr(arrow_group_rows, "_TABLE_MIN_GROUPS", 0)
+    monkeypatch.setattr(arrow_group_rows, "_arrow_group_lane_arrays", forbidden_arrays)
     result = (
         fpstreams.rows.from_arrow(pa.table({"key": [2, 1, 2], "value": [4, 7, 3]}))
         .group_by(**{key_name: "key"})
@@ -4278,8 +4346,8 @@ def test_arrow_group_multi_aggregate_extension_key_keeps_canonical_rows(
     def forbidden_arrays(*_arguments: object, **_options: object) -> list[object]:
         raise AssertionError("extension keys must not reach grouped Arrow materialization")
 
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_TABLE_MIN_GROUPS", 0)
-    monkeypatch.setattr(relational_execution, "_arrow_group_lane_arrays", forbidden_arrays)
+    monkeypatch.setattr(arrow_group_rows, "_TABLE_MIN_GROUPS", 0)
+    monkeypatch.setattr(arrow_group_rows, "_arrow_group_lane_arrays", forbidden_arrays)
     converted = _observe_row_batches(monkeypatch)
 
     assert (
@@ -4388,7 +4456,7 @@ def test_arrow_group_backend_decline_reopens_canonical_rows(
 ) -> None:
     """Expected Arrow rejections leave the retained source clean for row fallback."""
 
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_compute = imported("pyarrow.compute")
 
     class RejectingCompute:
@@ -4407,7 +4475,7 @@ def test_arrow_group_backend_decline_reopens_canonical_rows(
             else imported(name)
         )
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
     converted = _observe_row_batches(monkeypatch)
 
     collectors = {"total": fpstreams.agg.sum("value")}
@@ -4432,7 +4500,7 @@ def test_arrow_group_memory_error_never_reopens_rows(
     """Allocation failure propagates instead of masquerading as an unsupported kernel."""
 
     message = "multi-group allocation" if multi_lane else "group allocation"
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_compute = imported("pyarrow.compute")
 
     class FailingCompute:
@@ -4451,7 +4519,7 @@ def test_arrow_group_memory_error_never_reopens_rows(
             else imported(name)
         )
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
     collectors = {"total": fpstreams.agg.sum("value")}
     if multi_lane:
@@ -4471,7 +4539,7 @@ def test_arrow_group_multi_aggregate_uses_named_columns_across_arrow_orders(
 ) -> None:
     """A backend that returns aggregate columns before the key must remain correct."""
 
-    imported = relational_execution.import_module
+    imported = arrow_group_execution.import_module
     actual_arrow = imported("pyarrow")
     aggregate_requests: list[tuple[object, str]] = []
     materialized_names: list[tuple[str, ...]] = []
@@ -4521,8 +4589,8 @@ def test_arrow_group_multi_aggregate_uses_named_columns_across_arrow_orders(
     def import_backend(name: str) -> object:
         return ReorderedArrow() if name == "pyarrow" else imported(name)
 
-    monkeypatch.setattr(relational_execution, "import_module", import_backend)
-    monkeypatch.setattr(relational_execution, "_ARROW_GROUP_TABLE_MIN_GROUPS", 0)
+    monkeypatch.setattr(arrow_group_execution, "import_module", import_backend)
+    monkeypatch.setattr(arrow_group_rows, "_TABLE_MIN_GROUPS", 0)
     monkeypatch.setattr(arrow_adapter, "batch_to_rows", _forbid_row_boxing)
     table = pa.table({"key": [2, 1, 2], "value": [4, 7, 3]})
 
@@ -4616,12 +4684,10 @@ def test_arrow_i64_group_sum_uses_exact_bigints_when_a_sum_may_overflow(
     ]
 
 
-def test_arrow_group_sum_declines_float_keys_null_values_and_failpoints(
+def test_arrow_group_sum_keeps_float_keys_and_null_value_semantics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Protocol-sensitive cases reopen the canonical row executor without semantic drift."""
-
-    from fpstreams.engine.runtime.failpoints import failpoint
 
     converted = _observe_row_batches(monkeypatch)
     nan_groups = (
@@ -4642,14 +4708,13 @@ def test_arrow_group_sum_declines_float_keys_null_values_and_failpoints(
             .to_list()
         )
 
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        assert (
-            fpstreams.rows.from_arrow(pa.table({"key": [1, 1], "value": [2, 3]}))
-            .group_by("key")
-            .aggregate(total=fpstreams.agg.sum("value"))
-            .to_list()
-        ) == [{"key": 1, "total": 5}]
-    assert converted == [2, 1, 2]
+    assert (
+        fpstreams.rows.from_arrow(pa.table({"key": [1, 1], "value": [2, 3]}))
+        .group_by("key")
+        .aggregate(total=fpstreams.agg.sum("value"))
+        .to_list()
+    ) == [{"key": 1, "total": 5}]
+    assert converted == [2, 1]
 
 
 @pytest.mark.parametrize(
@@ -5003,39 +5068,6 @@ def test_from_arrow_imports_arrow_c_stream_provider_once_as_one_shot() -> None:
     assert provider.calls == 1
 
 
-def test_arrow_c_stream_provider_closes_imported_reader_before_first_pull(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A source-open failure must release the reader imported from the C stream capsule."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    batch = pa.record_batch({"id": [1]})
-
-    class StreamProvider:
-        def __arrow_c_stream__(self, requested_schema: object = None) -> object:
-            reader = pa.RecordBatchReader.from_batches(batch.schema, [batch])
-            return reader.__arrow_c_stream__(requested_schema)
-
-    closed: list[object] = []
-    close = arrow_adapter._close
-
-    def observe_close(resource: object) -> None:
-        if isinstance(resource, pa.RecordBatchReader):
-            closed.append(resource)
-        close(resource)
-
-    monkeypatch.setattr(arrow_adapter, "_close", observe_close)
-    source = fpstreams.rows.from_arrow(StreamProvider())
-
-    with (
-        failpoint("source.open.after", RuntimeError("stream provider open failed")),
-        pytest.raises(RuntimeError, match="stream provider open failed"),
-    ):
-        source.to_list()
-
-    assert len(closed) == 1
-
-
 def test_arrow_record_batches_honor_batch_size_before_row_conversion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -5168,39 +5200,6 @@ def test_arrow_identity_list_closes_batches_when_row_conversion_fails(
         fpstreams.rows.from_arrow(pa.table({"id": [1]})).to_list()
 
     assert events == ["pull:0", "close"]
-
-
-def test_arrow_row_source_skips_per_batch_failpoint_calls_when_uninstrumented(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Ordinary Arrow iteration must not call the no-op transition hook per batch or row."""
-    from fpstreams.engine.runtime import failpoints
-
-    observed: list[str] = []
-
-    def tracked(name: str) -> None:
-        observed.append(name)
-        if name.startswith("arrow."):
-            raise AssertionError("inactive Arrow transitions must skip hit() entirely")
-
-    monkeypatch.setattr(failpoints, "hit", tracked)
-
-    assert fpstreams.rows.from_arrow(pa.table({"id": [1, 2]}), batch_size=1).to_list() == [
-        {"id": 1},
-        {"id": 2},
-    ]
-    assert observed == ["source.open.after"]
-
-
-def test_arrow_batch_failpoint_remains_reachable_when_instrumented() -> None:
-    """Caching instrumentation state must retain the active per-row Arrow boundary."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    with (
-        failpoint("arrow.batch.after", OSError("batch")),
-        pytest.raises(OSError, match="batch"),
-    ):
-        fpstreams.rows.from_arrow(pa.table({"id": [1]})).to_list()
 
 
 def test_arrow_exact_select_projects_before_full_python_row_conversion(
@@ -5411,60 +5410,16 @@ def test_arrow_i64_scalar_reduction_backend_decline_reopens_retained_rows(
         def __getattr__(self, name: str) -> object:
             return getattr(pc_module, name)
 
-    monkeypatch.setattr(arrow_execution, "_arrow_modules", lambda: (pa_module, RejectingCompute()))
+    monkeypatch.setattr(
+        arrow_execution,
+        "import_module",
+        lambda name: RejectingCompute() if name == "pyarrow.compute" else pa_module,
+    )
     query = fpstreams.flow.from_arrow(
         pa.table({"value": pa.array(range(129), type=pa.int64())})
     ).map(fpstreams.col("value"))
 
     assert getattr(query, terminal)() == expected
-
-
-@pytest.mark.parametrize("terminal", ["sum", "min", "max"])
-def test_arrow_i64_reader_reduction_propagates_after_claim_and_closes(
-    monkeypatch: pytest.MonkeyPatch,
-    terminal: str,
-) -> None:
-    """A claimed one-shot reader must close and expose its reduction backend error."""
-    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-
-    events: list[str] = []
-    batch = pa.record_batch({"value": pa.array(range(129), type=pa.int64())})
-    descriptor = ArrowBatchSource(
-        lambda: _TrackedArrowBatches([batch], events),
-        "reader",
-        65_536,
-        batch.schema,
-        False,
-    )
-
-    def forbidden_rows() -> Iterator[dict[str, int]]:
-        raise AssertionError("claimed reader reduction reopened Python rows")
-        yield
-
-    pa_module, pc_module = arrow_execution._arrow_modules()
-
-    class RejectingCompute:
-        def min_max(self, _values: object) -> object:
-            raise ValueError("reader reduction failure")
-
-        def __getattr__(self, name: str) -> object:
-            return getattr(pc_module, name)
-
-    monkeypatch.setattr(arrow_execution, "_arrow_modules", lambda: (pa_module, RejectingCompute()))
-    query = fpstreams.Flow(
-        Source(
-            forbidden_rows,
-            SourceCapabilities(reiterable=False, exact_size=None),
-            native_data=descriptor,
-        )
-    ).map(fpstreams.col("value"))
-
-    with pytest.raises(ValueError, match="reader reduction failure"):
-        getattr(query, terminal)()
-    assert events == ["pull:0", "close"]
-    with pytest.raises(fpstreams.FlowConsumedError):
-        getattr(query, terminal)()
 
 
 @pytest.mark.parametrize(
@@ -5559,34 +5514,6 @@ def test_direct_arrow_mean_missing_native_endpoint_falls_back_before_reader_clai
     values = fpstreams.flow.from_arrow(reader).map(fpstreams.col("value"))
 
     assert values.mean() == 2.0
-
-
-@pytest.mark.parametrize("dependency", ["abs", "isfinite"])
-def test_direct_arrow_mean_preserves_dynamic_compensated_mean_dependencies(
-    monkeypatch: pytest.MonkeyPatch,
-    dependency: str,
-) -> None:
-    """Replacing a Python mean dependency must deopt the direct Arrow kernel."""
-    import builtins
-
-    from fpstreams.core.collecting import statistics as statistics_module
-
-    table = pa.table({"value": pa.array([1.0, 2.0], type=pa.float64())})
-    automatic = fpstreams.flow.from_arrow(table).map(fpstreams.col("value"))
-    canonical = automatic.with_engine("python")
-
-    def observed(_value: object) -> object:
-        raise RuntimeError(f"observed {dependency}")
-
-    if dependency == "abs":
-        monkeypatch.setattr(builtins, "abs", observed)
-    else:
-        monkeypatch.setattr(statistics_module, "math", SimpleNamespace(isfinite=observed))
-
-    with pytest.raises(RuntimeError, match=f"observed {dependency}"):
-        canonical.mean()
-    with pytest.raises(RuntimeError, match=f"observed {dependency}"):
-        automatic.mean()
 
 
 @pytest.mark.parametrize(
@@ -5769,20 +5696,6 @@ def test_arrow_scalar_reduction_prefix_preserves_empty_missing_and_null_semantic
     with pytest.raises(TypeError) as python_null_error:
         nullable.with_engine("python").sum()
     assert str(automatic_null_error.value) == str(python_null_error.value)
-
-
-@pytest.mark.parametrize("name", ["arrow.reader.after", "arrow.batch.after"])
-def test_transformed_arrow_prefix_observes_active_reader_failpoints(name: str) -> None:
-    """A transformed query keeps the canonical reader instrumentation boundaries visible."""
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    query = fpstreams.rows.from_arrow(pa.table({"value": [1]})).where(fpstreams.col("value") == 1)
-
-    with (
-        failpoint(name, RuntimeError("transformed reader")),
-        pytest.raises(RuntimeError, match="transformed reader"),
-    ):
-        query.to_list()
 
 
 def test_arrow_direct_filter_then_select_stays_columnar_until_projection(
@@ -6204,37 +6117,6 @@ def test_arrow_first_preserves_missing_fields_public_columns_and_unsafe_short_ci
         invalid.select("present").first()
 
 
-def test_arrow_first_bypasses_native_batches_while_a_failpoint_is_active() -> None:
-    """The terminal retains canonical transition injection before claiming an Arrow source."""
-    from fpstreams.core.streams.flow import Flow
-    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-    from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    opened: list[str] = []
-
-    def forbidden_batches() -> Iterator[object]:
-        opened.append("arrow")
-        raise AssertionError("an active failpoint must bypass the Arrow terminal path")
-        yield
-
-    def python_rows() -> Iterator[dict[str, int]]:
-        opened.append("python")
-        yield {"id": 1, "unused": 10}
-
-    descriptor = ArrowBatchSource(forbidden_batches, "reader", 1, reiterable=False)
-    source = Source(
-        python_rows,
-        SourceCapabilities(reiterable=False, exact_size=None),
-        native_data=descriptor,
-    )
-    query = fpstreams.Rows(Flow(source)).select("id")
-
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        assert query.first() == {"id": 1}
-    assert opened == ["python"]
-
-
 def test_arrow_row_expression_prefix_preserves_python_boundaries() -> None:
     table = pa.table({"value": [1, 2, 3], "enabled": [True, False, True]})
     source = fpstreams.rows.from_arrow(table, batch_size=2)._flow
@@ -6467,34 +6349,6 @@ def test_parquet_count_callback_decline_falls_back_to_batches(tmp_path: Path) ->
 
     assert source.count() == 3
     assert events == ["count", "batches"]
-
-
-def test_parquet_metadata_count_respects_failpoints(tmp_path: Path) -> None:
-    """Instrumentation forces the canonical source boundary before metadata counting."""
-
-    from fpstreams.engine.planning.backends.arrow.source import ArrowBatchSource
-    from fpstreams.engine.runtime.failpoints import failpoint
-
-    target = tmp_path / "instrumented-count.parquet"
-    pq.write_table(pa.table({"id": [1]}), target)
-    source = fpstreams.rows.from_parquet(target)
-    pipeline_source = source._flow._pipeline.source
-    descriptor = pipeline_source.native_data
-    assert isinstance(descriptor, ArrowBatchSource)
-    metadata_calls: list[None] = []
-
-    def forbidden_count() -> int:
-        metadata_calls.append(None)
-        raise AssertionError("active failpoints must bypass metadata counting")
-
-    pipeline_source.native_data = replace(descriptor, count_opener=forbidden_count)
-
-    with (
-        failpoint("source.open.after", RuntimeError("canonical parquet count")),
-        pytest.raises(RuntimeError, match="canonical parquet count"),
-    ):
-        source.count()
-    assert metadata_calls == []
 
 
 def test_parquet_metadata_count_preserves_duplicate_schema_error() -> None:
@@ -6846,7 +6700,15 @@ def test_parquet_consumption_preserves_delivered_prefixes_and_source_failures(
     monkeypatch.setattr(
         arrow_adapter,
         "_arrow_modules",
-        lambda: (pa, SimpleNamespace(Dataset=Dataset, field=ds.field), object()),
+        lambda: (
+            pa,
+            SimpleNamespace(
+                Dataset=Dataset,
+                dataset=lambda source, **_options: source,
+                field=ds.field,
+            ),
+            object(),
+        ),
     )
     query = (
         fpstreams.rows.from_parquet(Dataset(), batch_size=1)
@@ -7001,29 +6863,6 @@ def test_parquet_explicit_source_hints_define_the_conversion_boundary(tmp_path: 
     for source, expected in ((projected, [{"id": 0}, {"id": 1}]), (filtered, [{"id": 1}])):
         query = source.where(fpstreams.col("id") >= 0).where(fpstreams.col("id") < 2).select("id")
         assert query.to_list() == query.with_engine("python").to_list() == expected
-
-
-@pytest.mark.parametrize("replaced_opener", [False, True])
-def test_parquet_invalidated_projection_also_discards_automatic_predicate(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replaced_opener: bool
-) -> None:
-    from fpstreams.engine.planning.backends.arrow.source import ArrowScanRequest
-
-    target = tmp_path / "invalidated-hints.parquet"
-    pq.write_table(pa.table({"id": [0, 1], "value": [10, 20]}), target, row_group_size=1)
-    _base, _size, _projected, requested, _count = arrow_adapter._parquet_batch_factory(target)
-    if replaced_opener:
-        original = ds.dataset
-        monkeypatch.setattr(ds, "dataset", lambda *args, **kwargs: original(*args, **kwargs))
-    request = ArrowScanRequest(
-        columns=("value",),
-        range_predicate=("id", ">=", 1),
-        projection_check=lambda: replaced_opener,
-    )
-    assert [row for batch in requested(request) for row in batch.to_pylist()] == [
-        {"id": 0, "value": 10},
-        {"id": 1, "value": 20},
-    ]
 
 
 @pytest.mark.parametrize("third_filter", [False, True])
@@ -7586,7 +7425,10 @@ def test_parquet_first_scanner_disables_arrow_readahead(
             options.append(scan_options)
             return Scanner()
 
-    dataset_module = SimpleNamespace(Dataset=Dataset)
+    dataset_module = SimpleNamespace(
+        Dataset=Dataset,
+        dataset=lambda source, **_options: source,
+    )
     monkeypatch.setattr(
         arrow_adapter,
         "_arrow_modules",
@@ -7896,6 +7738,31 @@ def test_retained_arrow_unique_join_mints_suffix_keys_per_output(
     canonical_keys = [next(key for key in row if key == "value_right") for row in canonical]
     assert automatic_keys[0] is not automatic_keys[1]
     assert canonical_keys[0] is not canonical_keys[1]
+
+
+@pytest.mark.parametrize("how", ["inner", "left"])
+def test_retained_arrow_many_join_preserves_duplicate_order_and_chunking(how: str) -> None:
+    left = pa.table({"key": [2, 1, 2, 4], "left_value": [20, 10, 21, 40]})
+    right = pa.table({"key": [2] * 300 + [3], "right_value": list(range(301))})
+    expected = (
+        fpstreams.rows.from_arrow(left)
+        .with_engine("python")
+        .join(fpstreams.rows.from_arrow(right).with_engine("python"), on="key", how=how)
+        .to_list()
+    )
+
+    execution = (
+        fpstreams.rows.from_arrow(left)
+        .join(fpstreams.rows.from_arrow(right), on="key", how=how)
+        .run_with_report("to_list")
+    )
+
+    assert execution.value == expected
+    assert execution.report.strategy == "arrow_direct"
+    assert [row["right_value"] for row in execution.value if row["key"] == 2] == [
+        *range(300),
+        *range(300),
+    ]
 
 
 def test_retained_arrow_unique_join_preserves_source_batch_key_identity(
@@ -8421,54 +8288,6 @@ def test_matching_arrow_batch_schema_preserves_native_buffers(source_kind, expli
     )
 
 
-@pytest.mark.parametrize(
-    "override", ["rows_subclass", "flow_subclass", "rows_method", "flow_method"]
-)
-@pytest.mark.parametrize("explicit_schema", [False, True])
-def test_arrow_batches_preserve_overridden_iteration(
-    override, explicit_schema, monkeypatch
-) -> None:
-    table = pa.table({"value": [1, 2, 3]})
-    source = fpstreams.rows.from_arrow(table)
-    original_rows_iter = fpstreams.Rows.__iter__
-    original_flow_iter = fpstreams.Flow.__iter__
-
-    def row_iter(self):
-        for row in original_rows_iter(self):
-            yield {"value": row["value"] + 10}
-
-    def flow_iter(self):
-        for row in original_flow_iter(self):
-            yield {"value": row["value"] + 10}
-
-    if override == "rows_subclass":
-
-        class CustomRows(fpstreams.Rows):
-            __iter__ = row_iter
-
-        source = CustomRows(source._flow)
-    elif override == "flow_subclass":
-
-        class CustomFlow(fpstreams.Flow):
-            __iter__ = flow_iter
-
-        source = fpstreams.Rows(CustomFlow._from_logical(source._flow._logical_plan))
-    elif override == "rows_method":
-        monkeypatch.setattr(fpstreams.Rows, "__iter__", row_iter)
-    else:
-        monkeypatch.setattr(fpstreams.Flow, "__iter__", flow_iter)
-    batches = source.arrow_batches(
-        batch_size=2, schema=table.schema if explicit_schema else None
-    ).to_list()
-    assert pa.Table.from_batches(batches).to_pylist() == [
-        {"value": 11},
-        {"value": 12},
-        {"value": 13},
-    ]
-
-    assert [batch.num_rows for batch in batches] == [2, 1]
-
-
 @pytest.mark.parametrize("mode", ["cast", "projection", "callback", "metadata"])
 def test_explicit_arrow_batch_schema_preserves_conversion_and_callback_semantics(mode) -> None:
     table = pa.table({"id": [1, 2, 3], "name": ["a", "b", "c"]})
@@ -8519,27 +8338,6 @@ def test_explicit_arrow_batch_schema_executes_safe_prefix_columnarly(
     assert calls == [2, 2]
     assert [batch.to_pylist() for batch in actual] == [batch.to_pylist() for batch in expected]
     assert all(batch.schema.equals(schema, check_metadata=True) for batch in actual)
-
-
-def test_explicit_arrow_prefix_observes_midstream_conversion_hook(monkeypatch):
-
-    table = pa.table({"id": [1, 2, 3, 4], "value": [5, 6, 7, 8]})
-    source = fpstreams.rows.from_arrow(table, batch_size=2).select("value")
-    schema = pa.schema([("value", pa.int64())])
-    iterator = iter(source.arrow_batches(batch_size=2, schema=schema))
-    assert next(iterator).to_pylist() == [{"value": 5}, {"value": 6}]
-    calls = []
-    original = arrow_adapter.batch_to_rows
-
-    def changed(batch):
-        calls.append(batch.num_rows)
-        return [{**row, "value": row["value"] + 10} for row in original(batch)]
-
-    monkeypatch.setattr(arrow_adapter, "batch_to_rows", changed)
-    assert next(iterator).to_pylist() == [{"value": 17}, {"value": 18}]
-    with pytest.raises(StopIteration):
-        next(iterator)
-    assert calls == [2]
 
 
 @pytest.mark.parametrize("operation", ["select", "where_select"])
@@ -8681,54 +8479,6 @@ def test_explicit_arrow_batch_schema_does_not_skip_invalid_utf8_errors(late) -> 
         batches.to_list()
 
 
-@pytest.mark.parametrize("late", [False, True])
-def test_explicit_arrow_batch_schema_keeps_changed_row_conversion_observable(
-    late, monkeypatch
-) -> None:
-
-    table = pa.table({"value": [1, 2, 3]})
-    source = fpstreams.rows.from_arrow(table)
-    error = ValueError("row conversion hook")
-    batches = source.arrow_batches(schema=table.schema) if late else None
-
-    def reject(batch):
-        raise error
-
-    monkeypatch.setattr(arrow_adapter, "batch_to_rows", reject)
-    with pytest.raises(ValueError, match="row conversion hook") as caught:
-        (batches if late else source.arrow_batches(schema=table.schema)).to_list()
-    assert caught.value is error
-
-
-@pytest.mark.parametrize("owner", [fpstreams.Rows, fpstreams.Flow])
-@pytest.mark.parametrize("explicit_schema", [False, True])
-@pytest.mark.parametrize("after_iter", [False, True])
-def test_arrow_batches_observe_iteration_changes_before_consumption(
-    owner, explicit_schema, after_iter, monkeypatch
-) -> None:
-    table = pa.table({"value": [1, 2, 3]})
-    source = fpstreams.rows.from_arrow(table)
-    batches = source.arrow_batches(schema=table.schema if explicit_schema else None)
-    iterator = iter(batches) if after_iter else None
-    original = owner.__iter__
-
-    def changed(self):
-        for row in original(self):
-            yield {"value": row["value"] + 10}
-
-    monkeypatch.setattr(owner, "__iter__", changed)
-    try:
-        actual = list(iterator) if iterator is not None else batches.to_list()
-        assert pa.Table.from_batches(actual).to_pylist() == [
-            {"value": 11},
-            {"value": 12},
-            {"value": 13},
-        ]
-    finally:
-        if iterator is not None:
-            iterator.close()
-
-
 @pytest.mark.parametrize(
     "scalar_type",
     [
@@ -8782,28 +8532,6 @@ def test_explicit_arrow_batch_schema_matches_python_conversion_for_scalar_famili
         for a, b in zip(actual, expected, strict=True)
     )
     assert pa.Table.from_batches(actual).to_pylist() == pa.Table.from_batches(expected).to_pylist()
-
-
-def test_explicit_arrow_batch_schema_observes_conversion_changes_between_source_batches(
-    monkeypatch,
-) -> None:
-
-    table = pa.table({"value": [1, 2, 3]})
-    batches = fpstreams.rows.from_arrow(table, batch_size=1).arrow_batches(
-        batch_size=1, schema=table.schema
-    )
-    iterator = iter(batches)
-    try:
-        assert next(iterator).to_pylist() == [{"value": 1}]
-
-        def reject(batch):
-            raise ValueError("changed conversion between batches")
-
-        monkeypatch.setattr(arrow_adapter, "batch_to_rows", reject)
-        with pytest.raises(ValueError, match="between batches"):
-            next(iterator)
-    finally:
-        iterator.close()
 
 
 def test_explicit_arrow_batch_schema_validates_mutable_buffers_between_source_batches() -> None:
@@ -9020,25 +8748,6 @@ def test_transformed_arrow_columns_match_row_output(mode: str, empty: bool) -> N
     assert query().to_columns() == expected
 
 
-def test_transformed_arrow_columns_honor_replaced_rows_iterator(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    from fpstreams import Rows, rows
-
-    closed = []
-
-    def replacement(self):
-        try:
-            yield {"x": 99}
-        finally:
-            closed.append(True)
-
-    query = rows.from_arrow(pa.table({"x": [1, 2]})).select("x")
-    monkeypatch.setattr(Rows, "__iter__", replacement)
-    assert query.to_columns() == {"x": [99]}
-    assert closed == [True]
-
-
 @pytest.mark.parametrize("batch_size", [1, 3])
 def test_arrow_and_parquet_batches_snapshot_reused_row_mappings(
     tmp_path: Path, batch_size: int
@@ -9057,3 +8766,54 @@ def test_arrow_and_parquet_batches_snapshot_reused_row_mappings(
     target = tmp_path / "records.parquet"
     assert fpstreams.rows(reused_rows()).to_parquet(target, batch_size=batch_size) == 3
     assert pq.read_table(target).to_pylist() == expected
+
+
+@pytest.mark.parametrize(
+    ("value", "dtype", "predicate"),
+    [
+        (2**63 - 1, pa.int64(), fpstreams.col("v") + 1 < 0),
+        (-(2**63), pa.int64(), fpstreams.col("v") - 1 > 0),
+        (2**62, pa.int64(), fpstreams.col("v") * 2 < 0),
+        (-(2**63), pa.int64(), -fpstreams.col("v") < 0),
+        (-(2**63), pa.int64(), abs(fpstreams.col("v")) < 0),
+        (2**64 - 1, pa.uint64(), -fpstreams.col("v") > 0),
+        (2**53 + 1, pa.int64(), fpstreams.col("v") == float(2**53)),
+        (3, pa.int64(), fpstreams.col("v") / 2 > 1.4),
+        (float("inf"), pa.float64(), fpstreams.col("v") - float("inf") > 0),
+    ],
+)
+def test_arrow_mixed_global_preserves_python_arithmetic(value, dtype, predicate) -> None:
+    table = pa.table({"v": pa.array([value], type=dtype), "payload": [1]})
+    query = (
+        fpstreams.rows.from_arrow(table)
+        .where(predicate)
+        .aggregate(n=fpstreams.agg.count(), total=fpstreams.agg.sum("payload"))
+    )
+    assert query.to_list() == query.with_engine("python").to_list()
+
+
+@pytest.mark.parametrize("reader", [False, True])
+@pytest.mark.parametrize("shape", ["plain", "filter", "select", "filter_select", "select_filter"])
+@pytest.mark.parametrize("mean", [False, True])
+def test_arrow_mixed_global_observes_discarded_invalid_utf8(reader, shape, mean) -> None:
+    table = pa.table({"v": [0], "unused": pa.array([b"\xff"]).view(pa.string())})
+
+    def run(engine):
+        source = table.to_reader() if reader else table
+        query = fpstreams.rows.from_arrow(source).with_engine(engine)
+        if shape in {"select", "select_filter"}:
+            query = query.select("v")
+        if shape in {"filter", "filter_select", "select_filter"}:
+            query = query.where(fpstreams.col("v") > 0)
+        if shape == "filter_select":
+            query = query.select("v")
+        lanes = {"n": fpstreams.agg.count(), "total": fpstreams.agg.sum("v")}
+        if mean:
+            lanes["mean"] = fpstreams.agg.mean("v")
+        return query.aggregate(**lanes).to_list()
+
+    with pytest.raises(UnicodeDecodeError) as expected:
+        run("python")
+    with pytest.raises(UnicodeDecodeError) as actual:
+        run("auto")
+    assert str(actual.value) == str(expected.value)

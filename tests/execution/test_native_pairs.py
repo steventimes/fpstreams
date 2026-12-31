@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Any
@@ -12,7 +11,6 @@ import pytest
 import fpstreams
 from fpstreams import agg, col, flow, lit
 from fpstreams.engine.planning.model.source import Source, SourceCapabilities
-from fpstreams.engine.runtime.failpoints import failpoint
 
 
 def _dictionary_array(indices: list[int | None], values: list[object]) -> Any:
@@ -124,22 +122,9 @@ def test_arrow_dictionary_group_sum_declines_unsafe_dictionary_values(
     assert converted == [len(values)]
 
 
-def test_arrow_dictionary_group_sum_active_failpoint_uses_canonical_rows(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Instrumentation disables the dictionary specialization without changing results."""
-    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
-
-    converted: list[int] = []
-    convert_rows = arrow_adapter.batch_to_rows
-
-    def tracked(batch: Any) -> list[dict[str, object]]:
-        converted.append(batch.num_rows)
-        return convert_rows(batch)
-
-    monkeypatch.setattr(arrow_adapter, "batch_to_rows", tracked)
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        result = _group_sum(_supported_table(differing_dictionaries=False))
+def test_arrow_dictionary_group_sum_uses_canonical_rows() -> None:
+    """Dictionary input preserves grouping and null semantics."""
+    result = _group_sum(_supported_table(differing_dictionaries=False))
 
     assert result == [
         {"key": "a", "total": 4},
@@ -147,7 +132,38 @@ def test_arrow_dictionary_group_sum_active_failpoint_uses_canonical_rows(
         {"key": None, "total": 4},
         {"key": "c", "total": 5},
     ]
-    assert converted == [5]
+
+
+def test_arrow_group_mean_mixed_lanes_uses_nullable_schema_without_row_conversion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Known non-null batches can use Arrow grouped count, sum, and mean kernels."""
+    from fpstreams.data.tabular.adapters import arrow as arrow_adapter
+
+    pa = pytest.importorskip("pyarrow")
+    schema = pa.schema([pa.field("key", pa.int64()), pa.field("value", pa.int64())])
+    table = pa.Table.from_arrays(
+        [pa.array([3, 1, 3, 1, 3]), pa.array([5, 4, 8, 10, 11])],
+        schema=schema,
+    )
+
+    def forbidden_rows(_batch: object) -> list[dict[str, object]]:
+        raise AssertionError("eligible Arrow grouping must not materialize input rows")
+
+    monkeypatch.setattr(arrow_adapter, "batch_to_rows", forbidden_rows)
+    assert (
+        fpstreams.rows.from_arrow(table)
+        .group_by("key")
+        .aggregate(
+            count=fpstreams.agg.count(),
+            total=fpstreams.agg.sum("value"),
+            mean=fpstreams.agg.mean("value"),
+        )
+        .to_list()
+    ) == [
+        {"key": 3, "count": 3, "total": 24, "mean": 8.0},
+        {"key": 1, "count": 2, "total": 14, "mean": 7.0},
+    ]
 
 
 def test_arrow_dictionary_guard_decline_does_not_reopen_native_data(
@@ -332,28 +348,6 @@ def test_direct_pair_multi_native_declines_non_pair_tuple_width(
         )
 
 
-def test_direct_pair_native_honors_replaced_public_aggregation_helper(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Public collector helpers remain authoritative over every native lane shape."""
-    pairs_module = sys.modules["fpstreams.core.streams.pairs"]
-
-    def replacement(
-        states: dict[str, int],
-        items: tuple[tuple[str, object], ...],
-        value: int,
-    ) -> None:
-        for name, _aggregation in items:
-            states[name] += 1 if name == "count" else value * 10
-
-    monkeypatch.setattr(pairs_module, "step_aggregations", replacement)
-
-    assert fpstreams.pairs([(1, 2), (1, 3)]).aggregate_values(
-        count=fpstreams.agg.count(),
-        total=fpstreams.agg.sum(),
-    ) == {1: {"count": 2, "total": 50}}
-
-
 @pytest.mark.parametrize("source", [[], ()])
 def test_direct_empty_pair_sum_is_a_handled_native_result(
     monkeypatch: pytest.MonkeyPatch,
@@ -484,10 +478,10 @@ def test_pair_sum_native_checks_retained_source_replayability_and_order(
     }
 
 
-def test_pair_sum_native_honors_forced_python_and_active_failpoints(
+def test_pair_sum_native_honors_forced_python(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Execution policy and instrumentation must retain the canonical Python boundaries."""
+    """Forced Python execution retains the canonical pair aggregation path."""
     from fpstreams import _native
 
     def unexpected_native(*_args: object) -> None:
@@ -497,10 +491,6 @@ def test_pair_sum_native_honors_forced_python_and_active_failpoints(
     forced_python = fpstreams.pairs([(1, 2), (1, 3)]).to_flow().with_engine("python").pairs()
 
     assert forced_python.aggregate_values(total=fpstreams.agg.sum()) == {1: {"total": 5}}
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        assert fpstreams.pairs([(1, 2)]).aggregate_values(total=fpstreams.agg.sum()) == {
-            1: {"total": 2}
-        }
 
 
 def test_narrow_pair_sum_kernel_requires_one_builtin_whole_value_sum(
@@ -612,24 +602,6 @@ def test_pair_aggregation_preserves_builtin_keys_and_multiple_lanes() -> None:
     assert list(result["a"]) == ["count", "total", "low", "high"]
 
 
-def test_pair_aggregation_finish_mutated_during_consumption_remains_authoritative() -> None:
-    """A value callback can still replace a finisher after aggregation starts."""
-    aggregation = fpstreams.agg.sum()
-
-    class Value:
-        def __radd__(self, total: int) -> int:
-            object.__setattr__(aggregation, "finish", lambda state: state * 10)
-            return total + 2
-
-    result = (
-        fpstreams.pairs([("key", Value())])
-        .with_engine("python")
-        .aggregate_values(total=aggregation)
-    )
-
-    assert result == {"key": {"total": 20}}
-
-
 def test_pair_row_expression_group_sum_attempts_native_before_clean_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -701,68 +673,6 @@ def test_pair_row_expression_group_sum_keeps_sub_crossover_sources_in_python(
     )
 
     assert result == [{"key": 0, "total": 272}, {"key": 1, "total": 255}]
-
-
-@pytest.mark.parametrize("replacement", ["open", "claim", "rowexpr_getattribute"])
-def test_pair_row_expression_group_sum_observes_replaced_python_boundaries(
-    monkeypatch: pytest.MonkeyPatch,
-    replacement: str,
-) -> None:
-    """Replaced source and expression boundaries remain observable through Python fallback."""
-    from fpstreams import _native
-    from fpstreams.core.expressions.row import RowExpr
-
-    source = [(value, value + 1) for value in range(32)]
-    key = col(0) % 2
-    value = col(1) + 1
-    grouped = fpstreams.rows(source).group_by(key=key).aggregate(total=fpstreams.agg.sum(value))
-    events: list[str] = []
-
-    def unexpected_native(*_arguments: object) -> object:
-        raise AssertionError("a replaced Python boundary reached native execution")
-
-    if replacement == "open":
-        original_open = Source.open
-
-        def observed_open(owner: Source[Any]) -> Iterator[Any]:
-            events.append("open")
-            return original_open(owner)
-
-        monkeypatch.setattr(Source, "open", observed_open)
-    elif replacement == "claim":
-        original_claim = Source._claim
-
-        def observed_claim(owner: Source[Any]) -> None:
-            events.append("claim")
-            original_claim(owner)
-
-        monkeypatch.setattr(Source, "_claim", observed_claim)
-    else:
-        original_getattribute = RowExpr.__getattribute__
-
-        def observed_getattribute(expression: RowExpr, name: str) -> object:
-            attribute = original_getattribute(expression, name)
-            if name != "_evaluate":
-                return attribute
-
-            def observed_evaluate(row: object) -> object:
-                events.append("evaluate")
-                return attribute(row)
-
-            return observed_evaluate
-
-        monkeypatch.setattr(RowExpr, "__getattribute__", observed_getattribute)
-    monkeypatch.setattr(
-        _native,
-        "group_sum_i64_pair_expr_rows",
-        unexpected_native,
-        raising=False,
-    )
-
-    result = grouped.to_list()
-
-    assert result == [{"key": 0, "total": 272}, {"key": 1, "total": 288}]
-    assert events == ([replacement] if replacement != "rowexpr_getattribute" else ["evaluate"] * 64)
 
 
 def test_pair_row_expression_group_sum_matches_python_negative_floor_division_and_modulo(
@@ -859,32 +769,6 @@ def test_pair_row_expression_group_sum_keeps_generators_and_python_engine_off_na
 
     assert generator_result == [{"key": 0, "total": 272}, {"key": 1, "total": 288}]
     assert python_result == generator_result
-
-
-def test_pair_row_expression_group_sum_declines_active_failpoints(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Active failpoints retain the observable Python execution path."""
-    from fpstreams import _native
-
-    def unexpected_native(*_arguments: object) -> object:
-        raise AssertionError("an observed RowExpr group reached native execution")
-
-    monkeypatch.setattr(
-        _native,
-        "group_sum_i64_pair_expr_rows",
-        unexpected_native,
-        raising=False,
-    )
-    grouped = (
-        fpstreams.rows([(value, value + 1) for value in range(32)])
-        .group_by(key=col(0) % 2)
-        .aggregate(total=fpstreams.agg.sum(col(1) + 1))
-    )
-    with failpoint("unrelated.rowexpr-group.transition", RuntimeError("unused")):
-        result = grouped.to_list()
-
-    assert result == [{"key": 0, "total": 272}, {"key": 1, "total": 288}]
 
 
 @pytest.mark.parametrize("boolean_side", ["key", "value"])

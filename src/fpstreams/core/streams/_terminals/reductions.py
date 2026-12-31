@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import builtins
-from collections.abc import Generator, Iterable, Iterator
+import math
+import operator
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any, cast
 
@@ -15,7 +17,6 @@ from fpstreams.core.collecting.aggregation import (
     finish_native_aggregations,
 )
 from fpstreams.core.collecting.program import run_collector_program
-from fpstreams.core.streams._terminals import _iterator_starts_at_retained_sequence
 from fpstreams.core.collecting.statistics import (
     _continue_compensated_mean,
     compensated_mean,
@@ -39,42 +40,34 @@ from fpstreams.engine.runtime.ownership.iterators import (
 from fpstreams.engine.runtime.report import _record_direct_strategy
 from fpstreams.errors import EmptyFlowError
 
-
 _BUILTIN_TYPE = type
-_LIST_ITERATOR_TYPE = type(iter([]))
-_TUPLE_ITERATOR_TYPE = type(iter(()))
-_RANGE_ITERATOR_TYPE = type(iter(range(0)))
-_LONG_RANGE_ITERATOR_TYPE = type(iter(range(1 << 100, (1 << 100) + 1)))
-_LIST_ITERATOR_LENGTH_HINT = _LIST_ITERATOR_TYPE.__length_hint__
-_TUPLE_ITERATOR_LENGTH_HINT = _TUPLE_ITERATOR_TYPE.__length_hint__
-_RANGE_ITERATOR_LENGTH_HINT = _RANGE_ITERATOR_TYPE.__length_hint__
-_LONG_RANGE_ITERATOR_LENGTH_HINT = _LONG_RANGE_ITERATOR_TYPE.__length_hint__
+_LIST_ITERATOR_TYPE: type[Any] = type(iter([]))
+_TUPLE_ITERATOR_TYPE: type[Any] = type(iter(()))
+_RANGE_ITERATOR_TYPE: type[Any] = type(iter(range(0)))
+_LONG_RANGE_ITERATOR_TYPE: type[Any] = type(iter(range(1 << 100, (1 << 100) + 1)))
 _NATIVE_ITERATOR_MEAN_MIN_ROWS = 128
 
 
 def _try_direct_numeric_iterator_mean(
     pipeline: Pipeline,
     iterator: Iterator[Any],
+    isfinite: Callable[[float], bool],
 ) -> tuple[bool, float | None, bool]:
     """Consume a callback-free exact prefix, then resume custom values in Python."""
     iterator_type = _BUILTIN_TYPE(iterator)
     try:
-        if iterator_type is _LIST_ITERATOR_TYPE:
-            estimated_rows = _LIST_ITERATOR_LENGTH_HINT(iterator)
-        elif iterator_type is _TUPLE_ITERATOR_TYPE:
-            estimated_rows = _TUPLE_ITERATOR_LENGTH_HINT(iterator)
-        elif iterator_type is _RANGE_ITERATOR_TYPE:
-            estimated_rows = _RANGE_ITERATOR_LENGTH_HINT(iterator)
-        elif iterator_type is _LONG_RANGE_ITERATOR_TYPE:
-            estimated_rows = _LONG_RANGE_ITERATOR_LENGTH_HINT(iterator)
+        if iterator_type in (
+            _LIST_ITERATOR_TYPE,
+            _TUPLE_ITERATOR_TYPE,
+            _RANGE_ITERATOR_TYPE,
+            _LONG_RANGE_ITERATOR_TYPE,
+        ):
+            estimated_rows = operator.length_hint(iterator)
         else:
             return False, None, False
     except OverflowError:
         return False, None, False
-    if (
-        estimated_rows < _NATIVE_ITERATOR_MEAN_MIN_ROWS
-        or pipeline.engine != "auto"
-    ):
+    if estimated_rows < _NATIVE_ITERATOR_MEAN_MIN_ROWS or pipeline.engine != "auto":
         return False, None, False
     from fpstreams.engine.execution.native import execute_numeric_iterator_mean
 
@@ -96,7 +89,8 @@ def _try_direct_numeric_iterator_mean(
                 count,
                 total,
                 compensation,
-                boundary_holder,
+                isfinite,
+                boundary_holder=boundary_holder,
             ),
             True,
         )
@@ -108,6 +102,7 @@ def _try_direct_numeric_iterator_mean(
                 count,
                 total,
                 compensation,
+                isfinite,
             ),
             True,
         )
@@ -127,10 +122,7 @@ def _run_opened_auto_numeric_mean(
             retained_sequence = cast(list[Any] | tuple[Any, ...] | range, retained)
         else:
             retained_sequence = None
-        retained_iterator_matches = (
-            retained_sequence is not None
-            and _iterator_starts_at_retained_sequence(source_iterator, retained_sequence)
-        )
+        retained_iterator_matches = retained_sequence is not None
         from fpstreams.data.tabular.adapters.numpy import (
             guarded_numpy_f64_column,
             guarded_numpy_i64_column,
@@ -142,18 +134,10 @@ def _run_opened_auto_numeric_mean(
             else None
         )
         numpy_source_matches = retained_sequence is None and (
-            (
-                native_kind == "i64"
-                and guarded_numpy_i64_column(pipeline.source) is not None
-            )
-            or (
-                native_kind == "f64"
-                and guarded_numpy_f64_column(pipeline.source) is not None
-            )
+            (native_kind == "i64" and guarded_numpy_i64_column(pipeline.source) is not None)
+            or (native_kind == "f64" and guarded_numpy_f64_column(pipeline.source) is not None)
         )
-        if (
-            (retained_iterator_matches or numpy_source_matches)
-        ):
+        if retained_iterator_matches or numpy_source_matches:
             try:
                 native, result = try_native_mean(pipeline, decision=native_decision)
             except BaseException as error:
@@ -170,13 +154,9 @@ def _run_opened_auto_numeric_mean(
             from fpstreams.data.tabular.adapters.arrow import guarded_arrow_mean_source
             from fpstreams.engine.execution.arrow import try_arrow_numeric_field_mean
 
-            if (
-                guarded_arrow_mean_source(pipeline.source) is not None
-            ):
+            if guarded_arrow_mean_source(pipeline.source) is not None:
                 try:
-                    handled, result = try_arrow_numeric_field_mean(
-                        pipeline, arrow_prefix
-                    )
+                    handled, result = try_arrow_numeric_field_mean(pipeline, arrow_prefix)
                 except BaseException as error:
                     close_iterators((source_iterator,), active_error=error)
                     raise
@@ -190,7 +170,7 @@ def _run_opened_auto_numeric_mean(
 
     with open_operations(source_iterator, pipeline.operations) as iterator:
         handled, result, hybrid = _try_direct_numeric_iterator_mean(
-            pipeline, iterator
+            pipeline, iterator, math.isfinite
         )
         if handled:
             return (
@@ -241,14 +221,16 @@ def _open_terminal_values(
         return
 
     payload = physical.backend_payload
-    if physical.root is not None or (
-        payload is not None and payload.arrow_prefix is not None
-    ):
-        if payload is not None and payload.arrow_prefix is not None:
+    if physical.root is not None or (payload is not None and payload.arrow_prefix is not None):
+        if (
+            payload is not None
+            and payload.arrow_prefix is not None
+            and (payload.arrow_prefix.operation_count > 0 or payload.arrow_prefix.first_only)
+        ):
             _record_direct_strategy(
                 physical,
                 "arrow_direct",
-                "the planner executed a proven Arrow prefix without Python row iteration",
+                "the planner executed an Arrow-compatible prefix before the terminal path",
             )
         iterator = execute_physical(physical)
     elif pipeline is None:
@@ -290,9 +272,7 @@ def _run_statistics_aggregations(
         )
     # A rejected or failed statistics attempt may already have touched
     # conversion protocols. Do not observe user state through another ABI.
-    return run_collector_program(
-        execute(pipeline, auto_native=False), program.collectors
-    )
+    return run_collector_program(execute(pipeline, auto_native=False), program.collectors)
 
 
 def _run_mean_only_aggregations(
@@ -303,11 +283,7 @@ def _run_mean_only_aggregations(
     native_decision: EngineDecision | None,
 ) -> dict[str, Any]:
     """Run repeated mean aggregators without bypassing automatic source-open semantics."""
-    if (
-        pipeline.engine == "auto"
-        and physical.parallel is None
-        and pipeline.parallel is None
-    ):
+    if pipeline.engine == "auto" and physical.parallel is None and pipeline.parallel is None:
         payload = physical.backend_payload
         arrow_prefix = payload.arrow_prefix if payload is not None else None
         result, strategy, reason = _run_opened_auto_numeric_mean(
@@ -321,9 +297,7 @@ def _run_mean_only_aggregations(
         native, result = try_native_mean(pipeline, decision=native_decision)
         if native:
             return {name: result for name, _aggregation in items}
-    return run_collector_program(
-        execute(pipeline, auto_native=False), program.collectors
-    )
+    return run_collector_program(execute(pipeline, auto_native=False), program.collectors)
 
 
 def _minmax_python_values(iterator: Iterator[Any]) -> tuple[Any, Any]:

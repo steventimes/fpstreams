@@ -27,7 +27,11 @@ from typing import Any, cast
 
 from fpstreams.core.collecting._collector_base import Collector, _never_done
 from fpstreams.core.collecting.program import compile_collectors
-from fpstreams.core.expressions.selectors import _direct_field
+from fpstreams.data.storage.exact_membership import (
+    EXACT_MEMBERSHIP_CACHE_BYTES,
+    ExactDiskSet,
+    encode_key,
+)
 from fpstreams.engine.execution.pipelines.sorting import external_sort
 from fpstreams.engine.execution.window_reduce import (
     WindowReducer,
@@ -80,7 +84,7 @@ from fpstreams.engine.runtime.ownership.iterators import (
     closing_iterators,
 )
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
-from fpstreams.errors import BufferLimitError, SelectionError
+from fpstreams.errors import BufferLimitError
 
 _BATCHED = getattr(itertools, "batched", None)
 
@@ -236,11 +240,7 @@ def _unique(iterator: Iterator[Any], operation: UniqueOp) -> Iterator[Any]:
     key_function = operation.key
     pair_key = key_function is PAIR_KEY_SELECTOR
     for item in iterator:
-        key = (
-            item[0]
-            if pair_key
-            else key_function(item) if key_function is not None else item
-        )
+        key = item[0] if pair_key else key_function(item) if key_function is not None else item
         wrapped = key if type(key) is int or type(key) is str else _UniqueKey(key)
         try:
             if wrapped in hashable:
@@ -265,6 +265,84 @@ def _unique(iterator: Iterator[Any], operation: UniqueOp) -> Iterator[Any]:
                 continue
             unhashable.append(key)
         yield item
+
+
+def adaptive_unique_values(
+    iterator: Iterator[Any],
+    runtime: QueryRuntime,
+    *,
+    key: Callable[[Any], Any] | None = None,
+) -> Iterator[Any]:
+    """Emit first scalar representatives immediately, spilling membership on pressure."""
+    memory = runtime.memory
+    memory.refresh()
+    workspace = EXACT_MEMBERSHIP_CACHE_BYTES
+    if not memory.reserve(workspace):
+        raise BufferLimitError("adaptive unique requires 16 KiB for spill continuation")
+    memory.account(workspace, reclaimable=True)
+    seen: set[bytes] = set()
+    state_bytes = 0
+    state_reserved = 0
+    disk: ExactDiskSet | None = None
+    item = selected_key = encoded = None
+    count = 0
+    active_error: BaseException | None = None
+    try:
+        for item in iterator:
+            if count and count % 4096 == 0:
+                memory.refresh()
+            count += 1
+            selected_key = item if key is None else key(item)
+            encoded = encode_key(selected_key)
+            if disk is not None:
+                if disk.add_encoded(encoded):
+                    yield item
+                continue
+            entry_bytes = 88 + sys.getsizeof(encoded)
+            if encoded in seen:
+                continue
+            while state_bytes + entry_bytes > state_reserved:
+                claim = max(
+                    64 * 1024,
+                    ((state_bytes + entry_bytes - state_reserved + 65535) // 65536) * 65536,
+                )
+                if not memory.reserve(claim):
+                    disk = ExactDiskSet(runtime, cache_reserved=True)
+                    for prior_key in seen:
+                        disk.add_encoded(prior_key)
+                    seen.clear()
+                    if state_bytes:
+                        memory.release(state_bytes, reclaimable=True)
+                    state_bytes = 0
+                    if state_reserved:
+                        memory.return_reservation(state_reserved)
+                        state_reserved = 0
+                    if disk.add_encoded(encoded):
+                        selected_key = encoded = None
+                        yield item
+                    break
+                state_reserved += claim
+            else:
+                seen.add(encoded)
+                state_bytes += entry_bytes
+                memory.account(entry_bytes, reclaimable=True)
+                yield item
+    except BaseException as error:
+        active_error = error
+        raise
+    finally:
+        seen.clear()
+        item = selected_key = encoded = None
+        if state_bytes:
+            memory.release(state_bytes, reclaimable=True)
+        if state_reserved:
+            memory.return_reservation(state_reserved)
+        try:
+            owned = (disk, iterator) if disk is not None else (iterator,)
+            close_iterators(owned, active_error=active_error)
+        finally:
+            memory.release(workspace, reclaimable=True)
+            memory.return_reservation(workspace)
 
 
 def _chunk(iterator: Iterator[Any], operation: ChunkOp) -> Iterator[tuple[Any, ...]]:
@@ -327,24 +405,22 @@ def _window_reduce(iterator: Iterator[Any], operation: WindowReduceOp) -> Iterat
     yield from state.finish()
 
 
-def _group_runs(
-    iterator: Iterator[Any], operation: GroupRunsOp
-) -> Iterator[tuple[Any, ...]]:
+def _group_runs(iterator: Iterator[Any], operation: GroupRunsOp) -> Iterator[tuple[Any, ...]]:
     """Group consecutive items with equal keys into nonempty tuples."""
     try:
         first = next(iterator)
     except StopIteration:
         return
     current = [first]
-    current_key = operation.key(first)
+    group_key = operation.key(first)
     for item in iterator:
         item_key = operation.key(item)
-        if item_key == current_key:
+        if item_key == group_key:
             current.append(item)
             continue
         yield tuple(current)
         current = [item]
-        current_key = item_key
+        group_key = item_key
     yield tuple(current)
 
 
@@ -359,9 +435,7 @@ def _zip(iterator: Iterator[Any], operation: ZipOp) -> Iterator[tuple[Any, Any]]
         yield from zip(iterator, other, strict=operation.strict)
 
 
-def _zip_longest(
-    iterator: Iterator[Any], operation: ZipLongestOp
-) -> Iterator[tuple[Any, Any]]:
+def _zip_longest(iterator: Iterator[Any], operation: ZipLongestOp) -> Iterator[tuple[Any, Any]]:
     """Zip to the longer input with fillvalue and close the locally opened right side."""
     other = operation.source.open()
     with closing_iterators((other,)):
@@ -427,9 +501,7 @@ def _scan_right(iterator: Iterator[Any], operation: ScanRightOp) -> Iterator[Any
     values: list[Any] = []
     for item in iterator:
         if operation.max_items is not None and len(values) >= operation.max_items:
-            raise BufferLimitError(
-                f"scan_right() exceeded max_items={operation.max_items}"
-            )
+            raise BufferLimitError(f"scan_right() exceeded max_items={operation.max_items}")
         values.append(item)
     state = operation.initial
     for index in range(len(values) - 1, -1, -1):
@@ -516,9 +588,7 @@ def _gather(iterator: Iterator[Any], operation: GatherOp) -> Iterator[Any]:
         yield from emitted
     except GeneratorExit:
         if not finished:
-            rejecting: Downstream[Any] = Downstream(
-                lambda _value: False, rejecting=True
-            )
+            rejecting: Downstream[Any] = Downstream(lambda _value: False, rejecting=True)
             gatherer._finish(state, rejecting)
         raise
 
@@ -643,32 +713,8 @@ def _sort(
     *,
     runtime: QueryRuntime | None = None,
 ) -> Iterator[Any]:
-    """Select in-memory sorted or bounded external sorting.
-
-    A missing buffer_size materializes directly with built-in sorted; otherwise
-    external_sort spills sorted runs under the configured temporary directory.
-    """
-    if operation.buffer_size is not None:
-        return external_sort(iterator, operation, runtime=runtime)
-    field = _direct_field(operation.key)
-    try:
-        from fpstreams import _native
-    except ImportError:
-        exact_dict_rows = None
-        direct_dict_field_key = None
-    else:
-        exact_dict_rows = getattr(_native, "all_exact_dict_rows", None)
-        direct_dict_field_key = getattr(_native, "direct_dict_field_key", None)
-    if field is None or exact_dict_rows is None or direct_dict_field_key is None:
-        return iter(sorted(iterator, key=operation.key, reverse=operation.reverse))
-    values = list(iterator)
-    if not exact_dict_rows(values):
-        values.sort(key=operation.key, reverse=operation.reverse)
-        return iter(values)
-    values.sort(
-        key=direct_dict_field_key(field, SelectionError), reverse=operation.reverse
-    )
-    return iter(values)
+    """Run the canonical budget-aware sorter for all public sort operations."""
+    return external_sort(iterator, operation, runtime=runtime)
 
 
 OperationHandler = Callable[..., Iterator[Any]]
@@ -723,9 +769,7 @@ def apply_operation(
     """
     handler = OPERATION_HANDLERS.get(type(operation))
     if handler is None:
-        raise TypeError(
-            f"unsupported synchronous operation: {type(operation).__name__}"
-        )
+        raise TypeError(f"unsupported synchronous operation: {type(operation).__name__}")
     if type(operation) is SortOp:
         return _sort(iterator, operation, runtime=runtime)
     if handler is _concat:

@@ -46,6 +46,8 @@ _NEG_OPCODE = _OPCODES["neg"]
 _NOT_OPCODE = _OPCODES["not"]
 _ITEM_OPCODE = _OPCODES["item"]
 _CONST_OPCODE = _OPCODES["const"]
+
+
 def _binary_opcode(kind: str) -> int | None:
     """Return the closed native opcode for one exact pair binary kind."""
     match kind:
@@ -108,11 +110,13 @@ _GROUP_COMPUTED_KEY_OPCODES = _BUILTIN_FROZENSET(
         _NEG_OPCODE,
     }
 )
+
+
 def _row_evaluator(expression: object) -> LazyRowEvaluator | None:
     """Return the evaluator owned by one exact RowExpr."""
     if _BUILTIN_TYPE(expression) is not RowExpr:
         return None
-    evaluator = cast(RowExpr, expression)._evaluate
+    evaluator = expression._evaluate
     return evaluator if _BUILTIN_TYPE(evaluator) is LazyRowEvaluator else None
 
 
@@ -139,16 +143,13 @@ def _children(node: object) -> tuple[object, ...] | None:
     if node_type is RowLiteral:
         value = cast(RowLiteral, node).value
         return (
-            ()
-            if _BUILTIN_TYPE(value) is _BUILTIN_INT and _I64_MIN <= value <= _I64_MAX
-            else None
+            () if _BUILTIN_TYPE(value) is _BUILTIN_INT and _I64_MIN <= value <= _I64_MAX else None
         )
     if node_type is Unary:
         unary = cast(Unary, node)
         return (
             (unary.operand,)
-            if _BUILTIN_TYPE(unary.kind) is _BUILTIN_STR
-            and _unary_opcode(unary.kind) is not None
+            if _BUILTIN_TYPE(unary.kind) is _BUILTIN_STR and _unary_opcode(unary.kind) is not None
             else None
         )
     if node_type is Binary:
@@ -162,7 +163,7 @@ def _children(node: object) -> tuple[object, ...] | None:
     return None
 
 
-def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
+def lower_pair_i64_expression(
     expression: object,
     *,
     require_pair_reference: bool = False,
@@ -197,9 +198,7 @@ def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
             if children is None:
                 return None
             pending.append((node, depth, True))
-            pending.extend(
-                (child, depth + 1, False) for child in _BUILTIN_REVERSED(children)
-            )
+            pending.extend((child, depth + 1, False) for child in _BUILTIN_REVERSED(children))
             continue
         node_type = _BUILTIN_TYPE(node)
         if node_type is Index:
@@ -214,17 +213,13 @@ def lower_pair_i64_expression(  # noqa: C901 - iterative closed-IR compiler
             instructions.append((_CONST_OPCODE, literal))
         elif node_type is Unary:
             kind = cast(Unary, node).kind
-            unary_opcode = (
-                _unary_opcode(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
-            )
+            unary_opcode = _unary_opcode(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
             if unary_opcode is None:  # pragma: no cover - validated by _children
                 return None
             instructions.append((unary_opcode, 0))
         else:
             kind = cast(Binary, node).kind
-            binary_opcode = (
-                _binary_opcode(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
-            )
+            binary_opcode = _binary_opcode(kind) if _BUILTIN_TYPE(kind) is _BUILTIN_STR else None
             if binary_opcode is None:  # pragma: no cover - validated by _children
                 return None
             instructions.append((binary_opcode, 0))

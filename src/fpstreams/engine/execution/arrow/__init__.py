@@ -6,7 +6,10 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import StrEnum
 from importlib import import_module
-from typing import Any, Literal as TypeLiteral
+from typing import TYPE_CHECKING, Any, Literal as TypeLiteral
+
+if TYPE_CHECKING:
+    from fpstreams.engine.execution.arrow import numeric as _arrow_numeric
 
 from fpstreams.core.expressions.row_ir import (
     Binary,
@@ -38,7 +41,7 @@ from fpstreams.engine.planning.backends.arrow.source import (
 )
 from fpstreams.engine.planning.model.logical import Pipeline
 from fpstreams.engine.planning.model.source import Source
-from fpstreams.engine.planning.model.sync import FilterOp, MapOp
+from fpstreams.engine.planning.model.sync import FilterOp, MapOp, UniqueOp
 from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.ownership.query import QueryRuntime
 
@@ -116,30 +119,6 @@ def _has_primitive_builtin_schema(pa: Any, schema: Any) -> bool:
     return arrow_schema_has_primitive_rows(pa, schema)
 
 
-def _retained_stable_sort_result(
-    plan: Any,
-) -> tuple[Any, ArrowBatchSource] | None:
-    """Return one guarded stable Arrow sort result before Python row conversion."""
-    return _arrow_sort._retained_stable_sort_result(plan)
-
-
-def _retained_sorted_batches(
-    ordered: Any, descriptor: ArrowBatchSource
-) -> Iterator[Any]:
-    """Yield one ordered retained result in the adapter's canonical batch bounds."""
-    return _arrow_sort._retained_sorted_batches(ordered, descriptor)
-
-
-def materialize_retained_stable_sort(plan: Any) -> list[Any] | None:
-    """Collect a guarded retained Arrow sort without per-row generator forwarding."""
-    return _arrow_sort.materialize_retained_stable_sort(plan)
-
-
-def try_retained_stable_sort(plan: Any) -> Iterator[Any] | None:
-    """Sort one proven retained Arrow source without first constructing row dictionaries."""
-    return _arrow_sort.try_retained_stable_sort(plan)
-
-
 def _projection_safety(
     pa: Any,
     schema: Any,
@@ -200,9 +179,7 @@ def _direct_filter_safety(pa: Any, batch: Any, operation: Any) -> BatchSafety:
 
 def _direct_filter_program(operations: tuple[Any, ...]) -> bool:
     """Recognize a nonempty sequence of side-effect-free primitive comparisons."""
-    return bool(operations) and all(
-        _direct_primitive_filter(operation) for operation in operations
-    )
+    return bool(operations) and all(_direct_primitive_filter(operation) for operation in operations)
 
 
 def _projection_pipeline_safety(
@@ -260,7 +237,7 @@ def prove_batch_safe(
     pipeline_safety = _projection_pipeline_safety(_pa, batch, operations, projection)
     if not pipeline_safety.safe:
         return pipeline_safety
-    allowed_binary = {"+", "-", "*", "/", "==", "!=", "<", "<=", ">", ">=", "and", "or"}
+    allowed_binary = {"+", "-", "*", "/", "==", "!=", "<", "<=", ">", ">="}
     for operation in operations:
         root = _expr_of(operation)
         if root is None:
@@ -272,8 +249,10 @@ def prove_batch_safe(
                 return BatchSafety(False, BatchFallbackReason.MISSING_FIELD)
             if isinstance(node, Field):
                 column = batch.column(batch.schema.get_field_index(node.name))
-                if getattr(column, "null_count", 0) and not any(
-                    isinstance(parent, (IsNull, Coalesce)) for parent in _nodes(root)
+                if getattr(column, "null_count", 0) and not (
+                    isinstance(root, Field)
+                    or (isinstance(root, IsNull) and root.value is node)
+                    or (isinstance(root, Coalesce) and any(child is node for child in root.values))
                 ):
                     return BatchSafety(False, BatchFallbackReason.NULL_SEMANTICS)
             if isinstance(node, Binary) and node.kind not in allowed_binary:
@@ -298,21 +277,40 @@ def lower_row_expression(node: Any, batch: Any) -> Any:
     if isinstance(node, Field):
         return batch.column(batch.schema.get_field_index(node.name))
     if isinstance(node, Literal):
+        if type(node.value) not in {int, float, bool, str, bytes, type(None)}:
+            raise ValueError("Arrow literals require builtin scalar semantics")
         return pa.scalar(node.value)
     if isinstance(node, Binary):
         left, right = (
             lower_row_expression(node.left, batch),
             lower_row_expression(node.right, batch),
         )
-        if node.kind == "and":
-            return pc.and_kleene(left, right)
-        if node.kind == "or":
-            return pc.or_kleene(left, right)
+        types = pa.types
+        left_type, right_type = left.type, right.type
+        left_int, right_int = types.is_integer(left_type), types.is_integer(right_type)
+        if (
+            (left_int and types.is_floating(right_type))
+            or (right_int and types.is_floating(left_type))
+            or (
+                left_int
+                and right_int
+                and types.is_signed_integer(left_type) != types.is_signed_integer(right_type)
+            )
+        ):
+            raise ValueError("Arrow numeric promotion differs from Python")
+        if node.kind in {"+", "-", "*", "/"} and (
+            types.is_float32(left_type)
+            or types.is_float32(right_type)
+            or types.is_float16(left_type)
+            or types.is_float16(right_type)
+            or (node.kind == "/" and left_int and right_int)
+        ):
+            raise ValueError("Arrow arithmetic differs from Python")
         return {
-            "+": pc.add,
-            "-": pc.subtract,
-            "*": pc.multiply,
-            "/": pc.divide,
+            "+": pc.add_checked,
+            "-": pc.subtract_checked,
+            "*": pc.multiply_checked,
+            "/": pc.divide_checked,
             "==": pc.equal,
             "!=": pc.not_equal,
             "<": pc.less,
@@ -322,10 +320,14 @@ def lower_row_expression(node: Any, batch: Any) -> Any:
         }[node.kind](left, right)
     if isinstance(node, Unary):
         value = lower_row_expression(node.operand, batch)
+        if node.kind == "neg" and pa.types.is_unsigned_integer(value.type):
+            raise ValueError("Arrow unsigned negation differs from Python")
         return (
             pc.invert(value)
             if node.kind == "not"
-            else pc.negate(value) if node.kind == "neg" else pc.abs(value)
+            else pc.negate_checked(value)
+            if node.kind == "neg"
+            else pc.abs_checked(value)
         )
     if isinstance(node, IsNull):
         result = pc.is_null(lower_row_expression(node.value, batch))
@@ -337,6 +339,12 @@ def lower_row_expression(node: Any, batch: Any) -> Any:
         return result
     if isinstance(node, Cast):
         value = lower_row_expression(node.value, batch)
+        if not (
+            pa.types.is_boolean(value.type)
+            or pa.types.is_integer(value.type)
+            or pa.types.is_floating(value.type)
+        ):
+            raise ValueError("Arrow casts require numeric input")
         target = {int: pa.int64(), float: pa.float64(), bool: pa.bool_()}[node.target]  # type: ignore[index]
         return pc.cast(value, target)
     raise ValueError(f"unsupported Arrow row node: {type(node).__name__}")
@@ -362,9 +370,7 @@ def _can_execute_batch_program(
     )
 
 
-def _project_batch_rows(
-    batch: Any, projection: ArrowProjectionSpec
-) -> Iterator[dict[str, Any]]:
+def _project_batch_rows(batch: Any, projection: ArrowProjectionSpec) -> Iterator[dict[str, Any]]:
     """Convert each unique input once, then rebuild aliases in declaration order."""
     rows = batch.select(list(projection.inputs)).to_pylist()
     direct = projection.selectors == tuple((name, name) for name in projection.inputs)
@@ -455,11 +461,7 @@ def _count_scan_columns(
     prefix: ArrowPrefixPlan, *, descriptor: ArrowBatchSource | None = None
 ) -> tuple[str, ...] | None:
     """Return direct source fields needed to evaluate a count's complete batch program."""
-    if (
-        prefix.projection is not None
-        and descriptor is not None
-        and not descriptor.projection_safe
-    ):
+    if prefix.projection is not None and descriptor is not None and not descriptor.projection_safe:
         return None
     required: list[str] = []
     seen: set[str] = set()
@@ -572,11 +574,7 @@ def _rechunk_batches(pa: Any, batches: Iterator[Any], batch_size: int) -> Iterat
                     pending_rows += taken
                     offset = taken
                 if pending_rows == batch_size:
-                    yield (
-                        pending[0]
-                        if len(pending) == 1
-                        else _concat_record_batches(pa, pending)
-                    )
+                    yield (pending[0] if len(pending) == 1 else _concat_record_batches(pa, pending))
                     pending.clear()
                     pending_rows = 0
             while rows - offset >= batch_size:
@@ -586,9 +584,7 @@ def _rechunk_batches(pa: Any, batches: Iterator[Any], batch_size: int) -> Iterat
                 pending.append(batch.slice(offset))
                 pending_rows = rows - offset
         if pending:
-            yield (
-                pending[0] if len(pending) == 1 else _concat_record_batches(pa, pending)
-            )
+            yield (pending[0] if len(pending) == 1 else _concat_record_batches(pa, pending))
 
 
 def _execute_python_batch(
@@ -596,9 +592,7 @@ def _execute_python_batch(
 ) -> list[Any]:
     """Run one unsafe Arrow batch through the established Python row operations."""
     return list(
-        execute_operations(
-            iter(batch_to_rows(batch) if rows is None else rows), operations
-        )
+        execute_operations(iter(batch_to_rows(batch) if rows is None else rows), operations)
     )
 
 
@@ -649,9 +643,7 @@ def try_arrow_count(
     if not isinstance(descriptor, ArrowBatchSource):
         return False, 0
     equality = _scan_equality(prefix) if descriptor.kind == "parquet" else None
-    range_predicate = (
-        _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
-    )
+    range_predicate = _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
     columns = _count_scan_columns(prefix, descriptor=descriptor)
     expression_operations = (
         prefix.operations[:-1] if prefix.projection is not None else prefix.operations
@@ -675,9 +667,7 @@ def try_arrow_count(
         for batch in batches:
             rows = observe_arrow_batch_rows(batch)
             if rows is not None:
-                total += sum(
-                    1 for _ in execute_operations(iter(rows), prefix.operations)
-                )
+                total += sum(1 for _ in execute_operations(iter(rows), prefix.operations))
                 continue
             if prefix.operation_count == 0:
                 total += batch.num_rows
@@ -687,18 +677,74 @@ def try_arrow_count(
                 expression_operations,
                 projection=prefix.projection,
             )
-            if safety.safe and _can_execute_batch_program(
-                prefix.operations, prefix.projection
-            ):
+            if safety.safe and _can_execute_batch_program(prefix.operations, prefix.projection):
                 try:
-                    total += _count_batch_program(
-                        batch, prefix.operations, prefix.projection
-                    )
+                    total += _count_batch_program(batch, prefix.operations, prefix.projection)
                     continue
                 except _EXPECTED_ARROW_ERRORS:
                     pass
             total += _count_python_batch(batch, prefix.operations)
     return True, total
+
+
+def try_arrow_unique_count(plan: Pipeline, limits: Any) -> int | None:
+    """Count one direct primitive Arrow key while its exact state fits QueryMemory."""
+    if plan.engine != "auto" or len(plan.operations) != 1:
+        return None
+    operation = plan.operations[0]
+    if type(operation) is not UniqueOp or operation.key is None:
+        return None
+
+    from fpstreams.core.expressions.selectors import _direct_field
+
+    field = _direct_field(operation.key)
+    if type(field) is not str:
+        return None
+    source = plan.source
+    descriptor = source.native_data
+    if (
+        not source.capabilities.reiterable
+        or not isinstance(descriptor, ArrowBatchSource)
+        or descriptor.kind not in {"table", "record_batch"}
+        or descriptor.materialized_data is None
+    ):
+        return None
+    retained = descriptor.materialized_data
+    index = retained.schema.get_field_index(field)
+    if index < 0:
+        return None
+
+    pa = _arrow_modules()[0]
+    data_type = retained.schema.field(index).type
+    types = pa.types
+    if not (
+        types.is_null(data_type)
+        or types.is_boolean(data_type)
+        or types.is_integer(data_type)
+        or types.is_string(data_type)
+        or types.is_large_string(data_type)
+        or types.is_binary(data_type)
+        or types.is_large_binary(data_type)
+    ):
+        return None
+
+    values = retained.column(index)
+    estimate = retained.num_rows * 192 + values.nbytes
+    from fpstreams.engine.runtime.memory import query_memory_scope
+
+    with QueryRuntime(limits) as runtime, query_memory_scope(runtime.memory):
+        runtime.memory.refresh()
+        if estimate and not runtime.memory.reserve(estimate):
+            return None
+        if estimate:
+            runtime.memory.account(estimate)
+        try:
+            distinct = import_module("pyarrow.compute").count_distinct(values, mode="all")
+            return int(distinct.as_py())
+        finally:
+            if estimate:
+                runtime.memory.release(estimate)
+                runtime.memory.return_reservation(estimate)
 
 
 def _can_materialize_table_program(prefix: ArrowPrefixPlan) -> bool:
@@ -724,11 +770,7 @@ def _identity_table(
 ) -> Any:
     """Preserve a native identity schema while enforcing terminal batch boundaries."""
     if not batches:
-        return (
-            pa.Table.from_batches([], schema=schema)
-            if schema is not None
-            else pa.table({})
-        )
+        return pa.Table.from_batches([], schema=schema) if schema is not None else pa.table({})
     table = pa.Table.from_batches(batches, schema=schema)
     if _native_batches_match_size(batches, batch_size):
         return table
@@ -763,9 +805,7 @@ def _table_output_types_are_canonical(
         if projection is None
         else [source for _output, source in projection.selectors]
     )
-    return all(
-        _canonical_arrow_type(pa, batch.schema.field(name).type) for name in names
-    )
+    return all(_canonical_arrow_type(pa, batch.schema.field(name).type) for name in names)
 
 
 def retained_table_rows_are_canonical(table: Any) -> bool:
@@ -864,9 +904,7 @@ def arrow_i64_sum(
     values: Any, row_count: int, pa: Any, pc: Any, *, bounds: Any | None = None
 ) -> int:
     """Return an exact Python integer sum for one nonempty int64 Arrow array."""
-    return _arrow_numeric.arrow_i64_sum(
-        values, row_count, pa, pc, bounds=bounds
-    )
+    return _arrow_numeric.arrow_i64_sum(values, row_count, pa, pc, bounds=bounds)
 
 
 def arrow_i64_extreme(
@@ -878,9 +916,7 @@ def arrow_i64_extreme(
     missing: object = _ARROW_REDUCTION_MISSING,
 ) -> Any:
     """Fold one Arrow array while retaining Python's ordered null comparisons."""
-    return _arrow_numeric.arrow_i64_extreme(
-        current, values, kind, pc, missing=missing
-    )
+    return _arrow_numeric.arrow_i64_extreme(current, values, kind, pc, missing=missing)
 
 
 def _reduce_arrow_i64_extreme_batches(
@@ -889,7 +925,7 @@ def _reduce_arrow_i64_extreme_batches(
     kind: TypeLiteral["min", "max"],
     pc: Any,
     *,
-    capture_source_value_error: bool,
+    capture_source_error: bool,
 ) -> ArrowI64Reduction:
     """Reduce one exact int64 extreme while keeping source failures distinct."""
     return _arrow_numeric._reduce_arrow_i64_extreme_batches(
@@ -897,7 +933,7 @@ def _reduce_arrow_i64_extreme_batches(
         field_index,
         kind,
         pc,
-        capture_source_value_error=capture_source_value_error,
+        capture_source_error=capture_source_error,
     )
 
 
@@ -908,7 +944,7 @@ def reduce_arrow_i64_batches(
     pa: Any,
     pc: Any,
     *,
-    capture_source_value_error: bool = False,
+    capture_source_error: bool = False,
 ) -> ArrowI64Reduction:
     """Reduce exact int64 columns without losing empty or ordered-null semantics."""
     return _arrow_numeric.reduce_arrow_i64_batches(
@@ -917,7 +953,7 @@ def reduce_arrow_i64_batches(
         kind,
         pa,
         pc,
-        capture_source_value_error=capture_source_value_error,
+        capture_source_error=capture_source_error,
     )
 
 
@@ -925,36 +961,28 @@ def try_arrow_i64_field_reduction(
     plan: Pipeline, prefix: ArrowPrefixPlan, kind: TypeLiteral["sum", "min", "max"]
 ) -> ArrowI64Reduction | None:
     """Reduce one complete direct-field Arrow plan or decline before unsafe consumption."""
-    return _arrow_numeric.try_arrow_i64_field_reduction(
-        plan, prefix, kind
-    )
+    return _arrow_numeric.try_arrow_i64_field_reduction(plan, prefix, kind)
 
 
 def _guarded_arrow_direct_field(
     plan: Pipeline, prefix: ArrowPrefixPlan
 ) -> tuple[ArrowBatchSource, int, Any, Any, Any] | None:
     """Resolve one closed direct field without claiming or opening its Arrow source."""
-    return _arrow_numeric._guarded_arrow_direct_field(
-        plan, prefix
-    )
+    return _arrow_numeric._guarded_arrow_direct_field(plan, prefix)
 
 
 def _arrow_numeric_buffer(
     values: Any, format_code: TypeLiteral["q", "d"]
 ) -> memoryview[int] | memoryview[float]:
     """Borrow one nonempty primitive Arrow value buffer at its logical array offset."""
-    return _arrow_numeric._arrow_numeric_buffer(
-        values, format_code
-    )
+    return _arrow_numeric._arrow_numeric_buffer(values, format_code)
 
 
 def try_arrow_numeric_field_mean(
     plan: Pipeline, prefix: ArrowPrefixPlan
 ) -> tuple[bool, float | None]:
     """Compute a Python-compatible compensated mean over one direct Arrow field."""
-    return _arrow_numeric.try_arrow_numeric_field_mean(
-        plan, prefix
-    )
+    return _arrow_numeric.try_arrow_numeric_field_mean(plan, prefix)
 
 
 @dataclass(slots=True)
@@ -1014,9 +1042,7 @@ def _materialize_table_batch(
         if isinstance(operation, FilterOp):
             current = pc.filter(current, result)
             continue
-        raise ValueError(
-            "Arrow table materialization supports only a final direct projection"
-        )
+        raise ValueError("Arrow table materialization supports only a final direct projection")
     return pa.RecordBatch.from_arrays(
         [current.column(index) for index in range(current.num_columns)],
         names=current.schema.names,
@@ -1025,13 +1051,13 @@ def _materialize_table_batch(
 
 def _fallback_table_from_open_batches(
     batches: Any,
-    current_batch: Any,
+    first_batch: Any,
     prior_outputs: list[Any],
     operations: tuple[Any, ...],
     *,
     batch_size: int,
     schema: Any | None,
-    current_rows: list[Any] | None = None,
+    prepared_rows: list[Any] | None = None,
 ) -> Any:
     """Finish an already-opened speculative scan through the canonical row conversion."""
     from fpstreams.data.tabular.adapters.arrow import table_from_rows
@@ -1040,7 +1066,7 @@ def _fallback_table_from_open_batches(
     def rows() -> Iterator[Any]:
         for output in prior_outputs:
             yield from batch_to_rows(output)
-        yield from _execute_python_batch(current_batch, operations, rows=current_rows)
+        yield from _execute_python_batch(first_batch, operations, rows=prepared_rows)
         for batch in batches:
             yield from _execute_python_batch(batch, operations)
 
@@ -1110,9 +1136,7 @@ def try_validated_retained_arrow_table(
     the input is already fully resident, avoiding adapter-sized slices does not increase
     peak source memory and removes repeated proof, kernel, and table-combine work.
     """
-    if prefix.operation_count != len(
-        plan.operations
-    ) or not _can_materialize_table_program(prefix):
+    if prefix.operation_count != len(plan.operations) or not _can_materialize_table_program(prefix):
         return False, None
 
     descriptor = plan.source.native_data
@@ -1138,9 +1162,7 @@ def try_validated_retained_arrow_table(
         expression_operations,
         projection=prefix.projection,
     )
-    if not safety.safe or not _table_output_types_are_canonical(
-        pa, current, prefix.projection
-    ):
+    if not safety.safe or not _table_output_types_are_canonical(pa, current, prefix.projection):
         return False, None
 
     try:
@@ -1153,9 +1175,7 @@ def try_validated_retained_arrow_table(
             if prefix.projection is not None and index == len(operations) - 1:
                 current = current.select(
                     [source for _output, source in prefix.projection.selectors]
-                ).rename_columns(
-                    [output for output, _source in prefix.projection.selectors]
-                )
+                ).rename_columns([output for output, _source in prefix.projection.selectors])
                 break
             result = lower_row_expression(_expr_of(operation), current)
             if isinstance(operation, FilterOp):
@@ -1211,9 +1231,7 @@ def try_arrow_batch_factory(  # noqa: C901 - one ownership/fallback state machin
             or len(schema) == 0
         ):
             return None
-        expected_schema = _table_program_output_schema(
-            pa, retained.schema, prefix.projection
-        )
+        expected_schema = _table_program_output_schema(pa, retained.schema, prefix.projection)
         if (
             expected_schema is None
             or not expected_schema.equals(schema, check_metadata=True)
@@ -1221,9 +1239,7 @@ def try_arrow_batch_factory(  # noqa: C901 - one ownership/fallback state machin
         ):
             return None
     equality = _scan_equality(prefix) if descriptor.kind == "parquet" else None
-    range_predicate = (
-        _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
-    )
+    range_predicate = _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
     columns = _projection_scan_columns(prefix, descriptor=descriptor)
     expression_operations = (
         prefix.operations[:-1] if prefix.projection is not None else prefix.operations
@@ -1240,11 +1256,11 @@ def try_arrow_batch_factory(  # noqa: C901 - one ownership/fallback state machin
 
         def converted(
             prior_outputs: list[Any],
-            current_batch: Any | None,
+            batch: Any | None,
             remaining: Iterator[Any],
             *,
             schema: Any | None,
-            current_rows: list[Any] | None = None,
+            prepared_rows: list[Any] | None = None,
         ) -> Iterator[Any]:
             from fpstreams.data.tabular.adapters.arrow import arrow_batch_factory
             from fpstreams.data.tabular.records import _record_view
@@ -1257,31 +1273,30 @@ def try_arrow_batch_factory(  # noqa: C901 - one ownership/fallback state machin
                         batch: Any, prepared: list[Any] | None = None
                     ) -> Iterator[Any]:
                         for row in (
-                            arrow_adapter.batch_to_rows(batch)
-                            if prepared is None
-                            else prepared
+                            arrow_adapter.batch_to_rows(batch) if prepared is None else prepared
                         ):
                             for operation in prefix.operations:
                                 if isinstance(operation, MapOp):
                                     row = operation.function(row)
-                                elif bool(operation.predicate(row)) is operation.negate:
+                                elif (
+                                    isinstance(operation, FilterOp)
+                                    and bool(operation.predicate(row)) is operation.negate
+                                ):
                                     break
                             else:
                                 yield row
 
                     for output in prior_outputs:
                         yield from batch_to_rows(output)
-                    if current_batch is not None:
-                        yield from converted_batch(current_batch, current_rows)
+                    if batch is not None:
+                        yield from converted_batch(batch, prepared_rows)
                     for later_batch in remaining:
                         yield from converted_batch(later_batch)
                     return
                 for output in prior_outputs:
                     yield from batch_to_rows(output)
-                if current_batch is not None:
-                    yield from _execute_python_batch(
-                        current_batch, prefix.operations, rows=current_rows
-                    )
+                if batch is not None:
+                    yield from _execute_python_batch(batch, prefix.operations, rows=prepared_rows)
                 for later_batch in remaining:
                     yield from _execute_python_batch(later_batch, prefix.operations)
 
@@ -1339,7 +1354,7 @@ def try_arrow_batch_factory(  # noqa: C901 - one ownership/fallback state machin
                 rows = observe_arrow_batch_rows(batch)
                 if rows is not None:
                     yield from converted(
-                        pending, batch, opened, schema=output_schema, current_rows=rows
+                        pending, batch, opened, schema=output_schema, prepared_rows=rows
                     )
                     return
                 safety = prove_batch_safe(
@@ -1357,9 +1372,7 @@ def try_arrow_batch_factory(  # noqa: C901 - one ownership/fallback state machin
                             batch, prefix.operations, prefix.projection
                         )
                         if schema is not None:
-                            output = pa.RecordBatch.from_arrays(
-                                output.columns, schema=schema
-                            )
+                            output = pa.RecordBatch.from_arrays(output.columns, schema=schema)
                     except _EXPECTED_ARROW_ERRORS:
                         pass
                     else:
@@ -1414,9 +1427,7 @@ def try_arrow_table(
         return False, None
     pa, _pc = _arrow_modules()
     equality = _scan_equality(prefix) if descriptor.kind == "parquet" else None
-    range_predicate = (
-        _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
-    )
+    range_predicate = _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
     columns = _projection_scan_columns(prefix, descriptor=descriptor)
     outputs: list[Any] = []
     inference = _OutputSchemaInference(batch_size)
@@ -1464,16 +1475,12 @@ def try_arrow_table(
                 and _table_output_types_are_canonical(pa, batch, prefix.projection)
             ):
                 try:
-                    output = _materialize_table_batch(
-                        batch, prefix.operations, prefix.projection
-                    )
+                    output = _materialize_table_batch(batch, prefix.operations, prefix.projection)
                 except _EXPECTED_ARROW_ERRORS:
                     pass
                 else:
                     if output.num_rows:
-                        if fixed_output_schema is None and not inference.observe(
-                            pa, output
-                        ):
+                        if fixed_output_schema is None and not inference.observe(pa, output):
                             return True, _fallback_table_from_open_batches(
                                 batches,
                                 batch,
@@ -1491,7 +1498,7 @@ def try_arrow_table(
                 prefix.operations,
                 batch_size=batch_size,
                 schema=fallback_schema,
-                current_rows=rows,
+                prepared_rows=rows,
             )
 
     if not outputs:
@@ -1529,9 +1536,7 @@ def _execute_arrow_first(
         for batch in batches:
             rows = observe_arrow_batch_rows(batch)
             if rows is not None:
-                found, value = _execute_first_python_batch(
-                    batch, prefix.operations, rows=rows
-                )
+                found, value = _execute_first_python_batch(batch, prefix.operations, rows=rows)
                 if found:
                     yield value
                     return
@@ -1542,18 +1547,14 @@ def _execute_arrow_first(
                     return
                 continue
             expression_operations = (
-                prefix.operations[:-1]
-                if prefix.projection is not None
-                else prefix.operations
+                prefix.operations[:-1] if prefix.projection is not None else prefix.operations
             )
             safety = prove_batch_safe(
                 batch,
                 expression_operations,
                 projection=prefix.projection,
             )
-            if safety.safe and _can_execute_batch_program(
-                prefix.operations, prefix.projection
-            ):
+            if safety.safe and _can_execute_batch_program(prefix.operations, prefix.projection):
                 try:
                     found, value = _execute_first_batch_program(
                         batch, prefix.operations, prefix.projection
@@ -1600,9 +1601,7 @@ def execute_arrow_prefix(
     if not isinstance(descriptor, ArrowBatchSource):
         return None
     equality = _scan_equality(prefix) if descriptor.kind == "parquet" else None
-    range_predicate = (
-        _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
-    )
+    range_predicate = _scan_range_predicate(prefix) if descriptor.kind == "parquet" else None
     columns = _projection_scan_columns(prefix, descriptor=descriptor)
     expression_operations = (
         prefix.operations[:-1] if prefix.projection is not None else prefix.operations
@@ -1611,17 +1610,17 @@ def execute_arrow_prefix(
     def values() -> Iterator[Any]:
         """Process batches lazily and close the opened batch stream on every exit."""
         plan.source.open_native(ArrowBatchSource)
-        current_columns = columns if _projection_is_current(prefix) else None
+        scan_columns = columns if _projection_is_current(prefix) else None
         if prefix.first_only:
             yield from _execute_arrow_first(
                 descriptor,
                 prefix,
-                columns=current_columns,
+                columns=scan_columns,
                 equality=equality,
             )
             return
         batches = descriptor.open_batches(
-            columns=current_columns,
+            columns=scan_columns,
             projection_check=lambda: _projection_is_current(prefix),
             equality=equality,
             range_predicate=range_predicate,
@@ -1633,18 +1632,14 @@ def execute_arrow_prefix(
                     if _collect is None:
                         yield from execute_operations(iter(rows), prefix.operations)
                     else:
-                        _collect.extend(
-                            execute_operations(iter(rows), prefix.operations)
-                        )
+                        _collect.extend(execute_operations(iter(rows), prefix.operations))
                     continue
                 safety = prove_batch_safe(
                     batch,
                     expression_operations,
                     projection=prefix.projection,
                 )
-                if safety.safe and _can_execute_batch_program(
-                    prefix.operations, prefix.projection
-                ):
+                if safety.safe and _can_execute_batch_program(prefix.operations, prefix.projection):
                     try:
                         if _collect is None:
                             yield from _execute_batch_program(
@@ -1652,25 +1647,64 @@ def execute_arrow_prefix(
                             )
                         else:
                             _collect.extend(
-                                _execute_batch_program(
-                                    batch, prefix.operations, prefix.projection
-                                )
+                                _execute_batch_program(batch, prefix.operations, prefix.projection)
                             )
                         continue
                     except _EXPECTED_ARROW_ERRORS:
                         pass
                 if _collect is None:
-                    yield from execute_operations(
-                        iter(batch_to_rows(batch)), prefix.operations
-                    )
+                    yield from execute_operations(iter(batch_to_rows(batch)), prefix.operations)
                 else:
                     _collect.extend(
-                        execute_operations(
-                            iter(batch_to_rows(batch)), prefix.operations
-                        )
+                        execute_operations(iter(batch_to_rows(batch)), prefix.operations)
                     )
 
     return values()
+
+
+def execute_arrow_columnar_batch(
+    batch: Any,
+    prefix: ArrowPrefixPlan,
+) -> Any | None:
+    """Apply a proven structured filter/projection prefix and retain Arrow columns."""
+    operations = prefix.operations
+    filter_operations = operations[:-1] if prefix.projection is not None else operations
+    if not prove_batch_safe(
+        batch,
+        filter_operations,
+        projection=prefix.projection,
+    ).safe:
+        return None
+
+    try:
+        _pa, pc = _arrow_modules()
+        current = batch
+        filter_ops = operations[:-1] if prefix.projection is not None else operations
+        mask = _combined_filter_mask(batch, operations, prefix.projection)
+        if mask is not None:
+            current = pc.filter(current, mask)
+        else:
+            for operation in filter_ops:
+                mask = lower_row_expression(_expr_of(operation), current)
+                current = pc.filter(current, mask)
+    except _EXPECTED_ARROW_ERRORS:
+        return None
+
+    projection = prefix.projection
+    if projection is None:
+        return current
+
+    try:
+        arrays = [
+            current.column(current.schema.get_field_index(source))
+            for _output, source in projection.selectors
+        ]
+        return _pa.RecordBatch.from_arrays(
+            arrays,
+            names=[output for output, _source in projection.selectors],
+        )
+    except _EXPECTED_ARROW_ERRORS:
+        return None
 
 
 def execute_with_arrow_prefix(
@@ -1687,25 +1721,18 @@ def execute_with_arrow_prefix(
     """
     prefix = plan_arrow_prefix(plan) if prefix is None else prefix
     if prefix is None or (prefix.operation_count == 0 and not prefix.first_only):
-        yield from execute_operations(
-            plan.source.open(), plan.operations, runtime=runtime
-        )
+        yield from execute_operations(plan.source.open(), plan.operations, runtime=runtime)
         return
     values = execute_arrow_prefix(plan, prefix=prefix)
     if values is None:
-        yield from execute_operations(
-            plan.source.open(), plan.operations, runtime=runtime
-        )
+        yield from execute_operations(plan.source.open(), plan.operations, runtime=runtime)
         return
     suffix = Pipeline(
         Source.from_iterable(values),
         plan.operations[prefix.operation_count :],
         "python",
     )
-    yield from execute_operations(
-        suffix.source.open(), suffix.operations, runtime=runtime
-    )
+    yield from execute_operations(suffix.source.open(), suffix.operations, runtime=runtime)
 
 
 _arrow_numeric = import_module("fpstreams.engine.execution.arrow.numeric")
-_arrow_sort = import_module("fpstreams.engine.execution.arrow.sort")

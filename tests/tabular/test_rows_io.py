@@ -279,50 +279,12 @@ def test_rows_csv_identity_list_direct_sink_is_narrow_and_preserves_pep479(
         fpstreams.rows.from_csv(stopped_opener).to_list()
 
 
-def test_rows_csv_direct_sink_revalidates_bound_source_method_code(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Retained CSV metadata must not outlive its bound Python opener method."""
-    rows = fpstreams.rows.from_csv(lambda: io.StringIO("value\n1\n"))
-    from fpstreams.data.tabular.io import text as _text_sources
-
-    def replacement(_source: object) -> Iterator[dict[str, str]]:
-        yield {"value": "9"}
-
-    monkeypatch.setattr(
-        _text_sources.CSVRowSource.open_records,
-        "__code__",
-        replacement.__code__,
-    )
-    expected = [{"value": "9"}]
-
-    assert rows.with_engine("python").to_list() == expected
-    assert rows.to_list() == expected
-
-
-def test_rows_csv_identity_list_declines_failpoints(
+def test_rows_csv_identity_list_uses_direct_reader(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from fpstreams.data.tabular.io import text as _text_sources
-    from fpstreams.engine.runtime.failpoints import failpoint
-
+    """A retained CSV path reports its direct whole-file read strategy."""
     path = tmp_path / "observed.csv"
     path.write_text("id\n1\n", encoding="utf-8")
-
-    def unexpected_materialization(_source: _text_sources.CSVRowSource) -> list[dict[str, Any]]:
-        raise AssertionError("instrumented execution must use the canonical pipeline")
-
-    monkeypatch.setattr(_text_sources.CSVRowSource, "materialize", unexpected_materialization)
-    with failpoint("unrelated.transition", RuntimeError("unused")):
-        assert fpstreams.rows.from_csv(path).to_list() == [{"id": "1"}]
-
-    failure = RuntimeError("observed source open")
-    with failpoint("source.open.after", failure), pytest.raises(RuntimeError) as raised:
-        fpstreams.rows.from_csv(path).to_list()
-    assert raised.value is failure
-
-    monkeypatch.undo()
     execution = fpstreams.rows.from_csv(path).run_with_report("to_list")
     assert execution.value == [{"id": "1"}]
     assert execution.report.terminal == "to_list"
@@ -1326,7 +1288,7 @@ def test_rows_to_db_closes_database_handles_when_source_close_raises_base_except
         raise ValueError("outer")
     except ValueError as outer:
         with pytest.raises(KeyboardInterrupt, match="source close interrupted"):
-            DirectRows(source).to_db(
+            fpstreams.rows(source).to_db(
                 lambda: connection,
                 "insert into events values (?)",
                 parameters=lambda row: (row["id"],),

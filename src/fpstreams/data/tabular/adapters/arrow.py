@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
 from contextlib import contextmanager
@@ -24,6 +25,7 @@ from fpstreams.engine.planning.model.source import (
     Source,
     SourceCapabilities,
 )
+from fpstreams.engine.runtime.memory import current_query_memory
 from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
 from fpstreams.errors import DuplicateKeyError
 
@@ -56,9 +58,7 @@ def _close(resource: Any) -> None:
         close()
 
 
-def _close_resources(
-    resources: Iterable[Any], active: BaseException | None = None
-) -> None:
+def _close_resources(resources: Iterable[Any], active: BaseException | None = None) -> None:
     errors: list[BaseException] = []
     for resource in resources:
         try:
@@ -149,18 +149,14 @@ def _batch_from_records(pa: Any, records: list[Mapping[str, Any]], schema: Any) 
                     seen.add(name)
                     names.append(name)
         if not names:
-            raise ValueError(
-                "cannot infer an Arrow schema from records without columns"
-            )
+            raise ValueError("cannot infer an Arrow schema from records without columns")
     else:
         names = list(_schema_names(schema))
         target = set(names)
         for record in records:
             extras = [name for name in record if name not in target]
             if extras:
-                raise ValueError(
-                    f"Arrow rows introduced columns {extras!r} outside the schema"
-                )
+                raise ValueError(f"Arrow rows introduced columns {extras!r} outside the schema")
 
     if not names and isinstance(schema, pa.Schema):
         # An empty column mapping cannot carry a row count. A zero-field struct
@@ -187,20 +183,57 @@ def arrow_batch_factory(
 
     def batches() -> Iterator[Any]:
         """Read at most `batch_size` rows at a time and close the source on exit."""
-        current_schema = schema
+        output_schema = schema
         iterator = iter(source)
         with _closing(iterator):
             # Snapshot each record as it enters the batch: an upstream that
             # reuses and mutates one mapping would otherwise make every
             # retained row in the batch read as its final value.
-            while records := cast(
-                "list[Mapping[str, Any]]",
-                [dict(as_record(row)) for row in islice(iterator, size)],
-            ):
-                batch = _batch_from_records(pa, records, current_schema)
-                if current_schema is None:
-                    current_schema = batch.schema
-                yield batch
+            memory = current_query_memory()
+            average_bytes = 1_024
+            while True:
+                count = size
+                reservation = 0
+                if memory is not None:
+                    memory.refresh()
+                    count = min(
+                        size,
+                        max(1, memory.available_bytes // max(1, average_bytes * 3)),
+                    )
+                    reservation = count * average_bytes * 2
+                    reserved = bool(reservation and memory.reserve(reservation))
+                    while not reserved and count > 1:
+                        count = max(1, count // 2)
+                        reservation = count * average_bytes * 2
+                        reserved = bool(reservation and memory.reserve(reservation))
+                    if not reserved:
+                        reservation = 0
+                records = cast(
+                    "list[Mapping[str, Any]]",
+                    [dict(as_record(row)) for row in islice(iterator, count)],
+                )
+                if not records:
+                    if memory is not None and reservation:
+                        memory.return_reservation(reservation)
+                    return
+                record_bytes = sum(
+                    sys.getsizeof(record) + sum(sys.getsizeof(value) for value in record.values())
+                    for record in records
+                )
+                batch = _batch_from_records(pa, records, output_schema)
+                if output_schema is None:
+                    output_schema = batch.schema
+                used = record_bytes + batch.nbytes
+                if memory is not None:
+                    memory.account(used)
+                average_bytes = max(1, record_bytes // len(records))
+                try:
+                    yield batch
+                finally:
+                    if memory is not None:
+                        memory.release(used)
+                        if reservation:
+                            memory.return_reservation(reservation)
 
     return batches
 
@@ -215,9 +248,42 @@ def arrow_row_source(
     size = positive_size(batch_size)
 
     def batch_rows(batch: Any) -> Iterator[dict[str, Any]]:
-        """Slice a RecordBatch into bounded pieces and yield Python record dictionaries."""
-        for offset in range(0, batch.num_rows, size):
-            yield from batch.slice(offset, size).to_pylist()
+        """Convert caller-owned Arrow buffers in budget-sized Python row slices."""
+        memory = current_query_memory()
+        offset = 0
+        row_estimate = max(128, batch.num_columns * 64)
+        while offset < batch.num_rows:
+            count = size
+            reservation = 0
+            if memory is not None:
+                memory.refresh()
+                count = min(
+                    size,
+                    max(1, memory.available_bytes // (row_estimate * 3)),
+                )
+                reservation = count * row_estimate
+                reserved = bool(reservation and memory.reserve(reservation))
+                while not reserved and count > 1:
+                    count = max(1, count // 2)
+                    reservation = count * row_estimate
+                    reserved = bool(reservation and memory.reserve(reservation))
+                if not reserved:
+                    reservation = 0
+            rows = batch.slice(offset, count).to_pylist()
+            used = sum(
+                sys.getsizeof(row) + sum(sys.getsizeof(value) for value in row.values())
+                for row in rows
+            )
+            if memory is not None:
+                memory.account(used)
+            try:
+                yield from rows
+            finally:
+                if memory is not None:
+                    memory.release(used)
+                    if reservation:
+                        memory.return_reservation(reservation)
+            offset += len(rows)
 
     if isinstance(source, pa.Table):
         _schema_names(source.schema)
@@ -253,9 +319,7 @@ def arrow_row_source(
 
         return reader_rows, False
 
-    raise TypeError(
-        "from_arrow() expects a pyarrow Table, RecordBatch, or RecordBatchReader"
-    )
+    raise TypeError("from_arrow() expects a pyarrow Table, RecordBatch, or RecordBatchReader")
 
 
 def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, Any]]:
@@ -309,17 +373,12 @@ def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, A
         batches = descriptor.open_batches()
         with _closing(batches, *((source,) if descriptor.kind == "reader" else ())):
             for batch in batches:
-                for row in batch_to_rows(batch):
-                    yield row
+                yield from batch_to_rows(batch)
 
     def open_rows() -> Iterator[dict[str, Any]]:
         """Wrap one-shot readers so close-before-first-pull still owns the native handle."""
         iterator = rows()
-        return (
-            _OwnedReaderRows(iterator, source)
-            if descriptor.kind == "reader"
-            else iterator
-        )
+        return _OwnedReaderRows(iterator, source) if descriptor.kind == "reader" else iterator
 
     return Source(
         open_rows,
@@ -330,10 +389,7 @@ def arrow_source(source: Any, *, batch_size: int = 65_536) -> Source[dict[str, A
 
 def guarded_arrow_mean_source(source: object) -> ArrowBatchSource | None:
     """Return a replayable in-memory Arrow descriptor with its skipped row loop intact."""
-    if (
-        type(source) is not Source
-        or not source.capabilities.reiterable
-    ):
+    if type(source) is not Source or not source.capabilities.reiterable:
         return None
     descriptor = source.native_data
     if (
@@ -342,7 +398,7 @@ def guarded_arrow_mean_source(source: object) -> ArrowBatchSource | None:
         or descriptor.materialized_data is None
     ):
         return None
-    return cast(ArrowBatchSource, descriptor)
+    return descriptor
 
 
 def guarded_parquet_count_opener(source: object) -> Callable[[], int | None] | None:
@@ -625,10 +681,7 @@ def _guarded_local_parquet_metadata_count(
     return bool(
         filesystem is None
         and partitioning is None
-        and (
-            (type(source) is str and "://" not in source)
-            or type(source) is type(Path())
-        )
+        and ((type(source) is str and "://" not in source) or type(source) is type(Path()))
     )
 
 
@@ -645,14 +698,10 @@ def _parquet_type_can_discard_values(types: Any, value_type: Any) -> bool:
     )
 
 
-def _parquet_scan_can_discard_values(
-    pa: Any, schema: Any, columns: list[str] | None
-) -> bool:
+def _parquet_scan_can_discard_values(pa: Any, schema: Any, columns: list[str] | None) -> bool:
     """Prove every caller-visible source type can cross the Python row boundary."""
     fields = schema if columns is None else (schema.field(name) for name in columns)
-    return all(
-        _parquet_type_can_discard_values(pa.types, field.type) for field in fields
-    )
+    return all(_parquet_type_can_discard_values(pa.types, field.type) for field in fields)
 
 
 def _parquet_validation_columns(
@@ -670,8 +719,7 @@ def _parquet_validation_columns(
     return [
         field.name
         for field in schema
-        if field.name in needed
-        or not _parquet_type_can_discard_values(pa.types, field.type)
+        if field.name in needed or not _parquet_type_can_discard_values(pa.types, field.type)
     ]
 
 
@@ -713,6 +761,27 @@ def _filter_validated_parquet_batch(
     return batch.filter(pc.or_kleene(pc.is_null(values), compare(values, bound)))
 
 
+def _parquet_dataset_opener(
+    source: Any,
+    dataset_module: Any,
+    filesystem: Any,
+    partitioning: Any,
+) -> Callable[[], Any]:
+    """Create a fresh dataset metadata handle without opening a scanner."""
+
+    def open_dataset() -> Any:
+        if isinstance(source, dataset_module.Dataset):
+            return source
+        options: dict[str, Any] = {"format": "parquet"}
+        if filesystem is not None:
+            options["filesystem"] = filesystem
+        if partitioning is not None:
+            options["partitioning"] = partitioning
+        return dataset_module.dataset(source, **options)
+
+    return open_dataset
+
+
 def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener construction
     source: Any,
     *,
@@ -732,12 +801,8 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
     """Build Parquet batch and metadata-count openers with a row bound."""
     _pa, dataset_module, _parquet = _arrow_modules()
     size = positive_size(batch_size)
-    projected = (
-        None
-        if columns is None
-        else list(_column_names(columns, operation="Parquet scan"))
-    )
-    dataset_factory = dataset_module.dataset
+    projected = None if columns is None else list(_column_names(columns, operation="Parquet scan"))
+    open_dataset = _parquet_dataset_opener(source, dataset_module, filesystem, partitioning)
     metadata_count_is_guarded = _guarded_local_parquet_metadata_count(
         source,
         filesystem,
@@ -746,17 +811,6 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
     adaptive_pruning = filesystem is None and (
         (type(source) is str and "://" not in source) or isinstance(source, Path)
     )
-
-    def open_dataset() -> Any:
-        """Create or reuse the dataset object without opening a scanner eagerly."""
-        if isinstance(source, dataset_module.Dataset):
-            return source
-        options: dict[str, Any] = {"format": "parquet"}
-        if filesystem is not None:
-            options["filesystem"] = filesystem
-        if partitioning is not None:
-            options["partitioning"] = partitioning
-        return dataset_factory(source, **options)
 
     def scan(
         requested: tuple[str, ...] | None,
@@ -792,9 +846,7 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
             and (equality is not None or range_predicate is not None)
         ):
             candidate = (
-                _parquet_equality_expression(
-                    _pa, dataset_module, dataset, available, equality
-                )
+                _parquet_equality_expression(_pa, dataset_module, dataset, available, equality)
                 if equality is not None
                 else _parquet_range_expression(
                     _pa,
@@ -813,12 +865,33 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
                 single_fragment=adaptive_pruning and Path(source).is_file(),
             ):
                 scan_filter = candidate
+        memory = current_query_memory()
+        scan_size = size
+        scan_reservation = 0
+        if memory is not None:
+            memory.refresh()
+            row_estimate = max(128, len(scan_columns or dataset_names) * 64)
+            scan_size = min(
+                size,
+                max(1, memory.available_bytes // (row_estimate * 8)),
+            )
+            scan_reservation = scan_size * row_estimate * 4
+            reserved = bool(scan_reservation and memory.reserve(scan_reservation))
+            while not reserved and scan_size > 1:
+                scan_size = max(1, scan_size // 2)
+                scan_reservation = scan_size * row_estimate * 4
+                reserved = bool(scan_reservation and memory.reserve(scan_reservation))
+            if not reserved:
+                scan_reservation = 0
         scanner_options: dict[str, Any] = {
             "columns": scan_columns,
             "filter": scan_filter,
-            "batch_size": size,
+            "batch_size": scan_size,
             "use_threads": use_threads,
         }
+        if memory is not None:
+            scanner_options["batch_readahead"] = 1
+            scanner_options["fragment_readahead"] = 1
         if first_only:
             scanner_options["batch_readahead"] = 0
             scanner_options["fragment_readahead"] = 0
@@ -856,9 +929,7 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
             if arrow_schema_has_primitive_rows(_pa, visible_schema):
                 output_columns = scanner_options["columns"]
                 if filter is None and scanner_options["filter"] is not None:
-                    output_predicate = (
-                        equality if equality is not None else range_predicate
-                    )
+                    output_predicate = equality if equality is not None else range_predicate
                 scan_columns = (
                     _parquet_validation_columns(
                         _pa,
@@ -876,11 +947,7 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
                 scan_columns = projected
             scanner_options["columns"] = scan_columns
             scanner_options["filter"] = filter
-        if (
-            requested is not None
-            and projection_check is not None
-            and not projection_check()
-        ):
+        if requested is not None and projection_check is not None and not projection_check():
             scanner_options["columns"] = projected
             scanner_options["filter"] = filter
             validate_before_discard = False
@@ -889,19 +956,23 @@ def _parquet_batch_factory(  # noqa: C901 - shared scan/count opener constructio
         )
         _schema_names(scanner.projected_schema)
         iterator = iter(scanner.to_batches())
-        with _closing(iterator):
-            if not validate_before_discard:
-                yield from iterator
-                return
-            for batch in iterator:
-                observe_arrow_batch_rows(batch)
-                if output_predicate is not None:
-                    batch = _filter_validated_parquet_batch(batch, output_predicate)
-                    if not batch.num_rows:
-                        continue
-                if output_columns is not None:
-                    batch = batch.select(output_columns)
-                yield batch
+        try:
+            with _closing(iterator):
+                if not validate_before_discard:
+                    yield from iterator
+                    return
+                for batch in iterator:
+                    observe_arrow_batch_rows(batch)
+                    if output_predicate is not None:
+                        batch = _filter_validated_parquet_batch(batch, output_predicate)
+                        if not batch.num_rows:
+                            continue
+                    if output_columns is not None:
+                        batch = batch.select(output_columns)
+                    yield batch
+        finally:
+            if memory is not None and scan_reservation:
+                memory.return_reservation(scan_reservation)
 
     def batches() -> Iterator[Any]:
         """Create a fresh scanner using the public source projection."""
@@ -963,17 +1034,31 @@ def parquet_source(
     partitioning: Any = None,
 ) -> Source[dict[str, Any]]:
     """Retain Parquet scanner batches so relational projections stay columnar."""
-    batches, size, projected_batches, requested_batches, count_rows = (
-        _parquet_batch_factory(
-            source,
-            columns=columns,
-            filter=filter,
-            batch_size=batch_size,
-            use_threads=use_threads,
-            filesystem=filesystem,
-            partitioning=partitioning,
-        )
+    projected = None if columns is None else tuple(_column_names(columns, operation="Parquet scan"))
+    batches, size, projected_batches, requested_batches, count_rows = _parquet_batch_factory(
+        source,
+        columns=projected,
+        filter=filter,
+        batch_size=batch_size,
+        use_threads=use_threads,
+        filesystem=filesystem,
+        partitioning=partitioning,
     )
+    _pa, dataset_module, _parquet = _arrow_modules()
+    open_dataset = _parquet_dataset_opener(source, dataset_module, filesystem, partitioning)
+
+    def schema_hint() -> Any | None:
+        """Read the visible Parquet schema when a plan needs typed field facts."""
+        schema = open_dataset().schema
+        if projected is None:
+            return schema
+        names = tuple(schema.names)
+        if any(names.count(name) != 1 for name in projected):
+            return None
+        return _pa.schema(
+            [schema.field(name) for name in projected],
+            metadata=schema.metadata,
+        )
 
     def records() -> Iterator[dict[str, Any]]:
         iterator = batches()
@@ -985,16 +1070,13 @@ def parquet_source(
         batches,
         "parquet",
         size,
+        schema_opener=schema_hint,
         projection_opener=projected_batches,
         request_opener=requested_batches,
         count_opener=count_rows,
-        projection_safe=_guarded_local_parquet_metadata_count(
-            source, filesystem, partitioning
-        ),
+        projection_safe=_guarded_local_parquet_metadata_count(source, filesystem, partitioning),
         source_path=(
-            source
-            if isinstance(source, (str, os.PathLike)) and filesystem is None
-            else None
+            source if isinstance(source, (str, os.PathLike)) and filesystem is None else None
         ),
     )
     return _deferred_arrow_source(records, descriptor)
@@ -1076,9 +1158,7 @@ def write_parquet_rows(
     try:
         for batch in iterator:
             if batch.num_rows and batch.num_columns == 0:
-                raise ValueError(
-                    "cannot write nonempty rows to Parquet without columns"
-                )
+                raise ValueError("cannot write nonempty rows to Parquet without columns")
             if writer is None:
                 writer = parquet.ParquetWriter(
                     temporary,
@@ -1093,9 +1173,7 @@ def write_parquet_rows(
 
         if writer is None:
             if schema is None:
-                raise ValueError(
-                    "cannot write empty rows to Parquet without an Arrow schema"
-                )
+                raise ValueError("cannot write empty rows to Parquet without an Arrow schema")
             writer = parquet.ParquetWriter(
                 temporary,
                 schema,

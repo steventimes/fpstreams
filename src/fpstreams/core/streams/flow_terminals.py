@@ -10,21 +10,19 @@ import math
 import operator
 import os
 from collections import Counter, deque
-from collections.abc import Callable, Generator, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from numbers import Real
 from time import perf_counter_ns
-from typing import Any, Generic, Literal, TypeVar, cast, overload
+from typing import Any, Generic, Literal, SupportsIndex, TypeVar, cast, overload
 
 import fpstreams
 from fpstreams.core.collecting.aggregate_program import (
-    AggregationProgram,
     NativeAggregateField,
     NativeAggregateMask,
     compile_aggregations,
     native_mean_only,
 )
 from fpstreams.core.collecting.aggregation import (
-    AggregationItems,
     finish_native_aggregations,
     prepare_aggregations,
 )
@@ -34,6 +32,7 @@ from fpstreams.core.collecting.collector import (
     run_collectors,
 )
 from fpstreams.core.collecting.program import run_collector_program
+from fpstreams.core.collecting.reducer import Reducer, run_partitioned_reducer
 from fpstreams.core.collecting.statistics import (
     OnlineStatistics,
     StatisticsSnapshot,
@@ -52,14 +51,14 @@ from fpstreams.core.streams._terminals import (
     _try_direct_python_scalar_sum as _try_direct_python_scalar_sum,
 )
 from fpstreams.core.streams._terminals.reductions import (
+    _minmax_python_values as _minmax_python_values,
     _open_frequency_values as _open_frequency_values,
     _open_terminal_values as _open_terminal_values,
+    _prepend_frequency_boundary as _prepend_frequency_boundary,
     _run_mean_only_aggregations as _run_mean_only_aggregations,
     _run_opened_auto_numeric_mean as _run_opened_auto_numeric_mean,
     _run_statistics_aggregations as _run_statistics_aggregations,
     _sum_python_pipeline as _sum_python_pipeline,
-    _minmax_python_values as _minmax_python_values,
-    _prepend_frequency_boundary as _prepend_frequency_boundary,
     _try_direct_numeric_iterator_mean as _try_direct_numeric_iterator_mean,
     _try_native_identity_frequencies as _try_native_identity_frequencies,
     _try_numpy_frequency_iterator as _try_numpy_frequency_iterator,
@@ -84,9 +83,9 @@ from fpstreams.engine.execution.pipelines.sync import open_operations
 from fpstreams.engine.physical.plan import PhysicalPlan
 from fpstreams.engine.planning.backends.native import (
     _AUTO_THRESHOLD as _NATIVE_AUTO_THRESHOLD,
-    EngineDecision,
     TerminalName,
 )
+from fpstreams.engine.planning.compilation.compiler import compile_query
 from fpstreams.engine.planning.model.logical import (
     Pipeline,
     Query,
@@ -94,13 +93,11 @@ from fpstreams.engine.planning.model.logical import (
     linear_pipeline,
 )
 from fpstreams.engine.planning.model.source import Source
-from fpstreams.engine.planning.model.sync import Operation, SortOp
 from fpstreams.engine.runtime._distinct import (
     dict_get,
     dict_set,
     reraise_key_type_error,
 )
-from fpstreams.engine.runtime.ownership.iterators import closing_iterators
 from fpstreams.engine.runtime.report import (
     ExecutionResult,
     _record_direct_strategy,
@@ -191,9 +188,7 @@ def _retained_identity_sequence(
 
     if type(owner) is not Flow:
         return None
-    pipeline = owner._uncompiled_python_identity_pipeline(
-        owner._query(terminal, *arguments)
-    )
+    pipeline = owner._uncompiled_python_identity_pipeline(owner._query(terminal, *arguments))
     if pipeline is None or pipeline.parallel is not None or pipeline.operations:
         return None
     retained = pipeline.source.retained_sequence()
@@ -210,11 +205,7 @@ def _try_direct_numpy_i64_extreme(
     """Reduce one exact identity i64 ndarray before constructing a physical plan."""
     from fpstreams.core.streams.flow import Flow
 
-    if (
-        key is not None
-        or terminal not in {"min", "max"}
-        or type(owner) is not Flow
-    ):
+    if key is not None or terminal not in {"min", "max"} or type(owner) is not Flow:
         return False, None
     logical = owner._logical_plan
     if (
@@ -285,9 +276,7 @@ class FlowTerminalsMixin(Generic[T]):
         """Compile once and return a linear view only when the physical plan is linear."""
         return self._compiled_terminal_context(self._query(name, *arguments, **options))
 
-    def _compiled_terminal_context(
-        self, query: Query
-    ) -> tuple[PhysicalPlan, Pipeline | None]:
+    def _compiled_terminal_context(self, query: Query) -> tuple[PhysicalPlan, Pipeline | None]:
         """Compile one already-constructed terminal query into its execution context."""
         physical = compile_query(query)
         _record_sync_plan(physical)
@@ -496,9 +485,7 @@ class FlowTerminalsMixin(Generic[T]):
         with (
             output_path(path, atomic=atomic, if_exists=if_exists) as destination,
             self._open() as iterator,
-            _closing_output_writer(
-                open(destination, "w", encoding=encoding, newline="")
-            ) as handle,
+            _closing_output_writer(open(destination, "w", encoding=encoding, newline="")) as handle,
         ):
             writer = csv.writer(handle, lineterminator="\n")
             if columns is not None:
@@ -645,11 +632,7 @@ class FlowTerminalsMixin(Generic[T]):
                 value = float(item)
                 numeric_count += 1
                 combined = total + value
-                if (
-                    math.isfinite(total)
-                    and math.isfinite(value)
-                    and math.isfinite(combined)
-                ):
+                if math.isfinite(total) and math.isfinite(value) and math.isfinite(combined):
                     compensation += (
                         (total - combined) + value
                         if abs(total) >= abs(value)
@@ -684,9 +667,7 @@ class FlowTerminalsMixin(Generic[T]):
             }
         )
         if numeric_count > 1:
-            result["std"] = math.sqrt(
-                max(squared_deviations, 0.0) / (numeric_count - 1)
-            )
+            result["std"] = math.sqrt(max(squared_deviations, 0.0) / (numeric_count - 1))
         return result
 
     def aggregate(self, **aggregations: Collector[Any, Any, Any]) -> dict[str, Any]:
@@ -708,9 +689,7 @@ class FlowTerminalsMixin(Generic[T]):
             # collectors finish before the relational source is exhausted.
             return run_collector_program(execute_physical(physical), program.collectors)
         if pipeline is None:
-            raise RuntimeError(
-                "linear aggregate plan is missing its canonical pipeline"
-            )
+            raise RuntimeError("linear aggregate plan is missing its canonical pipeline")
         native_decision = self._native_decision(physical)
         mask = program.native_mask
         mean_only = native_mean_only(items)
@@ -726,21 +705,15 @@ class FlowTerminalsMixin(Generic[T]):
         if terminal == "count" and (known_size := exact_count(pipeline)) is not None:
             return {name: known_size for name, _aggregation in items}
         if terminal is not None:
-            native, result = try_native_terminal(
-                pipeline, terminal, decision=native_decision
-            )
+            native, result = try_native_terminal(pipeline, terminal, decision=native_decision)
             if native:
                 # A one-field mask can only contain repetitions of the matching
                 # native aggregation kind, so one scalar result projects to all
                 # requested names without another traversal.
                 return {name: result for name, _aggregation in items}
-            return run_collector_program(
-                execute(pipeline, auto_native=False), program.collectors
-            )
+            return run_collector_program(execute(pipeline, auto_native=False), program.collectors)
         if mask is not None and mask.statistics_only:
-            return _run_statistics_aggregations(
-                pipeline, items, program, native_decision
-            )
+            return _run_statistics_aggregations(pipeline, items, program, native_decision)
         if mask is not None:
             masked_bits: int | None = mask.bits
             if (
@@ -756,9 +729,7 @@ class FlowTerminalsMixin(Generic[T]):
                 if snapshot is None:
                     raise RuntimeError("native aggregate result is missing")
                 return finish_native_aggregations(items, snapshot)
-        return run_collector_program(
-            execute(pipeline, auto_native=False), program.collectors
-        )
+        return run_collector_program(execute(pipeline, auto_native=False), program.collectors)
 
     summarize = aggregate
 
@@ -805,9 +776,7 @@ class FlowTerminalsMixin(Generic[T]):
             The collector result, or a dictionary of results for named collectors.
         """
         if collector is not None and collectors:
-            raise TypeError(
-                "collect accepts either one collector or named collectors, not both"
-            )
+            raise TypeError("collect accepts either one collector or named collectors, not both")
         if collector is not None:
             _record_direct_strategy(
                 None,
@@ -1033,9 +1002,7 @@ class FlowTerminalsMixin(Generic[T]):
         """
         value_type = type(value)
         retained = (
-            _retained_identity_range(self)
-            if value_type is int or value_type is bool
-            else None
+            _retained_identity_range(self) if value_type is int or value_type is bool else None
         )
         if type(retained) is range:
             _record_direct_strategy(
@@ -1122,6 +1089,16 @@ class FlowTerminalsMixin(Generic[T]):
             known_size = exact_count(pipeline)
             if known_size is not None:
                 return known_size
+            from fpstreams.engine.execution.arrow import try_arrow_unique_count
+
+            arrow_unique_count = try_arrow_unique_count(pipeline, physical.limits)
+            if arrow_unique_count is not None:
+                _record_direct_strategy(
+                    physical,
+                    "arrow_direct",
+                    "Arrow counted a supported primitive unique key under QueryMemory",
+                )
+                return arrow_unique_count
             native, result = try_native_terminal(
                 pipeline, "count", decision=self._native_decision(physical)
             )
@@ -1131,9 +1108,7 @@ class FlowTerminalsMixin(Generic[T]):
             if payload is not None and payload.arrow_prefix is not None:
                 from fpstreams.engine.execution.arrow import try_arrow_count
 
-                handled, result = try_arrow_count(
-                    pipeline, prefix=payload.arrow_prefix
-                )
+                handled, result = try_arrow_count(pipeline, prefix=payload.arrow_prefix)
                 if handled:
                     return result
         with _open_terminal_values(physical, pipeline) as iterator:
@@ -1149,11 +1124,7 @@ class FlowTerminalsMixin(Generic[T]):
             The total of `start` and all emitted items.
         """
         physical, pipeline = self._terminal_context("sum", start)
-        if (
-            pipeline is not None
-            and type(start) is int
-            and start == 0
-        ):
+        if pipeline is not None and type(start) is int and start == 0:
             native, result = try_native_terminal(
                 pipeline, "sum", decision=self._native_decision(physical)
             )
@@ -1182,15 +1153,9 @@ class FlowTerminalsMixin(Generic[T]):
                         "arrow_direct",
                         "an exact int64 Arrow field was reduced by a columnar kernel",
                     )
-                    return (
-                        start
-                        if not reduction.seen
-                        else start + cast(int, reduction.value)
-                    )
+                    return start if not reduction.seen else start + cast(int, reduction.value)
             if arrow_prefix is None or type(start) is not int:
-                handled, result = _try_direct_python_scalar_sum(
-                    physical, pipeline, start
-                )
+                handled, result = _try_direct_python_scalar_sum(physical, pipeline, start)
                 if handled:
                     return result
                 return _sum_python_pipeline(pipeline, start)
@@ -1242,9 +1207,7 @@ class FlowTerminalsMixin(Generic[T]):
                 _record_direct_strategy(physical, strategy, reason)
                 return result
             if pipeline.engine == "native":
-                native, result = try_native_mean(
-                    pipeline, decision=self._native_decision(physical)
-                )
+                native, result = try_native_mean(pipeline, decision=self._native_decision(physical))
                 if native:
                     return result
             if arrow_prefix is not None and pipeline.engine == "native":
@@ -1263,7 +1226,7 @@ class FlowTerminalsMixin(Generic[T]):
         with _open_terminal_values(physical, pipeline) as iterator:
             if pipeline is not None:
                 handled, result, hybrid = _try_direct_numeric_iterator_mean(
-                    pipeline, iterator
+                    pipeline, iterator, math.isfinite
                 )
                 if handled:
                     _record_direct_strategy(
@@ -1343,9 +1306,7 @@ class FlowTerminalsMixin(Generic[T]):
         ):
             from fpstreams.engine.execution.arrow import try_arrow_i64_field_reduction
 
-            reduction = try_arrow_i64_field_reduction(
-                pipeline, payload.arrow_prefix, operation
-            )
+            reduction = try_arrow_i64_field_reduction(pipeline, payload.arrow_prefix, operation)
             if reduction is not None:
                 if reduction.source_value_error is not None:
                     raise reduction.source_value_error
@@ -1402,9 +1363,7 @@ class FlowTerminalsMixin(Generic[T]):
         """
         if count < 0:
             raise ValueError("top count must be non-negative")
-        select = (
-            None if key is None else cast(Callable[[T], Any], compile_selector(key))
-        )
+        select = None if key is None else cast(Callable[[T], Any], compile_selector(key))
         with self._open() as iterator:
             return heapq.nlargest(count, iterator, key=cast(Any, select))
 
@@ -1422,9 +1381,7 @@ class FlowTerminalsMixin(Generic[T]):
         """
         if count < 0:
             raise ValueError("bottom count must be non-negative")
-        select = (
-            None if key is None else cast(Callable[[T], Any], compile_selector(key))
-        )
+        select = None if key is None else cast(Callable[[T], Any], compile_selector(key))
         with self._open() as iterator:
             return heapq.nsmallest(count, iterator, key=cast(Any, select))
 
@@ -1448,9 +1405,7 @@ class FlowTerminalsMixin(Generic[T]):
                 try:
                     minimum = maximum = next(iterator)
                 except StopIteration:
-                    raise EmptyFlowError(
-                        "minmax() requires at least one item"
-                    ) from None
+                    raise EmptyFlowError("minmax() requires at least one item") from None
                 minimum_key = maximum_key = select(minimum)
                 for item in iterator:
                     item_key = select(item)
@@ -1476,9 +1431,7 @@ class FlowTerminalsMixin(Generic[T]):
                 if minimum is None:
                     raise EmptyFlowError("minmax() requires at least one item")
                 return cast(tuple[T, T], (minimum, maximum))
-            with open_operations(
-                pipeline.source.open(), pipeline.operations
-            ) as iterator:
+            with open_operations(pipeline.source.open(), pipeline.operations) as iterator:
                 return cast(tuple[T, T], _minmax_python_values(iterator))
 
         with _open_terminal_values(physical, pipeline) as iterator:
@@ -1495,10 +1448,7 @@ class FlowTerminalsMixin(Generic[T]):
         """
         query = self._query("any", predicate)
         direct_pipeline: Pipeline | None = None
-        if (
-            predicate is not bool
-            and not isinstance(predicate, (Expr, FExpr))
-        ):
+        if predicate is not bool and not isinstance(predicate, (Expr, FExpr)):
             direct_pipeline = self._uncompiled_python_identity_pipeline(query)
         if direct_pipeline is not None:
             _record_direct_strategy(
@@ -1576,19 +1526,57 @@ class FlowTerminalsMixin(Generic[T]):
         Raises:
             EmptyFlowError: If the flow is empty and `initial` is omitted.
         """
-        with self._open() as iterator:
+        pipeline = self._pipeline
+        if not pipeline.operations:
+            _record_direct_strategy(
+                None,
+                "python_direct",
+                "identity source uses a direct left-to-right reduce fold",
+            )
+        context = (
+            open_operations(pipeline.source.open(), ()) if not pipeline.operations else self._open()
+        )
+        with context as iterator:
             if initial is _MISSING:
                 try:
                     accumulator = next(iterator)
                 except StopIteration:
-                    raise EmptyFlowError(
-                        "reduce() requires at least one item"
-                    ) from None
+                    raise EmptyFlowError("reduce() requires at least one item") from None
             else:
                 accumulator = initial
             for item in iterator:
                 accumulator = function(accumulator, item)
         return accumulator
+
+    def reduce_partitioned(
+        self,
+        reducer: Reducer[T, S, R],
+        *,
+        partition_size: SupportsIndex,
+    ) -> R:
+        """Reduce adjacent partitions under the reducer's declared merge laws.
+
+        Each partition is stepped in encounter order. Adjacent partial states are
+        merged by the reducer's declared associative operation, then finished once.
+        Ordinary :meth:`reduce` remains a strict left-to-right callback fold.
+        """
+        physical, pipeline = self._terminal_context("reduce_partitioned", reducer)
+        if pipeline is not None and not pipeline.operations:
+            from fpstreams.engine.runtime.memory import query_memory_scope
+            from fpstreams.engine.runtime.ownership.query import QueryRuntime
+
+            with (
+                QueryRuntime(physical.limits) as runtime,
+                query_memory_scope(runtime.memory),
+                open_operations(pipeline.source.open(), (), runtime=runtime) as iterator,
+            ):
+                return run_partitioned_reducer(
+                    iterator,
+                    reducer,
+                    partition_size=partition_size,
+                )
+        with self._open() as iterator:
+            return run_partitioned_reducer(iterator, reducer, partition_size=partition_size)
 
     def reduce_right(
         self,
@@ -1621,9 +1609,7 @@ class FlowTerminalsMixin(Generic[T]):
         with self._open() as iterator:
             for item in iterator:
                 if max_items is not None and len(values) >= max_items:
-                    raise BufferLimitError(
-                        f"reduce_right() exceeded max_items={max_items}"
-                    )
+                    raise BufferLimitError(f"reduce_right() exceeded max_items={max_items}")
                 values.append(item)
         if initial is _MISSING:
             if not values:
@@ -1687,9 +1673,7 @@ class FlowTerminalsMixin(Generic[T]):
         select = None if key is None else compile_selector(key)
 
         if select is None:
-            handled, native_counts = _try_native_identity_frequencies(
-                pipeline, physical
-            )
+            handled, native_counts = _try_native_identity_frequencies(pipeline, physical)
             if handled:
                 return cast(dict[Any, int], native_counts)
 
@@ -1715,9 +1699,7 @@ class FlowTerminalsMixin(Generic[T]):
                     raise TypeError("reduce_by() keys must be hashable") from None
 
             if select is None:
-                native_counts = _try_numpy_frequency_iterator(
-                    iterator, physical, pipeline
-                )
+                native_counts = _try_numpy_frequency_iterator(iterator, physical, pipeline)
                 if native_counts is not None:
                     return native_counts
                 return _update_identity_frequency_counts(iterator, {})
@@ -1728,9 +1710,7 @@ class FlowTerminalsMixin(Generic[T]):
                 try:
                     count = dict_get(counts, selected, 0)
                 except TypeError:
-                    reraise_key_type_error(
-                        selected, "reduce_by() keys must be hashable"
-                    )
+                    reraise_key_type_error(selected, "reduce_by() keys must be hashable")
                 dict_set(counts, selected, count + 1)
             return counts
 

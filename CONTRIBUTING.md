@@ -1,117 +1,81 @@
 # Contributing to fpstreams
 
-Thank you for taking the time to improve fpstreams. Small, focused changes are
-easier to review and safer to release than broad rewrites.
+Small, focused changes are easier to review than broad rewrites. Check current
+callers and contracts before changing an execution path.
 
 ## Set up the repository
 
-Python 3.11 or newer, Rust, and [uv](https://docs.astral.sh/uv/) are required for
-the complete development environment.
-Use a complete Python installation with the standard-library `_ctypes` and
-`_contextvars` modules. Native Rust tests embed this interpreter.
+Python 3.11 or newer, Rust, and [uv](https://docs.astral.sh/uv/) are required
+for the complete development environment. Use a complete Python installation
+with `_ctypes` and `_contextvars`; Rust tests embed this interpreter.
 
 ```bash
-uv sync --locked --no-default-groups --group test --group lint --group type --extra sketch
+uv sync --locked --no-default-groups --extra test --group lint --group type
 ```
 
-The sketch extra needs Apache DataSketches. Its 5.2.0 release has no CPython
-3.14 or 3.15 wheel. Source builds need CMake 3.16 or newer, a C++17 compiler,
-and access to the upstream DataSketches C++ repository. Python 3.11–3.13 can
-use prebuilt wheels. The base library and other checks remain available without this extra.
+The optional sketch extra uses Apache DataSketches. Its native source build
+requires CMake 3.16 or newer, a C++17 compiler, and access to the upstream
+DataSketches C++ repository.
 
 ## Make a change
 
 - Preserve ordering, object identity, errors, source ownership, and cleanup when
-  adding an optimized path. Unsupported shapes must retain the canonical fallback.
-- Keep modules organized by one clear responsibility. Prefer an existing domain
-  package over adding another top-level facade or one-file helper.
-- Add regression tests to the closest existing test module. Avoid creating a
-  new test file for a single case.
-- Write public docstrings with Google sections and Markdown references. Indent
-  continuation lines within a `Returns:` item by four extra spaces; name tuple
-  elements when describing them separately. Check the rendered tables after editing.
-- Preserve behavior across input sizes, types, and cardinalities.
+  adding an optimized path.
+- Keep modules in the existing domain packages. Add a module only when it owns
+  a distinct responsibility used by production code.
+- Add a regression test to the closest existing test module when a changed
+  user-visible contract lacks coverage.
+- Keep native wrappers, stubs, PyO3 exports, and callers in sync.
+- Update maintained documentation when public behavior changes.
 
-## Internal execution code
+The main source areas are `core` for public flows, expressions, and collectors;
+`data` for adapters and tabular I/O; `engine/planning` for logical and physical
+planning; `engine/execution` for backend kernels; and `engine/runtime` for query
+ownership, limits, and reporting. These paths describe current boundaries, not
+an API for application imports.
 
-`data/tabular/rows.py` retains public validation and live materialization hooks.
-`engine/planning/model/logical.py` assembles validated binary join plans for both join modes.
+## Documentation style
 
-`engine/planning/compilation/compiler.py` owns unary-stage compilation and source-free plan caches.
-`engine/planning/backends/relational/__init__.py` builds relation trees using that same stage compiler;
-`engine/planning/backends/relational/specs.py` recognizes backend candidates without opening inputs.
+Write from current source contracts and runnable public APIs. Keep one
+substantial explanation in one authoritative page, and link to it elsewhere.
+Use plain, precise English and consistent terms for backends, execution
+strategies, working memory, spill, and materialization. Aim for 14–20 words per
+sentence on average; treat 25 words as a practical soft ceiling. Vary sentence
+length naturally and preserve technical qualifications. Review substantial
+prose with the available humanizer guidance. Support performance claims with
+measurements and state the workload; do not infer speed or memory guarantees
+from an implementation detail. Update examples when their public contracts
+change.
 
-`engine/execution/relational/` keeps dispatch and live source/selector proofs at its
-package entry point. `native_group.py` owns optional native grouping ABIs, and
-`collector_group.py` owns first-seen Collector state and cleanup. Its hash lookup
-must observe replacements made by key and Collector callbacks.
+## Run checks
 
-`core/streams/flow_terminals.py` keeps public methods and canonical identity guards.
-Its helpers in `core/streams/_terminals/` accept the live terminal owner through
-explicit protocols. `reductions.py` groups numeric and frequency reductions;
-`structural.py` and `unique.py` retain their separate optimization guards.
-Keep a binding live when callbacks can replace it;
-copying that binding into a helper module can silently bypass the replacement.
-Add regression tests to the existing contract, engine, and flow modules.
-
-`engine/execution/arrow/__init__.py` owns batch dispatch, safety proofs, and the live bindings
-used by optimized paths. `numeric.py` implements exact column reductions
-and borrowed-buffer means; `sort.py` implements retained-column sorting.
-Their hooks read the owner module at each boundary. Keep source claims,
-conversion callbacks, fallback, and buffer release in the same order when
-moving execution code.
-
-`engine/execution/asynchronous/` owns the async physical executor: its package entry
-point composes nodes, `operators.py` contains serial iterators and dispatch,
-`concurrent.py` owns map/prefetch queues, and `merge.py` and `timers.py` manage
-nested sources and timed work. `engine/execution/pairs/` groups key/value execution.
-
-`engine/planning/backends/arrow/` keeps prefix planning at its package entry point and source
-adaptation in `source.py`. `engine/planning/backends/pairs/` owns pair-stage recognition and
-its guarded integer-expression implementation in `i64_expression.py`.
-
-`engine/planning/model/semantics/` keeps stable fact types at its package entry point and
-rules with their analyzer in `analysis.py`. `data/tabular/io/` groups output methods,
-text sources, and database sources/sinks. Internal module paths may change;
-use the documented `fpstreams` imports for application code.
-
-## Run the checks
-
-CI runs the Python suite, Rust tests, lint, and mypy on Linux with Python 3.12.
-Select the free-threaded option when starting CI manually to also check native
-import and concurrent execution on Python 3.14t.
-
-Run the test module closest to your change:
+CI runs Python tests, Rust tests, lint, and mypy. Run complexity checks locally
+with `ruff check --extend-select C901 src` when reviewing complex code. Run the narrowest relevant
+checks while developing, then the required CI checks for the change.
 
 ```bash
 uv run --no-sync pytest -q tests/streams/test_flow.py
-```
-
-Use the following checks for changes to types, Rust, or the documentation site:
-
-```bash
 uv run --no-sync python scripts/check_typing.py
 uv run --no-sync cargo test --locked --manifest-path rust/Cargo.toml
-uv sync --locked --only-group docs
-uv run --no-sync python scripts/build_browser_wheel.py
 uv run --no-sync mkdocs build --strict -f fpstreams/mkdocs.yml
 ```
 
-The type check runs mypy against the positive and negative consumer fixtures in
-`tests/typing/`, targeting Python 3.11 by default. Use `--python-version` to
-select another target. The negative fixtures mark expected diagnostics and are
-static inputs. The [Flow reduce guide](fpstreams/docs/reference/flow.md)
-explains the current typing and links to the runnable examples.
+The type check includes positive and negative consumer fixtures in
+`tests/typing/`. Documentation deployment also builds the browser wheel. Release
+builds use CI and smoke-test installed wheels and the source distribution.
 
-Release builds reuse CI, then install and smoke-test each wheel and the source
-distribution in a clean environment. The smoke check exercises both execution
-engines, verifies installed file hashes, and checks missing optional dependencies.
-Documentation deployment builds the site and browser wheel on relevant changes
-to `master`.
+Free-threaded Python is experimental. To check it locally with CPython 3.14t,
+install the locked core test group and confirm that native import leaves the GIL
+disabled before running the concurrency tests:
+
+```bash
+uv sync --locked --python 3.14t --no-default-groups --group test-core
+uv run --no-sync python -c 'import sys; import fpstreams._native; assert not sys._is_gil_enabled()'
+uv run --no-sync pytest -q tests/execution/test_runtime.py::test_free_threaded_flow_smoke
+```
 
 ## Open a pull request
 
-Describe the user-visible problem, the chosen boundary, and how you verified the
-change. Keep local build artifacts out of the
-commit. By participating, you agree to communicate respectfully and focus review
-comments on the work.
+Describe the user-visible problem, the chosen boundary, and how you verified
+the change. Keep local build artifacts out of the commit. Report unavailable
+checks and remaining failures plainly.

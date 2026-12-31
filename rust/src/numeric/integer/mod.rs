@@ -1,19 +1,11 @@
 //! Signed-integer kernels that fuse pipeline stages into streaming materializers and terminals.
 
 use crate::common::{
-    AGGREGATE_COUNT,
-    AGGREGATE_FIRST,
-    AGGREGATE_LAST,
-    AGGREGATE_M2,
-    AGGREGATE_MAXIMUM,
-    AGGREGATE_MEAN,
-    AGGREGATE_MINIMUM,
-    AGGREGATE_TOTAL,
-    KernelError,
-    OnlineStatistics,
+    AGGREGATE_COUNT, AGGREGATE_FIRST, AGGREGATE_LAST, AGGREGATE_M2, AGGREGATE_MAXIMUM,
+    AGGREGATE_MEAN, AGGREGATE_MINIMUM, AGGREGATE_TOTAL, KernelError, OnlineStatistics,
     validate_aggregate_mask,
 };
-use crate::numeric_mean::{ CompensatedMean, next_exact_i64_mean_total };
+use crate::numeric_mean::{CompensatedMean, next_exact_i64_mean_total};
 use crate::relational::SeededI64BuildHasher;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
@@ -21,33 +13,18 @@ use std::ops::ControlFlow;
 mod endpoints;
 
 pub(crate) use endpoints::{
-    I64Range,
-    aggregate_i64,
-    aggregate_i64_buffer_masked,
-    aggregate_i64_masked,
-    aggregate_i64_range,
-    aggregate_i64_range_masked,
-    execute_i64,
-    execute_i64_buffer,
-    execute_i64_range,
-    frequencies_exact_prefix,
-    frequencies_i64_exact,
-    frequencies_iter_prefix,
-    materialize_i64,
-    materialize_i64_buffer,
-    materialize_i64_range,
-    mean_i64,
-    mean_i64_buffer,
-    mean_i64_range,
-    run_interruptible_range,
-    statistics_i64,
-    statistics_i64_range,
-    terminal_i64,
-    terminal_i64_probe,
-    terminal_i64_range,
+    I64Range, aggregate_i64, aggregate_i64_buffer_masked, aggregate_i64_masked,
+    aggregate_i64_range, aggregate_i64_range_masked, execute_i64, execute_i64_buffer,
+    execute_i64_range, frequencies_exact_prefix, frequencies_i64_exact, frequencies_iter_prefix,
+    materialize_i64, materialize_i64_buffer, materialize_i64_range, mean_i64, mean_i64_buffer,
+    mean_i64_range, run_interruptible_range, statistics_i64, statistics_i64_range, terminal_i64,
+    terminal_i64_probe, terminal_i64_range,
 };
 #[cfg(not(Py_GIL_DISABLED))]
-pub(crate) use endpoints::{ materialize_i64_filter_exact_list, materialize_i64_map_exact_list };
+pub(crate) use endpoints::{
+    materialize_i64_filter_exact_list, materialize_i64_map_exact_list,
+    materialize_i64_take_exact_list,
+};
 
 pub(crate) type Instruction = (u8, i64);
 pub(crate) type Program = Vec<(u8, Vec<Instruction>)>;
@@ -78,14 +55,9 @@ struct StatelessMapFilter {
 
 pub(crate) enum PreparedExpression {
     /// A checked ``item * multiplier + offset`` map without interpreter dispatch.
-    Affine {
-        multiplier: i64,
-        offset: i64,
-    },
+    Affine { multiplier: i64, offset: i64 },
     /// An exact divisibility predicate using a mask instead of integer division.
-    DivisibleByPowerOfTwo {
-        mask: i64,
-    },
+    DivisibleByPowerOfTwo { mask: i64 },
     /// Every expression outside the conservative peephole vocabulary.
     Bytecode(Vec<Instruction>),
 }
@@ -95,10 +67,7 @@ enum AffineCandidate {
     Constant(i64),
     Item,
     Scaled(i64),
-    Affine {
-        multiplier: i64,
-        offset: i64,
-    },
+    Affine { multiplier: i64, offset: i64 },
 }
 
 impl AffineCandidate {
@@ -141,12 +110,12 @@ fn prepare_affine_expression(code: &[Instruction]) -> Option<PreparedExpression>
                 let left = stack[depth - 2];
                 depth -= 2;
                 let candidate = match (opcode, left, right) {
-                    | (2, linear, AffineCandidate::Constant(offset))
+                    (2, linear, AffineCandidate::Constant(offset))
                     | (2, AffineCandidate::Constant(offset), linear) => linear.shifted(offset)?,
                     (3, linear, AffineCandidate::Constant(subtrahend)) => {
                         linear.shifted(subtrahend.checked_neg()?)?
                     }
-                    | (4, AffineCandidate::Item, AffineCandidate::Constant(multiplier))
+                    (4, AffineCandidate::Item, AffineCandidate::Constant(multiplier))
                     | (4, AffineCandidate::Constant(multiplier), AffineCandidate::Item) => {
                         AffineCandidate::Scaled(multiplier)
                     }
@@ -166,11 +135,10 @@ fn prepare_affine_expression(code: &[Instruction]) -> Option<PreparedExpression>
         return None;
     }
     match stack[0] {
-        AffineCandidate::Scaled(multiplier) =>
-            Some(PreparedExpression::Affine {
-                multiplier,
-                offset: 0,
-            }),
+        AffineCandidate::Scaled(multiplier) => Some(PreparedExpression::Affine {
+            multiplier,
+            offset: 0,
+        }),
         AffineCandidate::Affine { multiplier, offset } => {
             Some(PreparedExpression::Affine { multiplier, offset })
         }
@@ -184,15 +152,7 @@ pub(crate) fn prepare_expression(code: Vec<Instruction>) -> PreparedExpression {
     if let Some(expression) = prepare_affine_expression(&code) {
         return expression;
     }
-    if
-        let [
-            (0, _),
-            (1, divisor),
-            (6, _),
-            (1, 0),
-            (8, _),
-        ] = code.as_slice()
-    {
+    if let [(0, _), (1, divisor), (6, _), (1, 0), (8, _)] = code.as_slice() {
         let magnitude = divisor.unsigned_abs();
         if magnitude.is_power_of_two() {
             return PreparedExpression::DivisibleByPowerOfTwo {
@@ -207,11 +167,10 @@ impl PreparedExpression {
     #[inline]
     pub(crate) fn evaluate(&self, value: i64, stack: &mut Vec<i64>) -> Result<i64, KernelError> {
         match self {
-            Self::Affine { multiplier, offset } =>
-                value
-                    .checked_mul(*multiplier)
-                    .and_then(|mapped| mapped.checked_add(*offset))
-                    .ok_or(KernelError::Overflow),
+            Self::Affine { multiplier, offset } => value
+                .checked_mul(*multiplier)
+                .and_then(|mapped| mapped.checked_add(*offset))
+                .ok_or(KernelError::Overflow),
             Self::DivisibleByPowerOfTwo { mask } => Ok(i64::from((value & mask) == 0)),
             Self::Bytecode(code) => evaluate(value, code, stack),
         }
@@ -229,7 +188,9 @@ impl Stage {
 }
 
 fn pop(stack: &mut Vec<i64>) -> Result<i64, KernelError> {
-    stack.pop().ok_or(KernelError::InvalidProgram("expression stack underflow"))
+    stack
+        .pop()
+        .ok_or(KernelError::InvalidProgram("expression stack underflow"))
 }
 
 pub(crate) fn floor_div(left: i64, right: i64) -> Result<i64, KernelError> {
@@ -261,7 +222,7 @@ pub(crate) fn modulo(left: i64, right: i64) -> Result<i64, KernelError> {
 pub(crate) fn evaluate(
     value: i64,
     code: &[Instruction],
-    stack: &mut Vec<i64>
+    stack: &mut Vec<i64>,
 ) -> Result<i64, KernelError> {
     stack.clear();
     for &(opcode, operand) in code {
@@ -305,7 +266,9 @@ pub(crate) fn evaluate(
         }
     }
     if stack.len() != 1 {
-        return Err(KernelError::InvalidProgram("expression must leave exactly one value"));
+        return Err(KernelError::InvalidProgram(
+            "expression must leave exactly one value",
+        ));
     }
     pop(stack)
 }
@@ -320,16 +283,15 @@ fn prepare(program: Program) -> Result<Vec<Stage>, KernelError> {
             let remaining = if kind == 3 || kind == 4 {
                 let count = code
                     .first()
-                    .ok_or(KernelError::InvalidProgram("missing take/drop count"))?.1;
-                u64
-                    ::try_from(count)
+                    .ok_or(KernelError::InvalidProgram("missing take/drop count"))?
+                    .1;
+                u64::try_from(count)
                     .map_err(|_| KernelError::InvalidProgram("negative take/drop count"))?
             } else {
                 0
             };
-            let expression = matches!(kind, 0 | 1 | 2 | 6 | 7 | 8).then(||
-                prepare_expression(code)
-            );
+            let expression =
+                matches!(kind, 0 | 1 | 2 | 6 | 7 | 8).then(|| prepare_expression(code));
             Ok(Stage {
                 kind,
                 expression,
@@ -345,7 +307,9 @@ fn prepare(program: Program) -> Result<Vec<Stage>, KernelError> {
 
 fn prepare_stateless_map_filter(program: Program) -> Result<StatelessMapFilter, KernelError> {
     let mut stages = program.into_iter();
-    let (_, mapper) = stages.next().ok_or(KernelError::InvalidProgram("missing map stage"))?;
+    let (_, mapper) = stages
+        .next()
+        .ok_or(KernelError::InvalidProgram("missing map stage"))?;
     let (filter_kind, predicate) = stages
         .next()
         .ok_or(KernelError::InvalidProgram("missing filter stage"))?;
@@ -370,9 +334,10 @@ fn process_value<F>(
     stages: &mut [Stage],
     source_value: i64,
     stack: &mut Vec<i64>,
-    emit: &mut F
+    emit: &mut F,
 ) -> Result<ControlFlow<ProcessStop>, KernelError>
-    where F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>
+where
+    F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>,
 {
     let mut value = source_value;
     let mut emit_value = true;
@@ -409,7 +374,8 @@ fn process_value<F>(
                 }
             }
             5 => {
-                let seen = stage.seen
+                let seen = stage
+                    .seen
                     .as_mut()
                     .ok_or(KernelError::InvalidProgram("missing distinct state"))?;
                 if !seen.insert(value) {
@@ -450,14 +416,11 @@ fn process_value<F>(
 
 #[inline]
 fn process_values<I, F>(values: I, program: Program, mut emit: F) -> Result<(), KernelError>
-    where I: IntoIterator<Item = i64>, F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>
+where
+    I: IntoIterator<Item = i64>,
+    F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>,
 {
-    if
-        matches!(program.as_slice(), [
-            (0, _),
-            (1 | 2, _),
-        ])
-    {
+    if matches!(program.as_slice(), [(0, _), (1 | 2, _),]) {
         let map_filter = prepare_stateless_map_filter(program)?;
         return process_stateless_map_filter(values, map_filter, &mut emit);
     }
@@ -466,10 +429,15 @@ fn process_values<I, F>(values: I, program: Program, mut emit: F) -> Result<(), 
 
 #[inline]
 fn process_general_values<I, F>(values: I, program: Program, mut emit: F) -> Result<(), KernelError>
-    where I: IntoIterator<Item = i64>, F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>
+where
+    I: IntoIterator<Item = i64>,
+    F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>,
 {
     let mut stages = prepare(program)?;
-    if stages.iter().any(|stage| stage.kind == 3 && stage.remaining == 0) {
+    if stages
+        .iter()
+        .any(|stage| stage.kind == 3 && stage.remaining == 0)
+    {
         return Ok(());
     }
 
@@ -486,17 +454,21 @@ fn process_general_values<I, F>(values: I, program: Program, mut emit: F) -> Res
 fn process_stateless_map_filter<I, F>(
     values: I,
     map_filter: StatelessMapFilter,
-    emit: &mut F
-)
-    -> Result<(), KernelError>
-    where I: IntoIterator<Item = i64>, F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>
+    emit: &mut F,
+) -> Result<(), KernelError>
+where
+    I: IntoIterator<Item = i64>,
+    F: FnMut(i64) -> Result<ControlFlow<()>, KernelError>,
 {
-    let StatelessMapFilter { mapper, predicate, negated } = map_filter;
-    if
-        let (
-            PreparedExpression::Affine { multiplier, offset },
-            PreparedExpression::DivisibleByPowerOfTwo { mask },
-        ) = (&mapper, &predicate)
+    let StatelessMapFilter {
+        mapper,
+        predicate,
+        negated,
+    } = map_filter;
+    if let (
+        PreparedExpression::Affine { multiplier, offset },
+        PreparedExpression::DivisibleByPowerOfTwo { mask },
+    ) = (&mapper, &predicate)
     {
         for source_value in values {
             let value = source_value
@@ -528,7 +500,8 @@ fn process_stateless_map_filter<I, F>(
 }
 
 pub(crate) fn run_values<I>(values: I, program: Program) -> Result<Vec<i64>, KernelError>
-    where I: IntoIterator<Item = i64>
+where
+    I: IntoIterator<Item = i64>,
 {
     let mut output = Vec::new();
     process_values(values, program, |value| {
@@ -540,7 +513,7 @@ pub(crate) fn run_values<I>(values: I, program: Program) -> Result<Vec<i64>, Ker
 
 pub(crate) fn run_i64_buffer_materialization(
     values: Vec<i64>,
-    program: Program
+    program: Program,
 ) -> Result<Vec<i64>, KernelError> {
     if program.is_empty() {
         return Ok(values);
@@ -551,9 +524,10 @@ pub(crate) fn run_i64_buffer_materialization(
 pub(crate) fn run_terminal<I>(
     values: I,
     program: Program,
-    terminal: u8
+    terminal: u8,
 ) -> Result<Option<i64>, KernelError>
-    where I: IntoIterator<Item = i64>
+where
+    I: IntoIterator<Item = i64>,
 {
     let mut result: Option<i64> = match terminal {
         0 | 1 | 6 => Some(0),
@@ -567,13 +541,19 @@ pub(crate) fn run_terminal<I>(
         let control = match terminal {
             0 => {
                 result = Some(
-                    result.unwrap_or_default().checked_add(1).ok_or(KernelError::Overflow)?
+                    result
+                        .unwrap_or_default()
+                        .checked_add(1)
+                        .ok_or(KernelError::Overflow)?,
                 );
                 ControlFlow::Continue(())
             }
             1 => {
                 result = Some(
-                    result.unwrap_or_default().checked_add(value).ok_or(KernelError::Overflow)?
+                    result
+                        .unwrap_or_default()
+                        .checked_add(value)
+                        .ok_or(KernelError::Overflow)?,
                 );
                 ControlFlow::Continue(())
             }
@@ -611,9 +591,10 @@ pub(crate) fn run_terminal<I>(
 
 pub(crate) fn run_i64_statistics<I>(
     values: I,
-    program: Program
+    program: Program,
 ) -> Result<(u64, f64, f64), KernelError>
-    where I: IntoIterator<Item = i64>
+where
+    I: IntoIterator<Item = i64>,
 {
     let mut statistics = OnlineStatistics::default();
     process_values(values, program, |value| {
@@ -624,7 +605,8 @@ pub(crate) fn run_i64_statistics<I>(
 }
 
 pub(crate) fn run_i64_mean<I>(values: I, program: Program) -> Result<Option<f64>, KernelError>
-    where I: IntoIterator<Item = i64>
+where
+    I: IntoIterator<Item = i64>,
 {
     let mut mean = CompensatedMean::default();
     process_values(values, program, |value| {
@@ -636,9 +618,10 @@ pub(crate) fn run_i64_mean<I>(values: I, program: Program) -> Result<Option<f64>
 
 pub(crate) fn run_i64_aggregate<I>(
     values: I,
-    program: Program
+    program: Program,
 ) -> Result<I64AggregateSnapshot, KernelError>
-    where I: IntoIterator<Item = i64>
+where
+    I: IntoIterator<Item = i64>,
 {
     let mut total = 0_i128;
     let mut minimum = None;
@@ -647,7 +630,9 @@ pub(crate) fn run_i64_aggregate<I>(
     let mut last = None;
     let mut statistics = OnlineStatistics::default();
     process_values(values, program, |value| {
-        total = total.checked_add(i128::from(value)).ok_or(KernelError::Overflow)?;
+        total = total
+            .checked_add(i128::from(value))
+            .ok_or(KernelError::Overflow)?;
         minimum = Some(minimum.map_or(value, |current: i64| current.min(value)));
         maximum = Some(maximum.map_or(value, |current: i64| current.max(value)));
         first.get_or_insert(value);
@@ -656,15 +641,25 @@ pub(crate) fn run_i64_aggregate<I>(
         Ok(ControlFlow::Continue(()))
     })?;
     let (count, mean, squared_deviations) = statistics.snapshot();
-    Ok((count, total, minimum, maximum, first, last, mean, squared_deviations))
+    Ok((
+        count,
+        total,
+        minimum,
+        maximum,
+        first,
+        last,
+        mean,
+        squared_deviations,
+    ))
 }
 
 pub(crate) fn run_i64_aggregate_masked<I>(
     values: I,
     program: Program,
-    mask: u8
+    mask: u8,
 ) -> Result<I64AggregateSnapshot, KernelError>
-    where I: IntoIterator<Item = i64>
+where
+    I: IntoIterator<Item = i64>,
 {
     let mask = validate_aggregate_mask(mask)?;
     let needs_statistics = (mask & (AGGREGATE_MEAN | AGGREGATE_M2)) != 0;
@@ -683,7 +678,9 @@ pub(crate) fn run_i64_aggregate_masked<I>(
             count = count.checked_add(1).ok_or(KernelError::Overflow)?;
         }
         if (mask & AGGREGATE_TOTAL) != 0 {
-            total = total.checked_add(i128::from(value)).ok_or(KernelError::Overflow)?;
+            total = total
+                .checked_add(i128::from(value))
+                .ok_or(KernelError::Overflow)?;
         }
         if (mask & AGGREGATE_MINIMUM) != 0 {
             minimum = Some(minimum.map_or(value, |current: i64| current.min(value)));
@@ -707,7 +704,11 @@ pub(crate) fn run_i64_aggregate_masked<I>(
     };
     Ok((
         if (mask & AGGREGATE_COUNT) != 0 {
-            if needs_statistics { statistics_count } else { count }
+            if needs_statistics {
+                statistics_count
+            } else {
+                count
+            }
         } else {
             0
         },
@@ -716,21 +717,34 @@ pub(crate) fn run_i64_aggregate_masked<I>(
         maximum,
         first,
         last,
-        if (mask & AGGREGATE_MEAN) != 0 { mean } else { 0.0 },
-        if (mask & AGGREGATE_M2) != 0 { squared_deviations } else { 0.0 },
+        if (mask & AGGREGATE_MEAN) != 0 {
+            mean
+        } else {
+            0.0
+        },
+        if (mask & AGGREGATE_M2) != 0 {
+            squared_deviations
+        } else {
+            0.0
+        },
     ))
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
 #[inline(always)]
 fn select_i64_extreme<const MAXIMUM: bool>(left: i64, right: i64) -> i64 {
-    if MAXIMUM { left.max(right) } else { left.min(right) }
+    if MAXIMUM {
+        left.max(right)
+    } else {
+        left.min(right)
+    }
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
 #[inline]
 fn reduce_i64_extreme_by<I, const MAXIMUM: bool>(mut values: I) -> Option<i64>
-    where I: ExactSizeIterator<Item = i64>
+where
+    I: ExactSizeIterator<Item = i64>,
 {
     let first = values.next()?;
     let mut lane_0 = first;
@@ -746,12 +760,10 @@ fn reduce_i64_extreme_by<I, const MAXIMUM: bool>(mut values: I) -> Option<i64>
     for item in values {
         lane_0 = select_i64_extreme::<MAXIMUM>(lane_0, item);
     }
-    Some(
-        select_i64_extreme::<MAXIMUM>(
-            select_i64_extreme::<MAXIMUM>(lane_0, lane_1),
-            select_i64_extreme::<MAXIMUM>(lane_2, lane_3)
-        )
-    )
+    Some(select_i64_extreme::<MAXIMUM>(
+        select_i64_extreme::<MAXIMUM>(lane_0, lane_1),
+        select_i64_extreme::<MAXIMUM>(lane_2, lane_3),
+    ))
 }
 
 #[cfg(not(Py_GIL_DISABLED))]
@@ -768,10 +780,11 @@ pub(crate) fn reduce_i64_max_by<I: ExactSizeIterator<Item = i64>>(values: I) -> 
 
 pub(crate) fn run_i64_identity_aggregate_masked<I>(
     values: I,
-    mask: u8
-)
-    -> Result<I64AggregateSnapshot, KernelError>
-    where I: IntoIterator<Item = i64>, I::IntoIter: ExactSizeIterator
+    mask: u8,
+) -> Result<I64AggregateSnapshot, KernelError>
+where
+    I: IntoIterator<Item = i64>,
+    I::IntoIter: ExactSizeIterator,
 {
     let mut values = values.into_iter();
     let empty = || (0, 0, None, None, None, None, 0.0, 0.0);
@@ -823,7 +836,8 @@ pub(crate) fn run_i64_identity_aggregate_masked<I>(
 
 #[cfg(any(not(Py_GIL_DISABLED), test))]
 pub(crate) fn run_i64_identity_mean<I>(values: I) -> Result<Option<f64>, KernelError>
-    where I: IntoIterator<Item = i64>
+where
+    I: IntoIterator<Item = i64>,
 {
     let mut values = values.into_iter();
     let mut count = 0_u64;
@@ -851,9 +865,10 @@ pub(crate) fn run_i64_identity_mean<I>(values: I) -> Result<Option<f64>, KernelE
 #[inline]
 pub(crate) fn run_i64_identity_mean_by<T, F>(
     values: &[T],
-    value: F
+    value: F,
 ) -> Result<Option<f64>, KernelError>
-    where F: Fn(&T) -> i64
+where
+    F: Fn(&T) -> i64,
 {
     let mut total = 0_i64;
     for (index, item) in values.iter().enumerate() {
@@ -876,4 +891,4 @@ pub(crate) fn run_i64_identity_mean_by<T, F>(
 }
 
 #[cfg(test)]
-pub(crate) use endpoints::{ aggregate_i64_buffer_masked_snapshot, mean_i64_buffer_snapshot };
+pub(crate) use endpoints::{aggregate_i64_buffer_masked_snapshot, mean_i64_buffer_snapshot};

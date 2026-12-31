@@ -26,6 +26,7 @@ class SpillRun:
     partition: int
     rows: int
     bytes: int
+    max_frame_bytes: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +61,9 @@ class SpillWriter:
                 self._store._runtime.files.open(path, "ab" if append else "wb"),
             )
             if not existing:
+                self._store._runtime.spills.check_write(path, len(b"FPSTRM\x00\x01"))
                 self._store._codec.write_header(self._handle)
+                self._store._runtime.spills.record_write(len(b"FPSTRM\x00\x01"), path)
         except BaseException as error:
             from fpstreams.engine.runtime.ownership.resources import (
                 _add_cleanup_failure,
@@ -77,15 +80,20 @@ class SpillWriter:
             raise
         self._rows = 0
         self._bytes = 0 if existing else len(b"FPSTRM\x00\x01")
+        self._max_frame_bytes = 0
 
     def write(self, value: object) -> None:
         """Write one serializable record while accounting its framed bytes."""
         if self._handle is None:
             raise RuntimeError("spill writer is closed")
-        written = self._store._codec.write_record(self._handle, value)
+        frame = self._store._codec.encode_record(value)
+        self._store._runtime.spills.check_write(self._path, len(frame))
+        self._handle.write(frame)
+        written = len(frame)
         self._rows += 1
         self._bytes += written
-        self._store._runtime.spills.record_write(written)
+        self._max_frame_bytes = max(self._max_frame_bytes, written)
+        self._store._runtime.spills.record_write(written, self._path)
 
     def write_many(self, values: tuple[object, ...]) -> None:
         """Write a bounded logical batch with one serialization and frame operation.
@@ -99,10 +107,14 @@ class SpillWriter:
             raise RuntimeError("spill writer is closed")
         if not values:
             return
-        written = self._store._codec.write_records(self._handle, values)
+        frame = self._store._codec.encode_records(values)
+        self._store._runtime.spills.check_write(self._path, len(frame))
+        self._handle.write(frame)
+        written = len(frame)
         self._rows += len(values)
         self._bytes += written
-        self._store._runtime.spills.record_write(written)
+        self._max_frame_bytes = max(self._max_frame_bytes, written)
+        self._store._runtime.spills.record_write(written, self._path)
 
     def write_encoded(self, frame: bytes | bytearray, *, rows: int = 1) -> None:
         """Append already validated framed bytes from a bounded partition buffer.
@@ -116,10 +128,12 @@ class SpillWriter:
             raise RuntimeError("spill writer is closed")
         if rows < 1:
             raise ValueError("encoded spill writes require at least one logical row")
+        self._store._runtime.spills.check_write(self._path, len(frame))
         self._handle.write(frame)
         self._rows += rows
         self._bytes += len(frame)
-        self._store._runtime.spills.record_write(len(frame))
+        self._max_frame_bytes = max(self._max_frame_bytes, len(frame))
+        self._store._runtime.spills.record_write(len(frame), self._path)
 
     def close(self) -> SpillRun:
         """Flush, optionally fsync, close, and return immutable run metadata."""
@@ -143,7 +157,12 @@ class SpillWriter:
             except BaseException as error:
                 _add_cleanup_failure(active_error, [error])
         return SpillRun(
-            self._path, self._generation, self._partition, self._rows, self._bytes
+            self._path,
+            self._generation,
+            self._partition,
+            self._rows,
+            self._bytes,
+            self._max_frame_bytes,
         )
 
 
@@ -193,7 +212,12 @@ class SpillStore:
         return self._runtime.spills.register(path)
 
     def write_run(
-        self, generation: int, partition: int, values: Iterable[object]
+        self,
+        generation: int,
+        partition: int,
+        values: Iterable[object],
+        *,
+        batch_size: int = _SPILL_WRITE_BATCH_SIZE,
     ) -> SpillRun:
         """Write one complete run and return it only after its writer is closed."""
         from fpstreams.engine.runtime.ownership.resources import _add_cleanup_failure
@@ -202,8 +226,12 @@ class SpillStore:
         iterator = iter(values)
         active_error: BaseException | None = None
         try:
-            while batch := tuple(islice(iterator, _SPILL_WRITE_BATCH_SIZE)):
-                writer.write_many(batch)
+            if batch_size == 1:
+                for value in iterator:
+                    writer.write(value)
+            else:
+                while batch := tuple(islice(iterator, batch_size)):
+                    writer.write_many(batch)
             return writer.close()
         except BaseException as error:
             active_error = error
@@ -237,19 +265,15 @@ class SpillStore:
             self._runtime.spills.register(run.path)
         self._generations[generation.number] = generation
 
-    def replace_generation(
-        self, previous: SpillGeneration, replacement: SpillGeneration
-    ) -> None:
+    def replace_generation(self, previous: SpillGeneration, replacement: SpillGeneration) -> None:
         """Publish completed replacement runs before deleting the superseded owned generation."""
         if self._generations.get(previous.number) != previous:
-            raise ValueError(
-                "previous generation is not the currently committed generation"
-            )
+            raise ValueError("previous generation is not the currently committed generation")
         if replacement.number == previous.number:
             raise ValueError("replacement generation must have a different number")
         self.commit_generation(replacement)
         for run in previous.runs:
-            run.path.unlink(missing_ok=True)
+            self._runtime.spills.delete(run.path)
         self._generations.pop(previous.number, None)
 
     def read(self, run: SpillRun) -> Iterator[object]:
