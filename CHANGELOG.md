@@ -5,49 +5,60 @@ including changed defaults.
 
 ## 3.0.0
 
-fpstreams continues to provide lazy functional pipelines for Python values, records and async inputs. This release adds adaptive resource management and external execution for supported workloads on one machine.
+### Added
 
-### Breaking changes
+- QueryLimits and with_limits() for working-memory and spill budgets.
+- Automatic memory budgeting with Linux cgroup awareness.
+- Adaptive external sorting, grouping, joins, and exact distinct.
+- Flow.reduce_partitioned() with ordered partition merging.
+- Keyed event-time aggregation and tumbling windows in AsyncFlow.
+- Watermark support and late-event validation.
+- Managed-memory and retained-spill metrics in ExecutionReport.
 
-- Import `Flow` and `AsyncFlow` from `fpstreams`. The `Stream`, `AsyncStream`, and `ParallelStream` aliases and the previous compatibility modules have been removed. Prefer documented root imports for public types and helpers. Old pickles that name removed modules may no longer load.
-- A `Gatherer` integrator receives the current state, an input and a downstream. Call `downstream.push(value)` to emit and return whether to continue. Legacy integrators and finishers that return iterables are no longer accepted by the constructor.
-- `Rows.drop_nulls()` and `dropna()` raise selection errors for missing fields. The `missing=` option is gone. Have an optional selector return `None` when absence should be treated as null.
-- `ExecutionReport` adds required constructor fields for working memory and temporary storage. Use `run_with_report()` to obtain runtime reports. Serialized reports use schema version 3. Schema-1 consumers must update their parser.
-- `SpillLimits.max_matches_per_key` counts all matched rows for a key. A partitioned join can now reject output that passed under the former per-left-row behavior.
-- Install `fpstreams[test]` for test tools. The `all` extra installs runtime integrations. Arrow integrations require PyArrow 26.0.1 or newer.
+### Changed
 
-### Functional APIs and execution
+- Adopt push-based integrators and finishers in Gatherer.
+- Raise SelectionError when null-handling operations select missing fields.
+- Extend ExecutionReport with ten resource fields and serialization schema 3.
+- Include SQLite membership files in retained-spill metrics.
+- Restrict all to runtime integrations and include DataSketches in test.
+- Improve index parameter and join-mode type annotations.
 
-- Configure managed working memory and spill capacity with `QueryLimits` and `with_limits()`. The automatic budget on Linux considers available memory and effective cgroup limits. Execution reports include peak managed reservations and retained temporary-file bytes.
-- Use `reduce_partitioned()` with a lawful reducer for ordered, sequential partition merging. Finishing occurs once. Exact input boundaries no longer allocate an unused next partition.
-- Supported sorts, grouped aggregations, joins and exact distinct operations can spill temporary state. Exact distinct still emits first representatives incrementally after it switches to disk.
-- Selected Arrow and Parquet filters, projections and aggregate lanes run over batches. Checked integer expressions fall back where Arrow arithmetic differs from Python. Column pruning preserves required source conversion errors.
-- Typed native and columnar kernels cover additional numerical and relational workloads. Row-oriented Python execution remains available.
-- Async flows support keyed event-time tumbling windows with explicit `Watermark` values. A complete consecutive-key run still takes memory proportional to its size.
+### Removed
 
-### Resource boundaries
+- Stream, AsyncStream, and ParallelStream aliases.
+- Legacy public module paths and exception names.
+- Iterable-returning Gatherer callbacks.
+- The missing parameter from Rows.drop_nulls() and Rows.dropna().
+- pytest-cov from the test extra.
 
-Working-memory limits govern managed execution estimates. Caller-owned inputs, materialized outputs and allocations in external libraries also affect process memory. Skewed external joins may reread duplicate-run files. Framed spill-write totals exclude SQLite page writes.
+### Performance
 
-### Additional fixes
+- Execute supported Arrow aggregations directly on columnar buffers.
+- Push supported filters and projections into Parquet batch aggregation.
+- Prune unused Parquet columns while preserving required conversion semantics.
+- Expand typed grouping and retained Arrow join execution.
+- Use Arrow worker threads for selected grouped aggregations.
+- Execute eligible integer sorts directly in Rust.
+- Stop fused native pipelines once take() reaches its limit.
+- Eliminate redundant sorting in in-memory grouping.
+- Reduce right-group retention in sorted joins.
 
-- Exporting CSV/JSON/JSONL onto an identifiable pipeline source file (for
-  example `rows.from_csv(path).to_csv(path)`) now publishes atomically even
-  with `atomic=False`, so in-place conversion reads the full source and a
-  failure preserves it. Unidentifiable sources still need explicit
-  `atomic=True` for in-place use.
-- Arrow/Parquet batches and DB-API parameter batches snapshot each mutable
-  row as it enters the batch, so an upstream reusing one mapping or list no
-  longer writes its final value for every row.
-- `SpillLimits.max_matches_per_key` now bounds the total matched output rows
-  for one join key across all left rows sharing it, matching its name and
-  documentation; previously each left row was checked separately. This can
-  reject partitioned joins that previously passed.
-- `switch_map` closes an inner returned by a mapper that suppresses
-  cancellation immediately at switch time instead of at query end.
-- Sorted semi/anti joins and already-passed right groups retain only match
-  state and counts, not the whole right group; ordering, uniqueness, and
-  group-size checks are unchanged.
+### Fixed
+
+- Preserve Python arithmetic and conversion semantics across optimized Arrow paths.
+- Improve memory-to-disk transitions for exact distinct.
+- Reconcile SQLite spill reservations before quota rejection.
+- Improve compact-state merging and external partition cleanup.
+- Eliminate unused reducer initialization at partition boundaries.
+- Enforce per-key match limits across partitioned joins.
+- Preserve source files during failed same-file exports.
+- Preserve row values when sources reuse mutable objects.
+- Close superseded inner sources during asynchronous switching.
+
+### Security
+
+- Require PyArrow 26.0.1 or later to address GHSA-9v8h-qqgm-4m35.
 
 ## 2.6.0
 
