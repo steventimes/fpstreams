@@ -20,7 +20,8 @@ concurrency:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    # DataSketches 5.2.0 needs the older compiler for Python versions without wheels.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -70,5 +71,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
-      - name: Rust tests
-        run: cargo test --locked --manifest-path rust/Cargo.toml
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # 10.3.3
+      - name: Install Python dependencies and run Rust tests
+        run: |
+          uv sync --locked --no-install-project --no-default-groups
+          uv run --no-sync cargo test --locked --manifest-path rust/Cargo.toml
